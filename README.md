@@ -110,6 +110,7 @@ Conformément à la charte IA du groupe IONIS, voici les outils utilisés et pou
 | ------------------ | ------------------------------------------------------------------------------------------------ | ----------------------------------- |
 | Claude (Anthropic) | Cadrage du projet, maquette, squelette du dépôt, backlog                                         | `docs/`, configuration, `.github/`  |
 | Claude Code        | `AGENTS.md`, fichiers de configuration, workflows CI/CD à trois branches, répartition du backlog | `AGENTS.md`, `.github/`, `backlog/` |
+| Claude Code        | Moteur de ronde suisse (appariement avec retour arrière, exempt, Buchholz), ses tests et sa doc  | `packages/engine/src/swiss*.ts`     |
 | _à compléter_      |                                                                                                  |                                     |
 
 Tout code ou contenu généré passe par les mêmes règles que le reste : tests, revue en pull request, sécurité. Chaque membre doit pouvoir l'expliquer en soutenance.
