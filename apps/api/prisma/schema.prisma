@@ -89,10 +89,11 @@ model User {
 }
 
 model Game {
-  id          String           @id @default(cuid())
-  name        String           @unique
+  id          String               @id @default(cuid())
+  name        String               @unique
   statistics  StatDefinition[]
   tournaments Tournament[]
+  templates   TournamentTemplate[]
 }
 
 /// Statistique relevée à chaque manche (personnage, carte, kills, buts, MVP…)
@@ -119,8 +120,9 @@ model Tournament {
   endsAt      DateTime
   location    LocationType // ONLINE | ONSITE | MIXED
   isPublic    Boolean          @default(true)
-  teamSize    Int              @default(1)
-  maxSubs     Int              @default(0)
+  teamSizeMin Int              @default(1) // titulaires minimum par équipe (1 en solo)
+  teamSize    Int              @default(1) // taille maximale d'une équipe, titulaires compris (1 = solo)
+  maxSubs     Int              @default(0) // remplaçants maximum (0 en solo)
   capacity    Int
   description String?
   rules       String?
@@ -131,6 +133,19 @@ model Tournament {
   createdAt   DateTime         @default(now())
 
   @@unique([source, externalId])
+  @@index([gameId])
+}
+
+/// Réglages réutilisables d'un tournoi interne (sans nom ni dates), instanciables à volonté
+model TournamentTemplate {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  gameId    String
+  game      Game     @relation(fields: [gameId], references: [id])
+  // location, visibility, participantMode, teamSize, maxSubs, capacity, description, rules, stages
+  config    Json
+  createdAt DateTime @default(now())
+
   @@index([gameId])
 }
 
