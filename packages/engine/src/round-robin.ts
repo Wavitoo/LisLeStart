@@ -1,0 +1,354 @@
+import type { Participant, RoundRobinSettings, Tiebreaker } from "@lislestart/shared";
+
+/** Match d'une poule. `a` est toujours la meilleure tête de série des deux. */
+export interface RoundRobinMatch {
+  /** Tour, à partir de 1. */
+  round: number;
+  /** Numéro du match dans le tour, à partir de 1. */
+  number: number;
+  a: Participant;
+  b: Participant;
+}
+
+export interface RoundRobinRound {
+  round: number;
+  matches: RoundRobinMatch[];
+  /** Participant au repos à ce tour (poule impaire), sinon null. */
+  bye: Participant | null;
+}
+
+/** Résultat d'un match de poule, en manches gagnées par chacun des deux participants. */
+export interface RoundRobinResult {
+  /** Identifiants des deux participants. */
+  participants: readonly [string, string];
+  /** Manches gagnées, dans l'ordre de `participants`. */
+  scores: readonly [number, number];
+}
+
+/** Réglages utiles au classement ; tout champ absent prend sa valeur par défaut. */
+export type RoundRobinStandingsSettings = Partial<
+  Pick<RoundRobinSettings, "points" | "tiebreakers">
+>;
+
+export interface RoundRobinStandingRow {
+  /** Rang : des ex æquo parfaits partagent le même rang (1, 2, 2, 4). */
+  rank: number;
+  participant: Participant;
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  gamesFor: number;
+  gamesAgainst: number;
+  gameDifference: number;
+  points: number;
+  /** Vrai si l'égalité subsiste après tous les critères de départage. */
+  exAequo: boolean;
+}
+
+export interface RoundRobinStandings {
+  rows: RoundRobinStandingRow[];
+  playedMatches: number;
+  totalMatches: number;
+  /** Vrai quand tous les matchs de la poule ont un résultat. */
+  complete: boolean;
+}
+
+export const DEFAULT_ROUND_ROBIN_POINTS = { win: 3, draw: 1, loss: 0 } as const;
+export const DEFAULT_ROUND_ROBIN_TIEBREAKERS: readonly Tiebreaker[] = [
+  "head_to_head",
+  "game_difference",
+];
+
+const SUPPORTED_TIEBREAKERS: ReadonlySet<Tiebreaker> = new Set(["head_to_head", "game_difference"]);
+
+/** Clé non ordonnée d'une paire d'identifiants. */
+const pairKey = (x: string, y: string): string => (x < y ? `${x}\u0000${y}` : `${y}\u0000${x}`);
+
+const bySeed = (x: Participant, y: Participant): number => x.seed - y.seed;
+
+/** Vérifie identifiants et têtes de série uniques, puis renvoie une copie triée par tête de série. */
+function sortedUnique(participants: readonly Participant[]): Participant[] {
+  const ids = new Set<string>();
+  const seeds = new Set<number>();
+  for (const p of participants) {
+    if (ids.has(p.id)) {
+      throw new Error(`Identifiant de participant en double : ${p.id}.`);
+    }
+    if (seeds.has(p.seed)) {
+      throw new Error(
+        `Chaque participant doit avoir une tête de série unique (doublon : ${p.seed}).`,
+      );
+    }
+    ids.add(p.id);
+    seeds.add(p.seed);
+  }
+  return [...participants].sort(bySeed);
+}
+
+/**
+ * Répartit les participants dans `groupCount` poules en serpentin, par tête de série :
+ * avec 3 poules, les têtes 1, 2, 3 vont dans A, B, C, puis 4, 5, 6 dans C, B, A, etc.
+ * Les tailles des poules diffèrent d'au plus 1. Chaque poule est triée par tête de série.
+ */
+export function buildGroups(
+  participants: readonly Participant[],
+  groupCount: number,
+): Participant[][] {
+  if (!Number.isInteger(groupCount) || groupCount < 1) {
+    throw new RangeError(
+      `Le nombre de poules doit être un entier supérieur ou égal à 1 (reçu : ${groupCount}).`,
+    );
+  }
+  const sorted = sortedUnique(participants);
+  if (Math.floor(sorted.length / groupCount) < 2) {
+    throw new RangeError(
+      `Il faut au moins 2 participants par poule : ${sorted.length} participant(s) pour ${groupCount} poule(s).`,
+    );
+  }
+
+  const groups: Participant[][] = Array.from({ length: groupCount }, () => []);
+  sorted.forEach((participant, i) => {
+    const line = Math.floor(i / groupCount);
+    const column = i % groupCount;
+    const target = line % 2 === 0 ? column : groupCount - 1 - column;
+    groups[target]!.push(participant);
+  });
+  return groups;
+}
+
+/**
+ * Calendrier d'une poule par la méthode du cercle : chaque paire se rencontre exactement une fois.
+ * Poule paire : n − 1 tours, tout le monde joue à chaque tour.
+ * Poule impaire : n tours, un participant au repos par tour (indiqué dans `bye`).
+ */
+export function buildSchedule(groupParticipants: readonly Participant[]): RoundRobinRound[] {
+  const sorted = sortedUnique(groupParticipants);
+  if (sorted.length < 2) {
+    throw new RangeError("Il faut au moins 2 participants dans une poule.");
+  }
+
+  // Un emplacement vide (null) complète une poule impaire : l'adversaire du vide est au repos.
+  const circle: (Participant | null)[] = sorted.length % 2 === 0 ? [...sorted] : [...sorted, null];
+  const size = circle.length;
+  const rounds: RoundRobinRound[] = [];
+
+  for (let r = 0; r < size - 1; r++) {
+    const matches: RoundRobinMatch[] = [];
+    let bye: Participant | null = null;
+    for (let i = 0; i < size / 2; i++) {
+      const x = circle[i]!;
+      const y = circle[size - 1 - i]!;
+      if (x === null || y === null) {
+        bye = x ?? y;
+        continue;
+      }
+      const [a, b] = x.seed < y.seed ? [x, y] : [y, x];
+      matches.push({ round: r + 1, number: matches.length + 1, a, b });
+    }
+    rounds.push({ round: r + 1, matches, bye });
+    // Rotation : le premier reste fixe, le dernier passe en deuxième position.
+    circle.splice(1, 0, circle.pop()!);
+  }
+  return rounds;
+}
+
+interface Tally {
+  wins: number;
+  draws: number;
+  losses: number;
+  gamesFor: number;
+  gamesAgainst: number;
+}
+
+const emptyTally = (): Tally => ({ wins: 0, draws: 0, losses: 0, gamesFor: 0, gamesAgainst: 0 });
+
+function addResult(tally: Tally, own: number, other: number): void {
+  if (own > other) tally.wins++;
+  else if (own < other) tally.losses++;
+  else tally.draws++;
+  tally.gamesFor += own;
+  tally.gamesAgainst += other;
+}
+
+/** Vérifie les résultats d'une poule ; lève une erreur en français au premier problème. */
+function validateResults(ids: ReadonlySet<string>, results: readonly RoundRobinResult[]): void {
+  const seen = new Set<string>();
+  for (const { participants, scores } of results) {
+    const [x, y] = participants;
+    if (x === y || !ids.has(x) || !ids.has(y)) {
+      throw new Error(`Le résultat ${x} contre ${y} ne correspond à aucune paire de la poule.`);
+    }
+    const key = pairKey(x, y);
+    if (seen.has(key)) {
+      throw new Error(`Deux résultats pour la même paire : ${x} contre ${y}.`);
+    }
+    seen.add(key);
+    for (const score of scores) {
+      if (!Number.isInteger(score) || score < 0) {
+        throw new RangeError(
+          `Les scores doivent être des entiers positifs ou nuls (reçu : ${score} pour ${x} contre ${y}).`,
+        );
+      }
+    }
+  }
+}
+
+/** Points d'un bilan, calculés depuis les compteurs : le résultat ne dépend pas de l'ordre des matchs. */
+const pointsOf = (t: Tally, p: RoundRobinSettings["points"]): number =>
+  t.wins * p.win + t.draws * p.draw + t.losses * p.loss;
+
+/**
+ * Découpe `ids` en sous-groupes de clé égale, triés par clé décroissante (comparaison
+ * lexicographique des tableaux de nombres). L'ordre interne d'un sous-groupe est conservé.
+ */
+function splitByKey(ids: readonly string[], key: (id: string) => number[]): string[][] {
+  const keyed = ids.map((id) => ({ id, k: key(id) }));
+  const compare = (x: number[], y: number[]): number => {
+    for (let i = 0; i < x.length; i++) {
+      const d = (y[i] ?? 0) - (x[i] ?? 0);
+      if (d !== 0) return d;
+    }
+    return 0;
+  };
+  const ordered = [...keyed].sort((x, y) => compare(x.k, y.k));
+  const tiers: string[][] = [];
+  let previous: number[] | null = null;
+  for (const { id, k } of ordered) {
+    if (previous !== null && compare(previous, k) === 0) tiers[tiers.length - 1]!.push(id);
+    else tiers.push([id]);
+    previous = k;
+  }
+  return tiers;
+}
+
+/**
+ * Classement d'une poule, recalculé depuis la liste complète des résultats (éventuellement
+ * partielle : le classement porte alors sur les matchs joués, et `complete` vaut false).
+ *
+ * Départage, dans l'ordre :
+ * 1. Tri par points.
+ * 2. Pour chaque groupe d'ex æquo, application des critères dans l'ordre configuré :
+ *    - `head_to_head` : mini-classement limité aux matchs joués entre les ex æquo
+ *      (points, puis différence de manches dans ces seuls matchs) ;
+ *    - `game_difference` : différence de manches sur tous les matchs de la poule.
+ *    Dès qu'un critère sépare le groupe, on recommence depuis le premier critère sur chaque
+ *    sous-groupe encore à égalité.
+ * 3. Égalité parfaite après tous les critères : même rang, `exAequo` vrai, ordre des têtes de série.
+ */
+export function computeStandings(
+  group: readonly Participant[],
+  results: readonly RoundRobinResult[],
+  settings: RoundRobinStandingsSettings = {},
+): RoundRobinStandings {
+  const sorted = sortedUnique(group);
+  if (sorted.length < 2) {
+    throw new RangeError("Il faut au moins 2 participants dans une poule.");
+  }
+  const points = settings.points ?? DEFAULT_ROUND_ROBIN_POINTS;
+  for (const [label, value] of [
+    ["victoire", points.win],
+    ["nul", points.draw],
+    ["défaite", points.loss],
+  ] as const) {
+    if (!Number.isFinite(value)) {
+      throw new RangeError(`Les points de ${label} doivent être un nombre (reçu : ${value}).`);
+    }
+  }
+  const tiebreakers = settings.tiebreakers ?? DEFAULT_ROUND_ROBIN_TIEBREAKERS;
+  for (const criterion of tiebreakers) {
+    if (!SUPPORTED_TIEBREAKERS.has(criterion)) {
+      throw new Error(`Critère de départage non pris en charge par les poules : ${criterion}.`);
+    }
+  }
+
+  const ids = new Set(sorted.map((p) => p.id));
+  validateResults(ids, results);
+
+  const tallies = new Map(sorted.map((p) => [p.id, emptyTally()]));
+  for (const {
+    participants: [x, y],
+    scores: [sx, sy],
+  } of results) {
+    addResult(tallies.get(x)!, sx, sy);
+    addResult(tallies.get(y)!, sy, sx);
+  }
+  const tallyOf = (id: string): Tally => tallies.get(id)!;
+
+  /** Mini-classement limité aux matchs joués entre les membres de `tied`. */
+  const headToHead = (tied: readonly string[]): Map<string, Tally> => {
+    const members = new Set(tied);
+    const mini = new Map(tied.map((id) => [id, emptyTally()]));
+    for (const {
+      participants: [x, y],
+      scores: [sx, sy],
+    } of results) {
+      if (members.has(x) && members.has(y)) {
+        addResult(mini.get(x)!, sx, sy);
+        addResult(mini.get(y)!, sy, sx);
+      }
+    }
+    return mini;
+  };
+
+  const criterionKey = (
+    criterion: Tiebreaker,
+    tied: readonly string[],
+  ): ((id: string) => number[]) => {
+    if (criterion === "head_to_head") {
+      const mini = headToHead(tied);
+      return (id) => {
+        const t = mini.get(id)!;
+        return [pointsOf(t, points), t.gamesFor - t.gamesAgainst];
+      };
+    }
+    return (id) => [tallyOf(id).gamesFor - tallyOf(id).gamesAgainst];
+  };
+
+  /** Départage un groupe d'ex æquo ; renvoie des sous-groupes ordonnés (taille > 1 = égalité parfaite). */
+  const breakTie = (tied: string[]): string[][] => {
+    for (const criterion of tiebreakers) {
+      const tiers = splitByKey(tied, criterionKey(criterion, tied));
+      if (tiers.length > 1) {
+        return tiers.flatMap((tier) => (tier.length > 1 ? breakTie(tier) : [tier]));
+      }
+    }
+    return [tied];
+  };
+
+  // `sorted` est par tête de série et les tris sont stables : l'ordre final des ex æquo suit le seed.
+  const tiers = splitByKey(
+    sorted.map((p) => p.id),
+    (id) => [pointsOf(tallyOf(id), points)],
+  ).flatMap((tier) => (tier.length > 1 ? breakTie(tier) : [tier]));
+
+  const byId = new Map(sorted.map((p) => [p.id, p]));
+  const rows: RoundRobinStandingRow[] = [];
+  for (const tier of tiers) {
+    const rank = rows.length + 1;
+    for (const id of tier) {
+      const t = tallyOf(id);
+      rows.push({
+        rank,
+        participant: byId.get(id)!,
+        played: t.wins + t.draws + t.losses,
+        wins: t.wins,
+        draws: t.draws,
+        losses: t.losses,
+        gamesFor: t.gamesFor,
+        gamesAgainst: t.gamesAgainst,
+        gameDifference: t.gamesFor - t.gamesAgainst,
+        points: pointsOf(t, points),
+        exAequo: tier.length > 1,
+      });
+    }
+  }
+
+  const totalMatches = (sorted.length * (sorted.length - 1)) / 2;
+  return {
+    rows,
+    playedMatches: results.length,
+    totalMatches,
+    complete: results.length === totalMatches,
+  };
+}
