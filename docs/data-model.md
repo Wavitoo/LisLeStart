@@ -6,6 +6,7 @@ Référence : [`apps/api/prisma/schema.prisma`](../apps/api/prisma/schema.prisma
 erDiagram
   GAME ||--o{ STAT_DEFINITION : "relève"
   GAME ||--o{ TOURNAMENT : "se joue dans"
+  GAME ||--o{ TOURNAMENT_TEMPLATE : "sert de base à"
   TOURNAMENT ||--o{ STAGE : "se découpe en"
   TOURNAMENT ||--o{ TEAM : "inscrit"
   TOURNAMENT ||--o{ PICKEM_QUESTION : "propose"
@@ -24,42 +25,46 @@ erDiagram
 
 ## Dictionnaire des champs
 
-| Entité         | Champ                             | Sens                                                                                           |
-| -------------- | --------------------------------- | ---------------------------------------------------------------------------------------------- |
-| User           | `role`                            | Enum `Role` : `ADMIN`, `PLAYER`, `SPECTATOR`                                                   |
-| StatDefinition | `kind`, `choices`                 | Enum `StatKind` : `CHOICE`, `NUMBER`, `PLAYER` ; `choices` liste les valeurs possibles         |
-| Tournament     | `source`                          | Enum `Source` : `INTERNAL`, `FILE_IMPORT` ou `STARTGG`                                         |
-| Tournament     | `externalId`                      | Identifiant start.gg d'un tournoi importé                                                      |
-| Tournament     | `location`                        | Enum `LocationType` : `ONLINE`, `ONSITE`, `MIXED`                                              |
-| Tournament     | `teamSize`, `maxSubs`, `capacity` | Taille d'équipe (1 = solo), remplaçants maximum, nombre de places                              |
-| Tournament     | `description`, `rules`            | Présentation et règlement (texte libre, optionnels)                                            |
-| Tournament     | `readOnly`                        | Vrai pour un import : les résultats viennent de la source                                      |
-| Stage          | `format`                          | Enum `StageFormat` : élimination simple ou double, poules, suisse, FFA                         |
-| Stage          | `settings`                        | BO par tour, barème de points, règles de départage, seeding                                    |
-| Team           | `checkedIn`                       | Équipe présente au check-in                                                                    |
-| TeamMember     | `isCaptain`, `isSub`              | Capitaine ; remplaçant                                                                         |
-| Match          | `status`                          | Enum `MatchStatus` : `SCHEDULED`, `CALLED`, `LIVE`, `DISPUTED`, `DONE`, `FORFEIT`              |
-| Match          | `startedAt`                       | Début réel, sur l'horloge du serveur : verrouille les pronostics                               |
-| Match          | `slots`                           | Participants par emplacement (2 en duel, N en FFA)                                             |
-| MatchGame      | `result`, `stats`                 | Résultat de la manche et statistiques relevées (JSON)                                          |
-| ResultEvent    | `type`                            | Enum `ResultEventType` : `ENTERED`, `DECLARED`, `CONFIRMED`, `CORRECTED`, `IMPORTED`, `SYNCED` |
-| ResultEvent    | `source`                          | Origine du résultat (enum `Source`)                                                            |
-| ResultEvent    | `payload`                         | Résultat brut ; l'état courant est recalculé à partir de ces événements                        |
-| ResultEvent    | `actorId`                         | Auteur de l'événement ; vide pour un import ou une synchro automatique                         |
-| Prediction     | `winner`                          | Vainqueur pronostiqué (identifiant de l'équipe — à confirmer)                                  |
-| Prediction     | `score`, `points`                 | Score pronostiqué (optionnel) ; points attribués après résolution, vides avant                 |
-| PickemQuestion | `template`                        | Enum `PickemTemplate` : `MOST_PICKED`, `BEST_ON_STAT`, `TOTAL`, `RANKING`, `YES_NO`            |
-| PickemQuestion | `status`                          | Enum `PickemStatus` : `OPEN` (défaut), `LOCKED`, `RESOLVED`, `CANCELLED`                       |
-| PickemQuestion | `closesAt`, `answer`              | Clôture des réponses ; réponse correcte, renseignée à la résolution                            |
-| AuditLog       | `action`                          | `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`…                     |
-| AuditLog       | `actorId`                         | Auteur de l'action ; vide pour une action automatique (synchro start.gg)                       |
-| AuditLog       | `before`, `after`                 | État avant et après la modification                                                            |
+| Entité             | Champ                     | Sens                                                                                           |
+| ------------------ | ------------------------- | ---------------------------------------------------------------------------------------------- |
+| User               | `role`                    | Enum `Role` : `ADMIN`, `PLAYER`, `SPECTATOR`                                                   |
+| StatDefinition     | `kind`, `choices`         | Enum `StatKind` : `CHOICE`, `NUMBER`, `PLAYER` ; `choices` liste les valeurs possibles         |
+| Tournament         | `source`                  | Enum `Source` : `INTERNAL`, `FILE_IMPORT` ou `STARTGG`                                         |
+| Tournament         | `externalId`              | Identifiant start.gg d'un tournoi importé                                                      |
+| Tournament         | `location`                | Enum `LocationType` : `ONLINE`, `ONSITE`, `MIXED`                                              |
+| Tournament         | `teamSizeMin`, `teamSize` | Titulaires minimum et taille maximale d'une équipe ; 1 et 1 en solo (`teamSizeMin ≤ teamSize`) |
+| Tournament         | `maxSubs`, `capacity`     | Remplaçants maximum (0 en solo), nombre de places (équipes ou joueurs)                         |
+| Tournament         | `description`, `rules`    | Présentation et règlement (texte libre, optionnels)                                            |
+| Tournament         | `readOnly`                | Vrai pour un import : les résultats viennent de la source                                      |
+| TournamentTemplate | `name`                    | Nom du modèle, unique                                                                          |
+| TournamentTemplate | `config`                  | Réglages d'un tournoi sans nom ni dates (lieu, visibilité, équipes, places, textes, étapes)    |
+| Stage              | `format`                  | Enum `StageFormat` : élimination simple ou double, poules, suisse, FFA                         |
+| Stage              | `settings`                | BO par tour, barème de points, règles de départage, seeding                                    |
+| Team               | `checkedIn`               | Équipe présente au check-in                                                                    |
+| TeamMember         | `isCaptain`, `isSub`      | Capitaine ; remplaçant                                                                         |
+| Match              | `status`                  | Enum `MatchStatus` : `SCHEDULED`, `CALLED`, `LIVE`, `DISPUTED`, `DONE`, `FORFEIT`              |
+| Match              | `startedAt`               | Début réel, sur l'horloge du serveur : verrouille les pronostics                               |
+| Match              | `slots`                   | Participants par emplacement (2 en duel, N en FFA)                                             |
+| MatchGame          | `result`, `stats`         | Résultat de la manche et statistiques relevées (JSON)                                          |
+| ResultEvent        | `type`                    | Enum `ResultEventType` : `ENTERED`, `DECLARED`, `CONFIRMED`, `CORRECTED`, `IMPORTED`, `SYNCED` |
+| ResultEvent        | `source`                  | Origine du résultat (enum `Source`)                                                            |
+| ResultEvent        | `payload`                 | Résultat brut ; l'état courant est recalculé à partir de ces événements                        |
+| ResultEvent        | `actorId`                 | Auteur de l'événement ; vide pour un import ou une synchro automatique                         |
+| Prediction         | `winner`                  | Vainqueur pronostiqué (identifiant de l'équipe — à confirmer)                                  |
+| Prediction         | `score`, `points`         | Score pronostiqué (optionnel) ; points attribués après résolution, vides avant                 |
+| PickemQuestion     | `template`                | Enum `PickemTemplate` : `MOST_PICKED`, `BEST_ON_STAT`, `TOTAL`, `RANKING`, `YES_NO`            |
+| PickemQuestion     | `status`                  | Enum `PickemStatus` : `OPEN` (défaut), `LOCKED`, `RESOLVED`, `CANCELLED`                       |
+| PickemQuestion     | `closesAt`, `answer`      | Clôture des réponses ; réponse correcte, renseignée à la résolution                            |
+| AuditLog           | `action`                  | `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`…                     |
+| AuditLog           | `actorId`                 | Auteur de l'action ; vide pour une action automatique (synchro start.gg)                       |
+| AuditLog           | `before`, `after`         | État avant et après la modification                                                            |
 
 ## Contraintes et index
 
-- **Unicité** : `Tournament` (source, externalId) pour que l'import soit idempotent ; `Stage` (tournoi, ordre) ; `Match` (étape, tour, numéro) ; `MatchGame` (match, numéro) ; `Prediction` (utilisateur, match) ; `PickemAnswer` (question, utilisateur) ; `StatDefinition` (jeu, clé).
-- **Index** sur les clés étrangères les plus utilisées : `Tournament.gameId`, `Team.tournamentId`, `TeamMember.userId`, `Prediction.matchId`, `PickemQuestion.tournamentId`, `ResultEvent` (match, date) et (acteur), `AuditLog` (acteur), (cible) et (date).
-- **Suppression** : les données d'un tournoi (étapes, équipes, matchs, questions) sont supprimées en cascade avec lui. Un utilisateur ayant des pronostics, réponses ou appartenances d'équipe ne peut pas être supprimé.
+- **Unicité** : `Tournament` (source, externalId) pour que l'import soit idempotent ; `Stage` (tournoi, ordre) ; `Match` (étape, tour, numéro) ; `MatchGame` (match, numéro) ; `Prediction` (utilisateur, match) ; `PickemAnswer` (question, utilisateur) ; `StatDefinition` (jeu, clé) ; `TournamentTemplate` (nom).
+- **Index** sur les clés étrangères les plus utilisées : `Tournament.gameId`, `TournamentTemplate.gameId`, `Team.tournamentId`, `TeamMember.userId`, `Prediction.matchId`, `PickemQuestion.tournamentId`, `ResultEvent` (match, date) et (acteur), `AuditLog` (acteur), (cible) et (date).
+- **Vérifications en base** (`CHECK`) : `Tournament` a `1 ≤ teamSizeMin ≤ teamSize` et `maxSubs ≥ 0`. Le plafond de 20 joueurs et `capacity ≥ 1` sont validés par l'API seulement, pour ne pas bloquer un import.
+- **Suppression** : les données d'un tournoi (étapes, équipes, matchs, questions) sont supprimées en cascade avec lui. Un modèle de tournoi est indépendant des tournois créés à partir de lui ; un jeu utilisé par un tournoi ou un modèle ne peut pas être supprimé. Un utilisateur ayant des pronostics, réponses ou appartenances d'équipe ne peut pas être supprimé.
 
 ## Jeux et statistiques
 
@@ -103,6 +108,72 @@ POST /games/{gameId}/statistics
 ```
 
 La validation des valeurs saisies pour une manche (`MatchGame.stats`) contre ces définitions arrive avec l'issue #36. Modifier ou supprimer un jeu ou une statistique n'est pas encore possible.
+
+## Tournois internes et modèles
+
+L'administrateur crée un tournoi de zéro, duplique un tournoi existant pour une nouvelle édition ou part d'un **modèle** (réglages sans nom ni dates). Routes réservées aux administrateurs (401 sans session, 403 pour un autre rôle), documentées dans OpenAPI (`/docs`, tag « tournois ») :
+
+| Route                                        | Effet                                                                    | Erreurs                                                |
+| -------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------ |
+| `POST /tournaments`                          | Crée un tournoi et ses étapes                                            | 400 champs invalides, 404 jeu introuvable              |
+| `POST /tournaments/:id/duplicate`            | Nouvelle édition `{ name, startsAt, endsAt }` : mêmes réglages et étapes | 400, 404 tournoi introuvable, 409 réglages hors règles |
+| `POST /tournaments/:id/template`             | Enregistre les réglages du tournoi comme modèle `{ name }`               | 400, 404 tournoi introuvable, 409 nom pris ou réglages |
+| `GET /tournament-templates`                  | Modèles triés par nom                                                    |                                                        |
+| `GET /tournament-templates/:id`              | Un modèle, pour préremplir le formulaire                                 | 404 modèle introuvable                                 |
+| `POST /tournament-templates`                 | Crée un modèle : mêmes champs qu'un tournoi, sans `startsAt` ni `endsAt` | 400, 404 jeu introuvable, 409 nom déjà pris            |
+| `DELETE /tournament-templates/:id`           | Supprime un modèle (204) ; les tournois créés avec lui restent           | 404 modèle introuvable                                 |
+| `POST /tournament-templates/:id/tournaments` | Crée un tournoi depuis le modèle `{ name, startsAt, endsAt }`            | 400, 404 modèle introuvable                            |
+
+Une duplication ne recopie ni les inscrits, ni les matchs, ni les pronostics. Un tournoi importé (start.gg, fichier) se duplique et sert de modèle comme un tournoi natif : la copie est un tournoi **interne**, modifiable, sans lien avec la source. Ses réglages sont revalidés avec les règles d'un tournoi interne ; s'ils ne les respectent pas (ex. plus de 1 024 places), la réponse est **409** avec une erreur par champ.
+
+Chaque tournoi créé (de zéro, par duplication ou depuis un modèle) est inscrit au journal d'audit, **dans la même transaction** : action `tournament.created`, cible `tournament:<id>`, auteur, et dans `after` l'origine (`from` : `scratch`, `duplicate` avec `tournamentId`, ou `template` avec `templateId`), le nom, le jeu, les dates et les formats d'étape.
+
+Champs d'un tournoi (validés par zod, voir `apps/api/src/tournaments/tournaments.schemas.ts`) :
+
+| Champ             | Règle                                                                                                                                           |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | 1 à 120 caractères (espaces de début et de fin retirés)                                                                                         |
+| `gameId`          | Un jeu existant                                                                                                                                 |
+| `startsAt`        | Date ISO 8601 **avec fuseau** (`2027-01-23T09:00:00+01:00`)                                                                                     |
+| `endsAt`          | Idem, strictement après `startsAt`                                                                                                              |
+| `location`        | `online`, `onsite` ou `mixed`                                                                                                                   |
+| `visibility`      | `public` ou `invite` (sur invitation) ; stocké dans `Tournament.isPublic`                                                                       |
+| `participantMode` | `solo` ou `team`                                                                                                                                |
+| `teamSize`        | `{ min, max }`, obligatoire en équipe : `1 ≤ min ≤ max ≤ 20` et `max ≥ 2`. En solo : absent ou `{ 1, 1 }`                                       |
+| `maxSubs`         | Remplaçants, 0 à 10 (0 par défaut) ; refusé en solo                                                                                             |
+| `capacity`        | Places (équipes ou joueurs), 2 à 1024                                                                                                           |
+| `description`     | Optionnelle, 2 000 caractères maximum ; un texte vide vaut `null`                                                                               |
+| `rules`           | Règlement, optionnel, 10 000 caractères maximum                                                                                                 |
+| `stages`          | 1 à 5 étapes `{ format, settings }`, dans l'ordre ; réglages par format dans [tournament-formats.md](tournament-formats.md#réglages-dune-étape) |
+
+La réponse renvoie toujours `teamSize` et `maxSubs` (1, 1 et 0 en solo) et les réglages d'étape complétés par leurs valeurs par défaut. En base, le mode se déduit de `Tournament.teamSize` (1 = solo). Un modèle stocke ces mêmes réglages normalisés dans `TournamentTemplate.config` ; ils sont revalidés à la lecture.
+
+Exemple, un tournoi 5v5 en ronde suisse puis élimination :
+
+```http
+POST /tournaments
+{
+  "name": "Coupe d'hiver 5v5",
+  "gameId": "{gameId}",
+  "startsAt": "2027-01-23T09:00:00+01:00",
+  "endsAt": "2027-01-23T19:00:00+01:00",
+  "location": "onsite",
+  "visibility": "public",
+  "participantMode": "team",
+  "teamSize": { "min": 5, "max": 5 },
+  "maxSubs": 1,
+  "capacity": 16,
+  "stages": [
+    { "format": "swiss", "settings": { "rounds": 4, "qualifiers": 8 } },
+    { "format": "single_elimination", "settings": { "bestOf": 3, "finalBestOf": 5 } }
+  ]
+}
+
+POST /tournaments/{id}/duplicate
+{ "name": "Coupe de printemps 5v5", "startsAt": "2027-04-10T09:00:00+02:00", "endsAt": "2027-04-10T19:00:00+02:00" }
+```
+
+Modifier un tournoi et consulter les tournois (liste, détail public) arrivent avec les issues suivantes.
 
 ## Décisions de conception
 
