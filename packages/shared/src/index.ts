@@ -430,6 +430,9 @@ export interface StageStandings {
 export interface Participant {
   id: string;
   name: string;
-  /** Tête de série : 1 = la meilleure. */
-  seed: number;
+  /**
+   * Tête de série manuelle : 1 = la meilleure ; null sans seed manuel (le moteur
+   * place alors le participant après les têtes de série, dans l'ordre d'entrée).
+   */
+  seed: number | null;
 }
