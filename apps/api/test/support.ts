@@ -4,6 +4,8 @@ import { Test } from "@nestjs/testing";
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { newSessionId, SessionStore } from "../src/auth/session.store";
+import { BadgesRepository } from "../src/badges/badges.repository";
+import type { BadgeHistory } from "../src/badges/badges.rules";
 import {
   EmailTakenError,
   UsersRepository,
@@ -104,6 +106,24 @@ export class MemoryRealtimeAccess extends RealtimeAccess {
   }
 }
 
+/** Historique résolu par utilisateur (vide par défaut) et titres choisis. */
+export class MemoryBadgesRepository extends BadgesRepository {
+  readonly histories = new Map<string, BadgeHistory>();
+  readonly titles = new Map<string, string | null>();
+
+  async history(userId: string): Promise<BadgeHistory> {
+    return this.histories.get(userId) ?? { predictions: [], pickems: [], wins: [] };
+  }
+
+  async titleOf(userId: string): Promise<string | null> {
+    return this.titles.get(userId) ?? null;
+  }
+
+  async setTitle(userId: string, badgeId: string | null): Promise<void> {
+    this.titles.set(userId, badgeId);
+  }
+}
+
 export const testConfig: AppConfig = {
   sessionSecret: "secret-de-test-uniquement-pas-un-vrai-secret",
   redisUrl: "redis://test.invalid:6379",
@@ -117,6 +137,7 @@ export interface TestApp {
   sessions: MemorySessionStore;
   prisma: MemoryPrisma;
   realtime: MemoryRealtimeAccess;
+  badges: MemoryBadgesRepository;
 }
 
 /** API complète (gardes, validation, cookies, Socket.IO) sans Redis ni PostgreSQL. */
@@ -128,6 +149,7 @@ export async function createTestApp(
   const sessions = new MemorySessionStore();
   const prisma = new MemoryPrisma();
   const realtime = new MemoryRealtimeAccess();
+  const badges = new MemoryBadgesRepository();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule], controllers })
     .overrideProvider(APP_CONFIG)
     .useValue({ ...testConfig, ...config })
@@ -139,13 +161,15 @@ export async function createTestApp(
     .useValue(sessions)
     .overrideProvider(RealtimeAccess)
     .useValue(realtime)
+    .overrideProvider(BadgesRepository)
+    .useValue(badges)
     .compile();
 
   const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
   await configureApp(app);
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
-  return { app, users, sessions, prisma, realtime };
+  return { app, users, sessions, prisma, realtime, badges };
 }
 
 /** Valeur du cookie de session posé par une réponse. */

@@ -10,6 +10,7 @@ import {
   type AuthApi,
   type RequestContext,
 } from "./auth-api";
+import { createHttpProfileApi, createMockProfileApi, type ProfileApi } from "./profile-api";
 import { createHttpPublicApi, createMockPublicApi, type PublicApi } from "./public-api";
 
 /*
@@ -72,4 +73,12 @@ let mockPublicApi: PublicApi | null = null;
 export function getPublicApi(): PublicApi {
   if (isMockApi()) return (mockPublicApi ??= createMockPublicApi());
   return createHttpPublicApi(apiUrl());
+}
+
+let mockProfileApi: ProfileApi | null = null;
+
+/** Profil de l'utilisateur connecté : la session est relayée à l'API. */
+export async function getProfileApi(): Promise<ProfileApi> {
+  if (isMockApi()) return (mockProfileApi ??= createMockProfileApi());
+  return createHttpProfileApi(apiUrl(), await sessionCookie());
 }

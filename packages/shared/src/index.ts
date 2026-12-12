@@ -213,6 +213,49 @@ export interface Badge {
   earnedAt: string;
 }
 
+/** Badge obtenu ou non, avec sa progression écrite (`GET /me/profile`). */
+export interface BadgeProgress extends Omit<Badge, "earnedAt"> {
+  /** null tant que le badge n'est pas obtenu. */
+  earnedAt: string | null;
+  /** Tournoi concerné (Meilleur pronostiqueur), sinon null. */
+  tournamentName: string | null;
+  progress: number;
+  target: number;
+}
+
+/** Statistiques de pronostiqueur, sur les pronostics résolus. */
+export interface PredictorStats {
+  points: number;
+  resolved: number;
+  correct: number;
+  bestStreak: number;
+  currentStreak: number;
+}
+
+/** Réponse de `GET /me/profile` : titre affiché, statistiques et tous les badges. */
+export interface UserProfile {
+  /** Badge obtenu choisi comme titre (`PUT /me/title`), null sans titre. */
+  title: BadgeProgress | null;
+  stats: PredictorStats;
+  badges: BadgeProgress[];
+  // TODO(backend): renvoyer rank et recentPredictions dans GET /me/profile (simulés côté web pour
+  // l'instant, voir apps/web/lib/api/profile-api.ts), puis les rendre obligatoires.
+  /** À venir côté API (classement général) : absent tant que l'API ne le fournit pas. */
+  rank?: { position: number; total: number } | null;
+  /** À venir côté API : derniers pronostics résolus, du plus récent au plus ancien. */
+  recentPredictions?: RecentPrediction[];
+}
+
+/** Pronostic résolu affiché sur le profil (« Derniers pronostics »). */
+export interface RecentPrediction {
+  matchId: string;
+  /** « Pixel Fury – Échec et Mat ». */
+  matchName: string;
+  /** Choix de l'utilisateur, score compris : « Pixel Fury 2 – 0 ». */
+  pick: string;
+  correct: boolean;
+}
+
 /** Emplacement d'un match de l'arbre. */
 export interface BracketSlot {
   /** null tant que le participant est à déterminer, ou pour un exempt. */
