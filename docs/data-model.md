@@ -21,6 +21,9 @@ erDiagram
   USER ||--o{ PICKEM_ANSWER : "répond"
   USER |o--o{ RESULT_EVENT : "enregistre"
   USER |o--o{ AUDIT_LOG : "agit"
+  USER ||--o{ FRIEND_GROUP : "crée"
+  FRIEND_GROUP ||--o{ FRIEND_GROUP_MEMBER : "réunit"
+  USER ||--o{ FRIEND_GROUP_MEMBER : "rejoint"
 ```
 
 ## Dictionnaire des champs
@@ -191,4 +194,4 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 
 - Inscriptions (statut, check-in, champs personnalisés) : sprint 1.
 - Litiges : sprint 2.
-- Classements, groupes d'amis, badges : sprint 4.
+- Classements, création et invitation dans les groupes d'amis : sprint 4 (les tables `FriendGroup` et `FriendGroupMember` existent déjà, pour les pronostics des amis). Les badges sont calculés, sans table.

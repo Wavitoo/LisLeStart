@@ -99,7 +99,6 @@ function Account({ user }: { user: AuthUser | null }) {
 }
 
 interface AppShellProps {
-  /** « Seedline » ou « Seedline admin ». */
   brand: string;
   homeHref: string;
   navLabel: string;

@@ -4,3 +4,4 @@ export {
   type FirstRoundMatch,
   type SingleEliminationBracket,
 } from "./single-elimination.js";
+export { isPredictionLocked, sharePercents, type LockableMatch } from "./predictions.js";

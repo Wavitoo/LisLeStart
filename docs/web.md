@@ -9,7 +9,9 @@ Next.js 15 (App Router), rendu côté serveur. Styles : Tailwind v4 avec les jet
 | `/`                          | public         | Accueil : salutation et tournois à suivre                             |
 | `/tournois`                  | public         | Tournois publics par statut (`?statut=direct`, `a-venir`, `termines`) |
 | `/tournois/[id]`             | public         | Page d'un tournoi : arbre, participants, planning, classement         |
+| `/tournois/[id]/direct`      | public         | Dashboard en direct plein écran, à projeter en salle                  |
 | `/connexion`, `/inscription` | public         | Connexion et création de compte (joueur ou spectateur)                |
+| `/profil`                    | connecté       | Badges et titres : statistiques, badges, choix du titre affiché       |
 | `/admin/tournois/nouveau`    | administrateur | Création de tournoi                                                   |
 
 ## Gabarit
@@ -26,15 +28,27 @@ Next.js 15 (App Router), rendu côté serveur. Styles : Tailwind v4 avec les jet
 - Champs `autocomplete` (`email`, `username`, `current-password`, `new-password`) et bouton « Afficher le mot de passe ».
 - Les actions serveur (`lib/auth/actions.ts`) posent le cookie de session sur le domaine du site : voir [security.md](security.md#authentification-et-sessions).
 - `?suite=/chemin` ramène à la page demandée après connexion ; un compte déjà connecté est redirigé.
-- Avec `API_MOCK=true`, comptes et sessions sont simulés en mémoire, avec un administrateur fictif `admin@seedline.test` / `demo-seedline-admin` (développement et tests uniquement, jamais en production).
+- Avec `API_MOCK=true`, comptes et sessions sont simulés en mémoire, avec un administrateur fictif `admin@seedline.test` / `demo-seedline-admin` et un spectateur fictif `pacome@seedline.test` / `demo-seedline-spectateur`, membre du groupe d'amis simulé « LAN du jeudi » pour voir les pronostics des amis (développement et tests uniquement, jamais en production).
 
 ## Page publique d'un tournoi
 
 - L'en-tête du tournoi est chargé avant tout envoi : un tournoi inconnu ou privé répond **404**. Les quatre sections arrivent ensuite en streaming, chacune avec son état de chargement (`<Suspense>`), son état vide et son état d'erreur : une section en panne n'empêche pas d'afficher les autres.
 - Navigation interne par ancres (`#arbre`, `#participants`, `#planning`, `#classement`) : toutes les sections sont dans la page, l'adresse reflète la section.
 - Arbre : bascule « Graphique / Liste » en onglets Radix (contrôle segmenté de la maquette). La vue liste est un tableau par tour (légende « Quarts de finale · 4 matchs », colonnes Match, Horaire, Participant 1, Participant 2, Score, Vainqueur, Format, État) : mêmes informations que les cartes de l'arbre. Chaque match de l'arbre a un nom accessible complet, par exemple « Quart de finale 1 : Les Hiboux 2, Brise-Glace 0, Les Hiboux gagne ».
+- **Fiche d'un match** (maquette « Fiche match ») : chaque carte de l'arbre est un bouton qui ouvre une boîte de dialogue (Radix, focus piégé, Échap la ferme et rend le focus à la carte). La vue liste a un bouton « Fiche » par ligne, pour rester équivalente. Après le verrouillage : répartition du public (pourcentage et nombre par participant, en texte ; la barre est décorative), scores exacts, et choix des amis (« Moi » en premier, annoncé « vous »). Avant : un encart annonce que tout s'affichera au coup d'envoi. Sans session, un lien invite à se connecter pour voir les amis. Le verrouillage est décidé par l'API, pas par le navigateur.
 - Titres : un `h1` (le tournoi), un `h2` par section, puis `h3` par tour (élimination simple) ou par partie d'arbre (tableau principal, repêchage, grande finale) avec `h4` par tour.
 - La colonne latérale « Mon pronostic » et le Pick'em de la maquette sont prévus (`TournamentLayout`, prop `aside`) mais pas encore livrés.
+
+## Dashboard en direct plein écran
+
+Maquette « Dashboard direct » (1920 × 1080, texte ≥ 18 px), ouvert depuis le bouton « Dashboard plein écran » de la page du tournoi. Sans gabarit : rien d'autre à l'écran.
+
+- **Colonne direct** : match en cours (score, poste, répartition du public en barre décorative et en texte), puis l'**arbre** (la partie d'arbre du match en direct, trois derniers tours) ou le **classement** de l'étape (poules, suisse). Sans match en direct : « Aucun match en cours ».
+- **Colonne classements** : top 5 des pronostiqueurs du tournoi, puis « À suivre » (deux prochains matchs, deux derniers résultats).
+- **Barre de contrôle** (`role="toolbar"`) : visible au mouvement de souris ou au clavier, masquée après 3 s si le focus n'y est pas. « Quitter · Échap » (retour à la page du tournoi), onglets Arbre / Classement, interrupteur « Alterner toutes les 20 s » (actif par défaut quand les deux vues existent), « Plein écran · F ». En plein écran, Échap en sort (réservé par le navigateur).
+- **Temps réel** : abonnement Socket.IO à la room du tournoi ([realtime.md](realtime.md)) ; `match:updated` et `standings:updated` déclenchent un `router.refresh()` (regroupés sur 1 s). Rechargement de secours toutes les 30 s si le temps réel ne répond pas (API simulée, coupure).
+- **Accessibilité** : écran projeté, donc annonces lecteur d'écran coupées (pas de région `aria-live`, note « Direct et répartition » de la maquette). Chaque match de l'arbre a son nom accessible complet, les classements sont des tableaux avec en-têtes, les états ont un mot ou une icône.
+- Une donnée en panne (arbre, classement, planning, pronostiqueurs) n'affiche son message que dans son panneau.
 
 ## Contrat d'API (lecture publique, sans session)
 
@@ -56,6 +70,29 @@ Ajouts au contrat de l'arbre, tous facultatifs (le mobile n'est pas touché) :
 - `BracketMatch.station` : poste, table ou terrain.
 
 Exempt : `isBye: true`, le match est `done` et `winnerId` désigne l'autre participant.
+
+### Pronostics : répartition du public et amis
+
+Servies par l'API (module `predictions`) ; simulées par `createMockPredictionsApi()` avec `API_MOCK=true`. Seuls les matchs **verrouillés** (lancés, ou heure de début passée sur l'horloge du serveur) y figurent : voir [predictions.md](predictions.md).
+
+| Route                                      | Session   | Réponse                               | Notes                                                                 |
+| ------------------------------------------ | --------- | ------------------------------------- | --------------------------------------------------------------------- |
+| `GET /tournaments/:id/predictions/crowd`   | non       | `TournamentCrowdResponse`             | Par match : nombre, part par participant (0 % compris), scores exacts |
+| `GET /tournaments/:id/predictions/friends` | oui (401) | `TournamentFriendPredictionsResponse` | Mes pronostics et ceux des membres de mes groupes d'amis              |
+
+| `GET /leaderboards?scope=tournament&id=…` | non | `LeaderboardResponse` | Dashboard : top des pronostiqueurs du tournoi (voir [mobile.md](mobile.md)) |
+
+Les deux premières routes répondent 404 pour un tournoi inconnu ou sur invitation. Le serveur Next relaie le cookie de session pour `friends` ; si l'une des deux est en panne, la fiche l'indique sans masquer l'arbre.
+
+## Badges et titres (connecté)
+
+| Route             | Réponse (`@lislestart/shared`) | Notes                                                                   |
+| ----------------- | ------------------------------ | ----------------------------------------------------------------------- |
+| `GET /me/profile` | `UserProfile`                  | Titre, statistiques, tous les badges (obtenus ou non, avec progression) |
+| `GET /me/badges`  | `Badge[]`                      | Badges obtenus seulement (contrat mobile)                               |
+| `PUT /me/title`   | `UserProfile`                  | `{ "badgeId": "…" \| null }` ; 400 si le badge n'est pas obtenu         |
+
+Règles dans [predictions.md](predictions.md#badges-et-titres). `rank` (carte « Rang général »), `recentPredictions` (« Derniers pronostics ») et les badges Œil de lynx, Arbre parfait et Rassembleur ne sont **pas encore fournis par l'API** : ils viennent de l'API simulée (`API_MOCK=true`) et les cartes sont masquées sans eux. À brancher : voir les `TODO(backend)`. Le titre se choisit par un formulaire classique (boutons radio puis « Enregistrer le titre ») : il marche sans JavaScript et le résultat est annoncé par une zone `role="status"`.
 
 ## Tests
 

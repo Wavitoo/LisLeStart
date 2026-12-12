@@ -132,6 +132,57 @@ export interface PredictionMatch {
   predictionCount: number;
 }
 
+/** Part du public pour un participant, avec le nombre de pronostics. */
+export interface CrowdShare extends DistributionShare {
+  count: number;
+}
+
+/** Part du public pour un score exact (dans l'ordre des emplacements). */
+export interface ScoreShare {
+  score: [number, number];
+  count: number;
+  percent: number;
+}
+
+/** Répartition des pronostics d'un match verrouillé. */
+export interface MatchCrowd {
+  matchId: string;
+  predictionCount: number;
+  /** Un élément par participant du match, 0 % compris. */
+  winners: CrowdShare[];
+  /** Scores exacts pronostiqués, du plus choisi au moins choisi. */
+  scores: ScoreShare[];
+}
+
+/**
+ * Réponse de `GET /tournaments/:id/predictions/crowd` (public). Seuls les matchs verrouillés y
+ * figurent : avant le coup d'envoi, la répartition reste cachée pour ne pas influencer les pronostics.
+ */
+export interface TournamentCrowdResponse {
+  serverTime: string;
+  matches: MatchCrowd[];
+}
+
+/** Pronostic d'un ami (ou de l'utilisateur lui-même) sur un match verrouillé. */
+export interface FriendPrediction {
+  userId: string;
+  displayName: string;
+  /** La ligne de l'utilisateur connecté. */
+  isMe: boolean;
+  winnerId: string;
+  score: [number, number] | null;
+}
+
+/**
+ * Réponse de `GET /tournaments/:id/predictions/friends` (connecté) : mes pronostics et ceux des
+ * membres de mes groupes d'amis, sur les seuls matchs verrouillés.
+ */
+export interface TournamentFriendPredictionsResponse {
+  /** Noms de mes groupes d'amis, triés. */
+  groupNames: string[];
+  matches: { matchId: string; predictions: FriendPrediction[] }[];
+}
+
 /** Réponse de `GET /predictions/feed` : matchs en cours et à venir des tournois suivis. */
 export interface PredictionFeedResponse {
   serverTime: string;
@@ -211,6 +262,49 @@ export interface Badge {
   name: string;
   description: string;
   earnedAt: string;
+}
+
+/** Badge obtenu ou non, avec sa progression écrite (`GET /me/profile`). */
+export interface BadgeProgress extends Omit<Badge, "earnedAt"> {
+  /** null tant que le badge n'est pas obtenu. */
+  earnedAt: string | null;
+  /** Tournoi concerné (Meilleur pronostiqueur), sinon null. */
+  tournamentName: string | null;
+  progress: number;
+  target: number;
+}
+
+/** Statistiques de pronostiqueur, sur les pronostics résolus. */
+export interface PredictorStats {
+  points: number;
+  resolved: number;
+  correct: number;
+  bestStreak: number;
+  currentStreak: number;
+}
+
+/** Réponse de `GET /me/profile` : titre affiché, statistiques et tous les badges. */
+export interface UserProfile {
+  /** Badge obtenu choisi comme titre (`PUT /me/title`), null sans titre. */
+  title: BadgeProgress | null;
+  stats: PredictorStats;
+  badges: BadgeProgress[];
+  // TODO(backend): renvoyer rank et recentPredictions dans GET /me/profile (simulés côté web pour
+  // l'instant, voir apps/web/lib/api/profile-api.ts), puis les rendre obligatoires.
+  /** À venir côté API (classement général) : absent tant que l'API ne le fournit pas. */
+  rank?: { position: number; total: number } | null;
+  /** À venir côté API : derniers pronostics résolus, du plus récent au plus ancien. */
+  recentPredictions?: RecentPrediction[];
+}
+
+/** Pronostic résolu affiché sur le profil (« Derniers pronostics »). */
+export interface RecentPrediction {
+  matchId: string;
+  /** « Pixel Fury – Échec et Mat ». */
+  matchName: string;
+  /** Choix de l'utilisateur, score compris : « Pixel Fury 2 – 0 ». */
+  pick: string;
+  correct: boolean;
 }
 
 /** Emplacement d'un match de l'arbre. */

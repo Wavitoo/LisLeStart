@@ -47,7 +47,6 @@ interface StageCardProps {
   index: number;
   count: number;
   stage: StageFormValues;
-  /** Participants qui entrent dans l'étape, si on peut le calculer. */
   entrants: number | null;
   onMove: (from: number, to: number, trigger: "up" | "down") => void;
   onRemove: (index: number) => void;
