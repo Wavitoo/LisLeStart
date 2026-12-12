@@ -6,7 +6,6 @@ import { fieldId } from "@/components/ui/field";
 import { plural } from "@/lib/plural";
 
 export interface SummaryItem {
-  /** Identifiant DOM du contrôle à focaliser. */
   target: string;
   message: string;
 }
@@ -17,7 +16,6 @@ export const LIST_TARGETS: Record<string, string> = {
   customFields: "add-custom-field",
 };
 
-/** Aplatit les erreurs react-hook-form en une liste { cible, message }. */
 export function flattenErrors(errors: FieldErrors, prefix = ""): SummaryItem[] {
   const items: SummaryItem[] = [];
   for (const [key, value] of Object.entries(errors)) {
@@ -47,7 +45,6 @@ interface ErrorSummaryProps {
   errors: FieldErrors;
   /** Incrémenté à chaque envoi refusé : le récapitulatif reprend alors le focus. */
   focusKey: number;
-  /** Consigne sous le titre, selon le formulaire. */
   instruction?: string;
 }
 
