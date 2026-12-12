@@ -10,6 +10,11 @@ import {
   type AuthApi,
   type RequestContext,
 } from "./auth-api";
+import {
+  createHttpPredictionsApi,
+  createMockPredictionsApi,
+  type PredictionsApi,
+} from "./predictions-api";
 import { createHttpPublicApi, createMockPublicApi, type PublicApi } from "./public-api";
 
 /*
@@ -72,4 +77,9 @@ let mockPublicApi: PublicApi | null = null;
 export function getPublicApi(): PublicApi {
   if (isMockApi()) return (mockPublicApi ??= createMockPublicApi());
   return createHttpPublicApi(apiUrl());
+}
+
+export async function getPredictionsApi(): Promise<PredictionsApi> {
+  if (isMockApi()) return createMockPredictionsApi(await getCurrentUser());
+  return createHttpPredictionsApi(apiUrl(), await sessionCookie());
 }

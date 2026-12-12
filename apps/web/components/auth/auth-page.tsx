@@ -30,7 +30,6 @@ export function AuthPage({
           et affronte tes amis dans des classements privés. Des points, des badges et des titres.
           Jamais d&apos;argent.
         </p>
-        {/* Illustration : un match fictif, comme sur la maquette */}
         <figure
           aria-label="Exemple de match en direct"
           className="flex max-w-130 flex-col gap-4 rounded-card border border-line bg-night px-6 pt-5 pb-6 shadow-2xl"

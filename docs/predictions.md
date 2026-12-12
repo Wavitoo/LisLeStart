@@ -9,6 +9,13 @@
 
 Le verrouillage est vérifié par l'API sur l'horloge du serveur : un pronostic envoyé après le début est refusé, quel que soit l'affichage côté client.
 
+## Répartition du public et pronostics des amis
+
+Visibles **seulement après le verrouillage** du match, pour ne pas influencer les pronostics. La règle est appliquée par l'API (`isPredictionLocked` dans `packages/engine`, même règle que le mobile) : un match encore ouvert n'apparaît tout simplement pas dans les réponses.
+
+- `GET /tournaments/:id/predictions/crowd` (public) : pour chaque match verrouillé, le nombre de pronostics, la part de chaque participant (« 72 % voient Les Hiboux gagner ») et la répartition des scores exacts. Les pourcentages sont des entiers dont la somme fait 100 (`sharePercents`, méthode du plus fort reste). Les comptes sont agrégés par PostgreSQL (`groupBy`), ce qui tient avec des milliers de spectateurs sur un même match.
+- `GET /tournaments/:id/predictions/friends` (connecté) : mon pronostic et ceux des membres de mes groupes d'amis (`FriendGroup`), avec les noms de mes groupes.
+
 ## Barème (configurable par l'administrateur)
 
 Points par bonne réponse, bonus pour le score exact, points croissants à mesure qu'on avance dans l'arbre.

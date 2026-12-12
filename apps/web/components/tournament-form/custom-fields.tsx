@@ -10,7 +10,6 @@ import { Icon } from "@/components/ui/icon";
 import { cx } from "@/lib/cx";
 import { LIMITS, type TournamentFormValues } from "@/lib/tournament-form/schema";
 
-/** Valide le libellé d'un nouveau champ ; renvoie le message d'erreur ou null. */
 export function validateCustomFieldLabel(label: string, existing: string[]): string | null {
   const value = label.trim();
   if (value === "") return "Indique le nom du champ : par exemple « Pseudo en jeu ».";
@@ -23,7 +22,6 @@ export function validateCustomFieldLabel(label: string, existing: string[]): str
   return null;
 }
 
-/** Champs personnalisés demandés à l'inscription : puces retirables et ajout dans une boîte de dialogue. */
 export function CustomFields() {
   const { control, formState } = useFormContext<TournamentFormValues>();
   const { fields, append, remove } = useFieldArray({ control, name: "customFields" });

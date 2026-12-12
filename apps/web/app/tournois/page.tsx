@@ -19,7 +19,6 @@ const GROUPS: { status: TournamentStatus; title: string; filter: string; param: 
 
 type Props = { searchParams: Promise<{ statut?: string | string[] }> };
 
-/** Liste des tournois publics (maquette « Tournois — liste »), regroupés par statut. */
 export default async function TournamentsPage({ searchParams }: Props) {
   const { statut } = await searchParams;
   const selected = GROUPS.find((group) => group.param === statut);

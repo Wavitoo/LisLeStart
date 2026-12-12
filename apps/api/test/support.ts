@@ -11,6 +11,12 @@ import {
   type StoredUser,
 } from "../src/auth/users.repository";
 import { APP_CONFIG, type AppConfig } from "../src/config";
+import {
+  PredictionsRepository,
+  type PredictionCount,
+  type StoredFriendPrediction,
+  type StoredMatch,
+} from "../src/predictions/predictions.repository";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { RealtimeAccess, type TournamentVisibility } from "../src/realtime/realtime.access";
 
@@ -104,6 +110,66 @@ export class MemoryRealtimeAccess extends RealtimeAccess {
   }
 }
 
+interface PredictionRow {
+  matchId: string;
+  userId: string;
+  winner: string;
+  score: string | null;
+}
+
+/** Tournois, matchs, pronostics et groupes d'amis en mémoire, agrégés comme le ferait PostgreSQL. */
+export class MemoryPredictionsRepository extends PredictionsRepository {
+  readonly tournaments = new Map<string, { isPublic: boolean; matches: StoredMatch[] }>();
+  readonly predictions: PredictionRow[] = [];
+  readonly groups: { name: string; members: string[] }[] = [];
+  readonly names = new Map<string, string>();
+
+  async tournament(id: string) {
+    const t = this.tournaments.get(id);
+    return t ? { isPublic: t.isPublic } : null;
+  }
+
+  async matches(tournamentId: string) {
+    return this.tournaments.get(tournamentId)?.matches ?? [];
+  }
+
+  private count(matchIds: string[], key: (p: PredictionRow) => string | null): PredictionCount[] {
+    const counts = new Map<string, PredictionCount>();
+    for (const p of this.predictions) {
+      const value = key(p);
+      if (!matchIds.includes(p.matchId) || value === null) continue;
+      const id = `${p.matchId}|${value}`;
+      const entry = counts.get(id) ?? { matchId: p.matchId, value, count: 0 };
+      entry.count += 1;
+      counts.set(id, entry);
+    }
+    return [...counts.values()];
+  }
+
+  async winnerCounts(matchIds: string[]) {
+    return this.count(matchIds, (p) => p.winner);
+  }
+
+  async scoreCounts(matchIds: string[]) {
+    return this.count(matchIds, (p) => p.score);
+  }
+
+  async groupNames(userId: string) {
+    return this.groups
+      .filter((g) => g.members.includes(userId))
+      .map((g) => g.name)
+      .sort();
+  }
+
+  async friendPredictions(userId: string, matchIds: string[]): Promise<StoredFriendPrediction[]> {
+    const mine = this.groups.filter((g) => g.members.includes(userId));
+    const visible = new Set([userId, ...mine.flatMap((g) => g.members)]);
+    return this.predictions
+      .filter((p) => matchIds.includes(p.matchId) && visible.has(p.userId))
+      .map((p) => ({ ...p, displayName: this.names.get(p.userId) ?? p.userId }));
+  }
+}
+
 export const testConfig: AppConfig = {
   sessionSecret: "secret-de-test-uniquement-pas-un-vrai-secret",
   redisUrl: "redis://test.invalid:6379",
@@ -117,6 +183,7 @@ export interface TestApp {
   sessions: MemorySessionStore;
   prisma: MemoryPrisma;
   realtime: MemoryRealtimeAccess;
+  predictions: MemoryPredictionsRepository;
 }
 
 /** API complète (gardes, validation, cookies, Socket.IO) sans Redis ni PostgreSQL. */
@@ -128,6 +195,7 @@ export async function createTestApp(
   const sessions = new MemorySessionStore();
   const prisma = new MemoryPrisma();
   const realtime = new MemoryRealtimeAccess();
+  const predictions = new MemoryPredictionsRepository();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule], controllers })
     .overrideProvider(APP_CONFIG)
     .useValue({ ...testConfig, ...config })
@@ -139,13 +207,15 @@ export async function createTestApp(
     .useValue(sessions)
     .overrideProvider(RealtimeAccess)
     .useValue(realtime)
+    .overrideProvider(PredictionsRepository)
+    .useValue(predictions)
     .compile();
 
   const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
   await configureApp(app);
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
-  return { app, users, sessions, prisma, realtime };
+  return { app, users, sessions, prisma, realtime, predictions };
 }
 
 /** Valeur du cookie de session posé par une réponse. */
