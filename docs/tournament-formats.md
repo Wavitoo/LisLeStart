@@ -2,13 +2,13 @@
 
 Un tournoi est une suite d'étapes, chacune avec son format. Toute la logique vit dans `packages/engine`.
 
-| Format                                | Statut                         | Code                    |
-| ------------------------------------- | ------------------------------ | ----------------------- |
-| Élimination simple (avec exempts)     | Sprint 0 : premier tour généré | `single-elimination.ts` |
-| Élimination double                    | Sprint 1                       |                         |
-| Poules (round robin)                  | Sprint 2                       |                         |
-| Ronde suisse (sans rematch, Buchholz) | Sprint 2                       |                         |
-| FFA (points de placement)             | Sprint 2                       |                         |
+| Format                                | Statut                   | Code                    |
+| ------------------------------------- | ------------------------ | ----------------------- |
+| Élimination simple (avec exempts)     | Sprint 1 : arbre complet | `single-elimination.ts` |
+| Élimination double                    | Sprint 1                 |                         |
+| Poules (round robin)                  | Sprint 2                 |                         |
+| Ronde suisse (sans rematch, Buchholz) | Sprint 2                 |                         |
+| FFA (points de placement)             | Sprint 2                 |                         |
 
 ## Seeding
 
