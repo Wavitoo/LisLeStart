@@ -167,6 +167,8 @@ function Friends({
             p.isMe && "border border-violet bg-violet-soft",
           )}
         >
+          {/* Colonne de rang vide, comme la ligne de classement de la maquette */}
+          <span aria-hidden="true" className="w-7 shrink-0" />
           <span
             aria-hidden="true"
             className="flex size-8 shrink-0 items-center justify-center rounded-full border border-violet bg-violet-soft type-label text-violet-text"

@@ -87,6 +87,18 @@ describe("Fiche d'un match", () => {
     expect(dialog).not.toHaveTextContent("mon choix");
   });
 
+  it("Tab reste dans la fiche et « Fermer » se déclenche au clavier", async () => {
+    const { user, dialog } = await open(/^Quart de finale 1 :/, signedIn);
+    for (let i = 0; i < 5; i++) {
+      await user.tab();
+      expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    }
+    within(dialog).getByRole("button", { name: "Fermer" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Quart de finale 1 :/ })).toHaveFocus();
+  });
+
   it("Échap ferme la fiche et rend le focus au match", async () => {
     const { user } = await open(/^Quart de finale 1 :/, signedIn);
     await user.keyboard("{Escape}");
