@@ -132,6 +132,57 @@ export interface PredictionMatch {
   predictionCount: number;
 }
 
+/** Part du public pour un participant, avec le nombre de pronostics. */
+export interface CrowdShare extends DistributionShare {
+  count: number;
+}
+
+/** Part du public pour un score exact (dans l'ordre des emplacements). */
+export interface ScoreShare {
+  score: [number, number];
+  count: number;
+  percent: number;
+}
+
+/** Répartition des pronostics d'un match verrouillé. */
+export interface MatchCrowd {
+  matchId: string;
+  predictionCount: number;
+  /** Un élément par participant du match, 0 % compris. */
+  winners: CrowdShare[];
+  /** Scores exacts pronostiqués, du plus choisi au moins choisi. */
+  scores: ScoreShare[];
+}
+
+/**
+ * Réponse de `GET /tournaments/:id/predictions/crowd` (public). Seuls les matchs verrouillés y
+ * figurent : avant le coup d'envoi, la répartition reste cachée pour ne pas influencer les pronostics.
+ */
+export interface TournamentCrowdResponse {
+  serverTime: string;
+  matches: MatchCrowd[];
+}
+
+/** Pronostic d'un ami (ou de l'utilisateur lui-même) sur un match verrouillé. */
+export interface FriendPrediction {
+  userId: string;
+  displayName: string;
+  /** La ligne de l'utilisateur connecté. */
+  isMe: boolean;
+  winnerId: string;
+  score: [number, number] | null;
+}
+
+/**
+ * Réponse de `GET /tournaments/:id/predictions/friends` (connecté) : mes pronostics et ceux des
+ * membres de mes groupes d'amis, sur les seuls matchs verrouillés.
+ */
+export interface TournamentFriendPredictionsResponse {
+  /** Noms de mes groupes d'amis, triés. */
+  groupNames: string[];
+  matches: { matchId: string; predictions: FriendPrediction[] }[];
+}
+
 /** Réponse de `GET /predictions/feed` : matchs en cours et à venir des tournois suivis. */
 export interface PredictionFeedResponse {
   serverTime: string;

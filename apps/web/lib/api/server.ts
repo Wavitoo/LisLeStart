@@ -11,6 +11,11 @@ import {
   type RequestContext,
 } from "./auth-api";
 import { createHttpProfileApi, createMockProfileApi, type ProfileApi } from "./profile-api";
+import {
+  createHttpPredictionsApi,
+  createMockPredictionsApi,
+  type PredictionsApi,
+} from "./predictions-api";
 import { createHttpPublicApi, createMockPublicApi, type PublicApi } from "./public-api";
 
 /*
@@ -81,4 +86,9 @@ let mockProfileApi: ProfileApi | null = null;
 export async function getProfileApi(): Promise<ProfileApi> {
   if (isMockApi()) return (mockProfileApi ??= createMockProfileApi());
   return createHttpProfileApi(apiUrl(), await sessionCookie());
+}
+
+export async function getPredictionsApi(): Promise<PredictionsApi> {
+  if (isMockApi()) return createMockPredictionsApi(await getCurrentUser());
+  return createHttpPredictionsApi(apiUrl(), await sessionCookie());
 }

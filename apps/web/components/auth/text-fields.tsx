@@ -13,7 +13,6 @@ interface TextFieldProps extends InputProps {
   hint?: ReactNode;
 }
 
-/** Champ texte libellé, avec aide et erreur liées par aria-describedby. */
 export function AuthTextField({ name, label, error, hint, ...input }: TextFieldProps) {
   const id = fieldId(name);
   return (

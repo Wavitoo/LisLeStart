@@ -38,7 +38,6 @@ export interface AuthApi {
 
 export const SESSION_COOKIE = "sid";
 
-/** En-tête Cookie relayé à l'API pour une session donnée. */
 export function sessionCookieHeader(sessionId: string): string {
   return `${SESSION_COOKIE}=${encodeURIComponent(sessionId)}`;
 }
@@ -152,6 +151,13 @@ export const MOCK_ADMIN_CREDENTIALS = {
   password: "demo-seedline-admin",
 } as const;
 
+/** Spectateur fictif, membre du groupe d'amis simulé « LAN du jeudi » (voir predictions-api). */
+export const MOCK_SPECTATOR_CREDENTIALS = {
+  email: "pacome@seedline.test",
+  password: "demo-seedline-spectateur",
+} as const;
+export const MOCK_SPECTATOR_ID = "mock-pacome";
+
 interface MockStore {
   users: Map<string, { user: AuthUser; password: string }>;
   sessions: Map<string, string>;
@@ -173,6 +179,15 @@ function mockStore(): MockStore {
         role: "admin",
       },
       password: MOCK_ADMIN_CREDENTIALS.password,
+    });
+    users.set(MOCK_SPECTATOR_CREDENTIALS.email, {
+      user: {
+        id: MOCK_SPECTATOR_ID,
+        email: MOCK_SPECTATOR_CREDENTIALS.email,
+        displayName: "Pacôme",
+        role: "spectator",
+      },
+      password: MOCK_SPECTATOR_CREDENTIALS.password,
     });
     holder.__seedlineMockAuth = { users, sessions: new Map() };
   }
