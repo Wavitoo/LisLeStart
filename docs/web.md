@@ -26,13 +26,14 @@ Next.js 15 (App Router), rendu côté serveur. Styles : Tailwind v4 avec les jet
 - Champs `autocomplete` (`email`, `username`, `current-password`, `new-password`) et bouton « Afficher le mot de passe ».
 - Les actions serveur (`lib/auth/actions.ts`) posent le cookie de session sur le domaine du site : voir [security.md](security.md#authentification-et-sessions).
 - `?suite=/chemin` ramène à la page demandée après connexion ; un compte déjà connecté est redirigé.
-- Avec `API_MOCK=true`, comptes et sessions sont simulés en mémoire, avec un administrateur fictif `admin@seedline.test` / `demo-seedline-admin` (développement et tests uniquement, jamais en production).
+- Avec `API_MOCK=true`, comptes et sessions sont simulés en mémoire, avec un administrateur fictif `admin@seedline.test` / `demo-seedline-admin` et un spectateur fictif `pacome@seedline.test` / `demo-seedline-spectateur`, membre du groupe d'amis simulé « LAN du jeudi » pour voir les pronostics des amis (développement et tests uniquement, jamais en production).
 
 ## Page publique d'un tournoi
 
 - L'en-tête du tournoi est chargé avant tout envoi : un tournoi inconnu ou privé répond **404**. Les quatre sections arrivent ensuite en streaming, chacune avec son état de chargement (`<Suspense>`), son état vide et son état d'erreur : une section en panne n'empêche pas d'afficher les autres.
 - Navigation interne par ancres (`#arbre`, `#participants`, `#planning`, `#classement`) : toutes les sections sont dans la page, l'adresse reflète la section.
 - Arbre : bascule « Graphique / Liste » en onglets Radix (contrôle segmenté de la maquette). La vue liste est un tableau par tour (légende « Quarts de finale · 4 matchs », colonnes Match, Horaire, Participant 1, Participant 2, Score, Vainqueur, Format, État) : mêmes informations que les cartes de l'arbre. Chaque match de l'arbre a un nom accessible complet, par exemple « Quart de finale 1 : Les Hiboux 2, Brise-Glace 0, Les Hiboux gagne ».
+- **Fiche d'un match** (maquette « Fiche match ») : chaque carte de l'arbre est un bouton qui ouvre une boîte de dialogue (Radix, focus piégé, Échap la ferme et rend le focus à la carte). La vue liste a un bouton « Fiche » par ligne, pour rester équivalente. Après le verrouillage : répartition du public (pourcentage et nombre par participant, en texte ; la barre est décorative), scores exacts, et choix des amis (« Moi » en premier, annoncé « vous »). Avant : un encart annonce que tout s'affichera au coup d'envoi. Sans session, un lien invite à se connecter pour voir les amis. Le verrouillage est décidé par l'API, pas par le navigateur.
 - Titres : un `h1` (le tournoi), un `h2` par section, puis `h3` par tour (élimination simple) ou par partie d'arbre (tableau principal, repêchage, grande finale) avec `h4` par tour.
 - La colonne latérale « Mon pronostic » et le Pick'em de la maquette sont prévus (`TournamentLayout`, prop `aside`) mais pas encore livrés.
 
@@ -56,6 +57,17 @@ Ajouts au contrat de l'arbre, tous facultatifs (le mobile n'est pas touché) :
 - `BracketMatch.station` : poste, table ou terrain.
 
 Exempt : `isBye: true`, le match est `done` et `winnerId` désigne l'autre participant.
+
+### Pronostics : répartition du public et amis
+
+Servies par l'API (module `predictions`) ; simulées par `createMockPredictionsApi()` avec `API_MOCK=true`. Seuls les matchs **verrouillés** (lancés, ou heure de début passée sur l'horloge du serveur) y figurent : voir [predictions.md](predictions.md).
+
+| Route                                      | Session   | Réponse                               | Notes                                                                 |
+| ------------------------------------------ | --------- | ------------------------------------- | --------------------------------------------------------------------- |
+| `GET /tournaments/:id/predictions/crowd`   | non       | `TournamentCrowdResponse`             | Par match : nombre, part par participant (0 % compris), scores exacts |
+| `GET /tournaments/:id/predictions/friends` | oui (401) | `TournamentFriendPredictionsResponse` | Mes pronostics et ceux des membres de mes groupes d'amis              |
+
+Les deux routes répondent 404 pour un tournoi inconnu ou sur invitation. Le serveur Next relaie le cookie de session pour `friends` ; si l'une des deux est en panne, la fiche l'indique sans masquer l'arbre.
 
 ## Tests
 

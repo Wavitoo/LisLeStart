@@ -57,7 +57,7 @@ function renderView(tournament: MockTournament, overrides: ViewOverrides = {}) {
 }
 
 const groupNames = () =>
-  screen.getAllByRole("group").map((group) => group.getAttribute("aria-label"));
+  screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
 
 describe("Arbre à élimination simple (exempts, à déterminer)", () => {
   it("un titre par tour, une liste par tour, un match par élément de liste", () => {
@@ -119,15 +119,15 @@ describe("Arbre à élimination double", () => {
   it("vainqueur, match en direct, match à venir et à déterminer, lisibles sans la couleur", () => {
     const { container } = render(<Bracket stage={stageOf("coupe-hiver")} level={3} />);
     expect(
-      screen.getByRole("group", {
+      screen.getByRole("button", {
         name: "Quart de finale 1 : Les Hiboux 2, Brise-Glace 0, Les Hiboux gagne",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("group", { name: "Demi-finale 1 : Les Hiboux 1, Kraken Club 0, en cours" }),
+      screen.getByRole("button", { name: "Demi-finale 1 : Les Hiboux 1, Kraken Club 0, en cours" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("group", {
+      screen.getByRole("button", {
         name: "Repêchage tour 2 · match 1 : Vainqueur repêchage 1, Perdant demie 2, à venir",
       }),
     ).toBeInTheDocument();
@@ -194,6 +194,7 @@ describe("Vue liste équivalente", () => {
         "Vainqueur",
         "Format",
         "État",
+        "Pronostics",
       ]);
     }
   });

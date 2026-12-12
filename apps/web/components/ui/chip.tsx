@@ -34,7 +34,6 @@ export function Chip({
       )}
     >
       {variant === "live" ? (
-        // Icône « Direct » de la maquette
         <img src="/brand/icon-live.svg" alt="" width={16} height={16} className="size-4" />
       ) : (
         icon && <span aria-hidden="true">{icon}</span>

@@ -86,6 +86,8 @@ model User {
   answers      PickemAnswer[]
   auditEntries AuditLog[]
   resultEvents ResultEvent[]
+  ownedGroups  FriendGroup[]
+  friendGroups FriendGroupMember[]
 }
 
 model Game {
@@ -223,7 +225,7 @@ model Prediction {
   matchId   String
   match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
   winner    String
-  score     String?
+  score     String? // score exact « 2-1 », dans l'ordre des emplacements
   points    Int?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -257,6 +259,30 @@ model PickemAnswer {
   points     Int?
 
   @@unique([questionId, userId])
+}
+
+/// Groupe d'amis : ses membres voient les pronostics des autres après le verrouillage
+model FriendGroup {
+  id         String              @id @default(cuid())
+  name       String
+  inviteCode String              @unique
+  ownerId    String
+  owner      User                @relation(fields: [ownerId], references: [id])
+  createdAt  DateTime            @default(now())
+  members    FriendGroupMember[]
+
+  @@index([ownerId])
+}
+
+model FriendGroupMember {
+  groupId  String
+  group    FriendGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  joinedAt DateTime    @default(now())
+
+  @@id([groupId, userId])
+  @@index([userId])
 }
 
 /// Journal d'audit en ajout seul

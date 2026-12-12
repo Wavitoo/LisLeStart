@@ -8,9 +8,10 @@ import { ScheduleSection } from "@/components/tournament/schedule-section";
 import { SectionLoading, type SectionData } from "@/components/tournament/section";
 import { StandingsSection } from "@/components/tournament/standings-section";
 import { TournamentView } from "@/components/tournament/tournament-view";
-import { getPublicApi } from "@/lib/api/server";
+import type { TournamentPredictions } from "@/lib/api/predictions-api";
+import { getCurrentUser, getPredictionsApi, getPublicApi } from "@/lib/api/server";
 
-// Données en direct, page publique sans session : rendue à chaque requête côté serveur.
+// Données en direct, rendues à chaque requête côté serveur ; la session ne sert qu'aux amis.
 export const dynamic = "force-dynamic";
 
 type Props = { params: Promise<{ id: string }> };
@@ -33,8 +34,21 @@ async function load<T>(promise: Promise<T>): Promise<SectionData<T>> {
   }
 }
 
+async function loadPredictions(id: string): Promise<TournamentPredictions> {
+  const [api, user] = await Promise.all([getPredictionsApi(), getCurrentUser()]);
+  const [crowd, friends] = await Promise.all([
+    api.crowd(id).catch(() => null),
+    user ? api.friends(id).catch(() => null) : null,
+  ]);
+  return { crowd, friends, signedIn: user !== null };
+}
+
 async function Bracket({ id }: { id: string }) {
-  return <BracketSection result={await load(getPublicApi().bracket(id))} />;
+  const [result, predictions] = await Promise.all([
+    load(getPublicApi().bracket(id)),
+    loadPredictions(id),
+  ]);
+  return <BracketSection result={result} predictions={predictions} />;
 }
 async function Participants({ id }: { id: string }) {
   return <ParticipantsSection result={await load(getPublicApi().participants(id))} />;
@@ -54,7 +68,6 @@ export default async function TournamentPage({ params }: Props) {
   const detail = await getTournament(id);
   if (!detail) notFound();
 
-  // Les sections arrivent ensuite en streaming, chacune avec son état de chargement.
   return (
     <SiteShell>
       <TournamentView

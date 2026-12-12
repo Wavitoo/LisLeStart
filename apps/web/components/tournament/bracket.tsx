@@ -1,13 +1,16 @@
 import type { BracketMatch, BracketRound, BracketStage } from "@lislestart/shared";
 import { Chip } from "@/components/ui/chip";
 import { Heading, nextLevel, type HeadingLevel } from "@/components/ui/heading";
+import type { TournamentPredictions } from "@/lib/api/predictions-api";
 import {
   describeMatch,
   formatTime,
   MATCH_STATUS_LABELS,
+  matchName,
   roundsBySide,
   SIDE_LABELS,
 } from "@/lib/tournament/format";
+import { MatchSheet } from "./match-sheet";
 import { ScrollRegion } from "./section";
 import { TeamSlot, type SlotOutcome } from "./team-slot";
 
@@ -36,30 +39,65 @@ function MatchStatus({ match }: { match: BracketMatch }) {
   return <span className="type-body-s text-fg-secondary">{MATCH_STATUS_LABELS[match.status]}</span>;
 }
 
+export const NO_PREDICTIONS: TournamentPredictions = {
+  crowd: null,
+  friends: null,
+  signedIn: false,
+};
+
 /**
- * Un match : un groupe dont le nom accessible se lit en entier (« Quart de finale 1 : Les Hiboux 2,
- * Brise-Glace 0, Les Hiboux gagne »). Le rendu visuel est masqué aux lecteurs d'écran pour ne pas
- * lire deux fois la même information. Il ne contient rien de focalisable.
+ * Un match : un bouton dont le nom accessible se lit en entier (« Quart de finale 1 : Les Hiboux 2,
+ * Brise-Glace 0, Les Hiboux gagne ») et qui ouvre la fiche du match (aria-haspopup="dialog"). Le
+ * rendu visuel est masqué aux lecteurs d'écran pour ne pas lire deux fois la même information.
  */
-function BracketMatchCard({ round, match }: { round: BracketRound; match: BracketMatch }) {
+function BracketMatchCard({
+  round,
+  match,
+  predictions,
+}: {
+  round: BracketRound;
+  match: BracketMatch;
+  predictions: TournamentPredictions;
+}) {
+  const trigger = (
+    <button
+      type="button"
+      aria-label={describeMatch(round, match)}
+      data-match-id={match.id}
+      className="w-full rounded-control text-left hover:bg-raised/50"
+    >
+      <div aria-hidden="true" className="flex flex-col gap-1.5">
+        <div className="flex min-h-8 items-center justify-between gap-2">
+          <MatchStatus match={match} />
+          <span className="type-body-s text-fg-muted">BO{match.bestOf}</span>
+        </div>
+        {match.slots.map((slot, index) => (
+          <TeamSlot key={index} slot={slot} outcome={outcomeOf(match, slot.participantId)} />
+        ))}
+      </div>
+    </button>
+  );
   return (
     <li>
-      <div role="group" aria-label={describeMatch(round, match)} data-match-id={match.id}>
-        <div aria-hidden="true" className="flex flex-col gap-1.5">
-          <div className="flex min-h-8 items-center justify-between gap-2">
-            <MatchStatus match={match} />
-            <span className="type-body-s text-fg-muted">BO{match.bestOf}</span>
-          </div>
-          {match.slots.map((slot, index) => (
-            <TeamSlot key={index} slot={slot} outcome={outcomeOf(match, slot.participantId)} />
-          ))}
-        </div>
-      </div>
+      <MatchSheet
+        match={match}
+        name={matchName(round, match)}
+        predictions={predictions}
+        trigger={trigger}
+      />
     </li>
   );
 }
 
-function Rounds({ rounds, level }: { rounds: BracketRound[]; level: HeadingLevel }) {
+function Rounds({
+  rounds,
+  level,
+  predictions,
+}: {
+  rounds: BracketRound[];
+  level: HeadingLevel;
+  predictions: TournamentPredictions;
+}) {
   return (
     <div className="flex min-w-max gap-6">
       {rounds.map((round) => (
@@ -70,7 +108,12 @@ function Rounds({ rounds, level }: { rounds: BracketRound[]; level: HeadingLevel
           {/* Les tours suivants se centrent entre les matchs qui les alimentent, comme sur la maquette */}
           <ol className="flex flex-1 flex-col justify-around gap-5">
             {round.matches.map((match) => (
-              <BracketMatchCard key={match.id} round={round} match={match} />
+              <BracketMatchCard
+                key={match.id}
+                round={round}
+                match={match}
+                predictions={predictions}
+              />
             ))}
           </ol>
         </div>
@@ -84,14 +127,22 @@ function Rounds({ rounds, level }: { rounds: BracketRound[]; level: HeadingLevel
  * Élimination double : un titre par partie (tableau principal, repêchage, grande finale) au niveau
  * `level`, puis un titre par tour au niveau suivant.
  */
-export function Bracket({ stage, level }: { stage: BracketStage; level: HeadingLevel }) {
+export function Bracket({
+  stage,
+  level,
+  predictions = NO_PREDICTIONS,
+}: {
+  stage: BracketStage;
+  level: HeadingLevel;
+  predictions?: TournamentPredictions;
+}) {
   const sides = roundsBySide(stage.rounds);
   const hasSides = sides.some((group) => group.side !== null);
 
   if (!hasSides) {
     return (
       <ScrollRegion label={`Arbre ${stage.name}, défilement horizontal`}>
-        <Rounds rounds={stage.rounds} level={level} />
+        <Rounds rounds={stage.rounds} level={level} predictions={predictions} />
       </ScrollRegion>
     );
   }
@@ -106,7 +157,7 @@ export function Bracket({ stage, level }: { stage: BracketStage; level: HeadingL
               {title}
             </Heading>
             <ScrollRegion label={`${title}, défilement horizontal`}>
-              <Rounds rounds={group.rounds} level={nextLevel(level)} />
+              <Rounds rounds={group.rounds} level={nextLevel(level)} predictions={predictions} />
             </ScrollRegion>
           </div>
         );
