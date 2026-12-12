@@ -16,7 +16,7 @@ Placement standard : les têtes de série 1 et 2 ne peuvent se croiser qu'en fin
 
 ## Poules (round robin)
 
-Code : `packages/engine/src/round-robin.ts`, tests dans `round-robin.test.ts`. Trois fonctions pures : mêmes entrées → même sortie, quel que soit l'ordre des listes reçues ; les entrées ne sont jamais modifiées. Chaque participant (`Participant` de `@lislestart/shared`) doit avoir un identifiant **et** une tête de série uniques : un doublon est refusé, car l'ordre des ex æquo et la répartition en poules en dépendent.
+Code : `packages/engine/src/round-robin.ts`, tests dans `round-robin.test.ts`. Trois fonctions pures : mêmes entrées → même sortie, quel que soit l'ordre des listes reçues ; les entrées ne sont jamais modifiées. Chaque participant (`Participant` de `@lislestart/shared`) doit avoir un identifiant unique ; une tête de série (`seed`), si elle est fournie, doit être un entier ≥ 1 et unique. Un doublon est refusé, car l'ordre des ex æquo et la répartition en poules en dépendent. Les participants sans seed (`seed: null`) passent après les têtes de série, dans l'ordre d'entrée (même règle que l'élimination simple, voir [Ordre de seed](#ordre-de-seed)).
 
 ### Répartition en poules : le serpentin
 
@@ -30,7 +30,7 @@ ligne 3 (→)                   7    8    9
 ligne 4 (←)                             10
 ```
 
-Résultat : A = 1, 6, 7 · B = 2, 5, 8 · C = 3, 4, 9, 10. Les tailles diffèrent d'au plus 1. Erreurs : nombre de poules qui n'est pas un entier ≥ 1, moins de 2 participants par poule, identifiant ou tête de série en double.
+Résultat : A = 1, 6, 7 · B = 2, 5, 8 · C = 3, 4, 9, 10. Les tailles diffèrent d'au plus 1. Erreurs : nombre de poules qui n'est pas un entier ≥ 1, moins de 2 participants par poule, identifiant ou tête de série en double, tête de série qui n'est pas un entier ≥ 1.
 
 ### Calendrier : la méthode du cercle
 

@@ -65,9 +65,11 @@ const SUPPORTED_TIEBREAKERS: ReadonlySet<Tiebreaker> = new Set(["head_to_head", 
 /** Clé non ordonnée d'une paire d'identifiants. */
 const pairKey = (x: string, y: string): string => (x < y ? `${x}\u0000${y}` : `${y}\u0000${x}`);
 
-const bySeed = (x: Participant, y: Participant): number => x.seed - y.seed;
-
-/** Vérifie identifiants et têtes de série uniques, puis renvoie une copie triée par tête de série. */
+/**
+ * Vérifie identifiants et têtes de série uniques, puis renvoie une copie dans l'ordre de seed
+ * effectif : d'abord les participants avec un seed manuel (croissant), puis les autres
+ * (seed null) dans l'ordre d'entrée. Même règle que l'élimination simple.
+ */
 function sortedUnique(participants: readonly Participant[]): Participant[] {
   const ids = new Set<string>();
   const seeds = new Set<number>();
@@ -75,15 +77,25 @@ function sortedUnique(participants: readonly Participant[]): Participant[] {
     if (ids.has(p.id)) {
       throw new Error(`Identifiant de participant en double : ${p.id}.`);
     }
+    ids.add(p.id);
+    if (p.seed === null) continue;
+    if (!Number.isInteger(p.seed) || p.seed < 1) {
+      throw new RangeError(
+        `La tête de série de « ${p.id} » doit être un entier ≥ 1 (reçu : ${p.seed}).`,
+      );
+    }
     if (seeds.has(p.seed)) {
       throw new Error(
         `Chaque participant doit avoir une tête de série unique (doublon : ${p.seed}).`,
       );
     }
-    ids.add(p.id);
     seeds.add(p.seed);
   }
-  return [...participants].sort(bySeed);
+  const seeded = participants
+    .filter((p) => p.seed !== null)
+    .sort((x, y) => (x.seed ?? 0) - (y.seed ?? 0));
+  const unseeded = participants.filter((p) => p.seed === null);
+  return [...seeded, ...unseeded];
 }
 
 /**
@@ -127,6 +139,8 @@ export function buildSchedule(groupParticipants: readonly Participant[]): RoundR
   if (sorted.length < 2) {
     throw new RangeError("Il faut au moins 2 participants dans une poule.");
   }
+  // Rang dans l'ordre de seed effectif (0 = meilleure tête de série), seed null compris.
+  const rank = new Map(sorted.map((p, i) => [p.id, i]));
 
   // Un emplacement vide (null) complète une poule impaire : l'adversaire du vide est au repos.
   const circle: (Participant | null)[] = sorted.length % 2 === 0 ? [...sorted] : [...sorted, null];
@@ -143,7 +157,7 @@ export function buildSchedule(groupParticipants: readonly Participant[]): RoundR
         bye = x ?? y;
         continue;
       }
-      const [a, b] = x.seed < y.seed ? [x, y] : [y, x];
+      const [a, b] = rank.get(x.id)! < rank.get(y.id)! ? [x, y] : [y, x];
       matches.push({ round: r + 1, number: matches.length + 1, a, b });
     }
     rounds.push({ round: r + 1, matches, bye });

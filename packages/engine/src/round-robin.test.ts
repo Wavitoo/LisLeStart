@@ -93,6 +93,25 @@ describe("buildGroups", () => {
     expect(() => buildGroups(list, 1)).toThrow(/tête de série unique/);
   });
 
+  it("refuse une tête de série qui n'est pas un entier ≥ 1", () => {
+    const list = players(4);
+    list[3] = { ...list[3]!, seed: 0 };
+    expect(() => buildGroups(list, 1)).toThrow(/entier ≥ 1/);
+  });
+
+  it("place les participants sans seed après les têtes de série, dans l'ordre d'entrée", () => {
+    const list: Participant[] = [
+      { id: "x", name: "X", seed: null },
+      { id: "s2", name: "S2", seed: 2 },
+      { id: "y", name: "Y", seed: null },
+      { id: "s1", name: "S1", seed: 1 },
+    ];
+    expect(buildGroups(list, 2).map((g) => g.map((p) => p.id))).toEqual([
+      ["s1", "y"],
+      ["s2", "x"],
+    ]);
+  });
+
   it("ne modifie pas les entrées", () => {
     const list = [...players(6)].reverse();
     const copy = structuredClone(list);
@@ -102,6 +121,16 @@ describe("buildGroups", () => {
 });
 
 describe("buildSchedule", () => {
+  it("met en a le mieux placé, un participant sans seed passant après les têtes de série", () => {
+    const group: Participant[] = [
+      { id: "x", name: "X", seed: null },
+      { id: "s1", name: "S1", seed: 1 },
+      { id: "y", name: "Y", seed: null },
+    ];
+    const matches = buildSchedule(group).flatMap((r) => r.matches);
+    expect(matches.map((m) => `${m.a.id}-${m.b.id}`).sort()).toEqual(["s1-x", "s1-y", "x-y"]);
+  });
+
   for (let n = 2; n <= 16; n++) {
     it(`poule de ${n} : chaque paire une fois, ${n % 2 === 0 ? n - 1 : n} tours`, () => {
       const group = players(n);
@@ -119,7 +148,7 @@ describe("buildSchedule", () => {
         round.matches.forEach((match, i) => {
           expect(match.round).toBe(r + 1);
           expect(match.number).toBe(i + 1);
-          expect(match.a.seed).toBeLessThan(match.b.seed);
+          expect(match.a.seed!).toBeLessThan(match.b.seed!);
           pairs.add(`${match.a.id}-${match.b.id}`);
         });
         if (isEven) {
