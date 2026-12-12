@@ -176,6 +176,31 @@ Pour accepter un **nouveau** résultat, l'API vérifie que le match est `ready`.
 ### Correction d'un résultat
 
 On remplace le résultat du match dans la liste, puis on rappelle `applyResults`. L'arbre est recalculé ; les résultats en aval qui ne tiennent plus sont signalés dans `invalidated`, jamais appliqués en silence. Exemple sur 8 : p1 avait gagné son quart, sa demie et la finale ; on corrige le quart en faveur de p8. La demie (« vainqueur p1 ») devient `winner_not_in_match`, la finale `slot_empty`, la demie 1 redevient jouable (p8 – p4) et le champion redevient inconnu. Un résultat aval toujours possible (p4 bat le nouveau qualifié) reste appliqué.
+## Réglages d'une étape
+
+Chaque étape d'un tournoi est `{ format, settings }` (voir `POST /tournaments` dans [data-model.md](data-model.md#tournois-internes-et-modèles)). Les réglages sont validés par l'API (`apps/api/src/tournaments/tournaments.schemas.ts`) ; un champ inconnu est refusé.
+
+Réglages communs à tous les formats :
+
+| Réglage      | Valeurs                            | Défaut | Sens                                                                                                                                                                                  |
+| ------------ | ---------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bestOf`     | 1, 3 ou 5                          | 1      | BO des matchs de l'étape                                                                                                                                                              |
+| `seeding`    | `auto`, `manual`                   | `auto` | Têtes de série calculées ou fixées par l'admin                                                                                                                                        |
+| `stations`   | liste de postes (64 max) ou `null` | `null` | Postes, tables ou terrains disponibles pour la planification                                                                                                                          |
+| `qualifiers` | entier ≥ 2 ou `null`               | `null` | Qualifiés pour l'étape suivante : **obligatoire** sauf sur la dernière, **interdit** sur la dernière ; strictement décroissant d'une étape à l'autre et inférieur au nombre de places |
+
+Réglages propres à chaque format :
+
+| Format                                     | Réglage           | Valeurs                                                                    | Défaut                                |
+| ------------------------------------------ | ----------------- | -------------------------------------------------------------------------- | ------------------------------------- |
+| `single_elimination`, `double_elimination` | `finalBestOf`     | 1, 3, 5 ou `null` (comme `bestOf`)                                         | `null`                                |
+| `round_robin`                              | `groups`          | 1 à 64 poules                                                              | 1                                     |
+| `round_robin`                              | `tiebreakers`     | `head_to_head`, `game_difference`, `buchholz`                              | `["head_to_head", "game_difference"]` |
+| `swiss`                                    | `rounds`          | 1 à 20, **obligatoire**                                                    |                                       |
+| `swiss`                                    | `tiebreakers`     | comme en poules                                                            | `["buchholz", "head_to_head"]`        |
+| `free_for_all`                             | `lobbySize`       | 2 à 100 participants par salon, **obligatoire**                            |                                       |
+| `free_for_all`                             | `rounds`          | 1 à 50 manches                                                             | 1                                     |
+| `free_for_all`                             | `placementPoints` | points par place, du 1er au dernier (ex. `[10, 6, 4, 2]`), **obligatoire** |                                       |
 
 ## À documenter par format
 

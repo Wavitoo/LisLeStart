@@ -2,8 +2,9 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
-/** Actions sensibles journalisées (cahier des charges : scores, litiges, Pick'em). */
+/** Actions sensibles journalisées (cahier des charges : scores, litiges, Pick'em ; tournois). */
 export const AUDIT_ACTIONS = [
+  "tournament.created",
   "score.corrected",
   "dispute.decided",
   "pickem.created",
