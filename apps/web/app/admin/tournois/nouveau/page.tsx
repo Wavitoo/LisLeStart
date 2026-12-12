@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { LinkButton } from "@/components/admin/admin-page";
 import { TournamentForm } from "@/components/tournament-form/tournament-form";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -33,7 +34,7 @@ export default async function NewTournamentPage() {
         <Button variant="plain" soon>
           Partir d&apos;un modèle
         </Button>
-        <Button soon>Importer (CSV, JSON, start.gg)</Button>
+        <LinkButton href="/admin/imports">Importer de start.gg</LinkButton>
       </div>
 
       <h1 className="type-display-xl break-words text-fg">Nouveau tournoi</h1>

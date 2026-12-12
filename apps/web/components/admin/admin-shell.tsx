@@ -1,6 +1,7 @@
 import type { AuthUser } from "@lislestart/shared";
 import type { ReactNode } from "react";
 import { AppShell, type NavSection } from "@/components/site/app-shell";
+import { AnnouncerProvider } from "./announcer";
 
 const SECTIONS: NavSection[] = [
   {
@@ -31,7 +32,7 @@ export function AdminShell({ user, children }: { user: AuthUser; children: React
       sections={SECTIONS}
       user={user}
     >
-      {children}
+      <AnnouncerProvider>{children}</AnnouncerProvider>
     </AppShell>
   );
 }

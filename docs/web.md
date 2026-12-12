@@ -4,13 +4,20 @@ Next.js 15 (App Router), rendu côté serveur. Styles : Tailwind v4 avec les jet
 
 ## Pages
 
-| Route                        | Accès          | Contenu                                                               |
-| ---------------------------- | -------------- | --------------------------------------------------------------------- |
-| `/`                          | public         | Accueil : salutation et tournois à suivre                             |
-| `/tournois`                  | public         | Tournois publics par statut (`?statut=direct`, `a-venir`, `termines`) |
-| `/tournois/[id]`             | public         | Page d'un tournoi : arbre, participants, planning, classement         |
-| `/connexion`, `/inscription` | public         | Connexion et création de compte (joueur ou spectateur)                |
-| `/admin/tournois/nouveau`    | administrateur | Création de tournoi                                                   |
+| Route                        | Accès          | Contenu                                                                                    |
+| ---------------------------- | -------------- | ------------------------------------------------------------------------------------------ |
+| `/`                          | public         | Accueil : salutation et tournois à suivre                                                  |
+| `/tournois`                  | public         | Tournois publics par statut (`?statut=direct`, `a-venir`, `termines`)                      |
+| `/tournois/[id]`             | public         | Page d'un tournoi : arbre, participants, planning, classement                              |
+| `/connexion`, `/inscription` | public         | Connexion et création de compte (joueur ou spectateur)                                     |
+| `/admin`                     | administrateur | Vue d'ensemble : direct, à venir, résultats attendus, litiges, imports                     |
+| `/admin/tournois`            | administrateur | Liste filtrable (statut, source, jeu), modifier, dupliquer, ouvrir                         |
+| `/admin/tournois/nouveau`    | administrateur | Création de tournoi                                                                        |
+| `/admin/tournois/[id]`       | administrateur | Gestion : inscriptions, check-in, seeding, planning et résultats, import CSV/JSON, modèles |
+| `/admin/jeux`                | administrateur | Jeux et statistiques par manche (choix, nombre, joueur)                                    |
+| `/admin/pronostics`          | administrateur | Réglages des pronostics par étape, constructeur et suivi des Pick'em                       |
+| `/admin/litiges`             | administrateur | Déclarations contradictoires, preuves, décision                                            |
+| `/admin/imports`             | administrateur | Recherche start.gg, import, état de synchro et limites de requêtes                         |
 
 ## Gabarit
 
@@ -68,6 +75,45 @@ Servies par l'API (module `predictions`) ; simulées par `createMockPredictionsA
 | `GET /tournaments/:id/predictions/friends` | oui (401) | `TournamentFriendPredictionsResponse` | Mes pronostics et ceux des membres de mes groupes d'amis              |
 
 Les deux routes répondent 404 pour un tournoi inconnu ou sur invitation. Le serveur Next relaie le cookie de session pour `friends` ; si l'une des deux est en panne, la fiche l'indique sans masquer l'arbre.
+
+## Back-office
+
+- Toutes les écritures passent par les actions serveur de `app/admin/actions.ts` : contrôle du rôle (l'API revérifie), lecture du formulaire, relais à l'API avec la session, puis rechargement de `/admin`. Le résultat s'affiche à côté du bouton et il est annoncé par une zone `role="status"` du gabarit (`AnnouncerProvider`), qui reste montée même quand le formulaire disparaît (inscription acceptée, litige tranché).
+- Tournoi importé (`readOnly`) : la page de gestion n'affiche qu'un encart « Lecture seule » avec le lien vers la source ; pas de duplication.
+- Seeding manuel au clavier (Monter / Descendre, position annoncée). Champs date et heure toujours en heure de Paris (`lib/admin/paris-time.ts`).
+- Import CSV/JSON (`lib/admin/import-rows.ts`) : participants (`nom`, `tete_de_serie`, `joueurs` séparés par `|`) ou résultats (`match`, `score` « 2-1 »). Contrôle ligne par ligne et aperçu dans le navigateur ; l'action serveur refait le même contrôle avant l'envoi. Seul le dernier import est annulable.
+- Constructeur Pick'em (maquette « Admin — questions Pick'em », `lib/admin/pickem-builder.ts`) : un modèle n'est proposé qu'avec des sujets résolubles à partir des statistiques que l'API dit relevées ; ce qui manque est écrit (« non relevé pour ce tournoi, donc non proposé »).
+
+### Contrat d'API du back-office (proposé, réservé aux administrateurs)
+
+Types dans `packages/shared`. Seules `GET/POST /games` et `POST /games/:id/statistics` existent côté API ; le reste est simulé par `createMockAdminStore()` avec `API_MOCK=true` (rechercher « panne » sur la page d'imports simule un start.gg qui ne répond pas). Les écritures répondent `AdminWriteResponse` (`message` affiché à l'administrateur) ou une erreur 400/404/409 avec `message`. Chaque écriture marquée « audit » est inscrite au journal d'audit.
+
+| Route                                                 | Corps / réponse                                   | Notes                                                  |
+| ----------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------ |
+| `GET /admin/overview`                                 | `AdminOverview`                                   |                                                        |
+| `GET /admin/tournaments`                              | `AdminTournamentSummary[]`                        | Brouillons, privés et importés compris                 |
+| `GET /admin/tournaments/:id`                          | `AdminTournamentDetail`                           | 404 si inconnu                                         |
+| `POST /admin/tournaments/:id/duplicate`               | → `CreatedTournament`                             | Sans inscrits ni matchs ; refusé si importé            |
+| `POST /admin/tournaments/:id/template`                | `{ name }`                                        |                                                        |
+| `PATCH /admin/tournaments/:id/registrations/:regId`   | `{ status: RegistrationStatus }`                  |                                                        |
+| `PUT /admin/tournaments/:id/check-in`                 | `{ window: { opensAt, closesAt } \| null }`       |                                                        |
+| `POST /admin/tournaments/:id/check-in/replace-absent` | —                                                 | Absents remplacés par la liste d'attente               |
+| `PUT /admin/tournaments/:id/seeding`                  | `{ mode: SeedingMode, order: string[] }`          | `order` : ids d'inscription, ignoré en auto            |
+| `PATCH /admin/matches/:id/schedule`                   | `{ scheduledAt, durationMinutes, station }`       |                                                        |
+| `POST /admin/matches/:id/result`                      | `MatchResultInput`                                | Audit, recalcul en cascade                             |
+| `POST /admin/tournaments/:id/imports`                 | `{ kind: FileImportKind, rows: FileImportRow[] }` | Revalidé ligne par ligne, même mécanique qu'une saisie |
+| `DELETE /admin/file-imports/:id`                      | —                                                 | Dernier import seulement                               |
+| `GET /admin/tournaments/:id/prediction-settings`      | `PredictionSettings[]`                            | Une entrée par étape                                   |
+| `PUT /admin/stages/:id/prediction-settings`           | `PredictionSettings`                              |                                                        |
+| `GET /admin/tournaments/:id/pickem`                   | `AdminPickemResponse`                             | `statistics` : seulement celles relevées               |
+| `POST /admin/tournaments/:id/pickem`                  | `PickemQuestionInput`                             | Audit ; refuser un sujet non résoluble                 |
+| `POST /admin/pickem/:id/cancel`                       | `{ reason }`                                      | Participants prévenus avec le motif                    |
+| `GET /admin/disputes`                                 | `Dispute[]`                                       |                                                        |
+| `POST /admin/disputes/:id/decision`                   | `DisputeDecisionInput`                            | Audit, recalcul en cascade                             |
+| `GET /admin/startgg`                                  | `StartggStatusResponse`                           | État, limites de requêtes, imports                     |
+| `GET /admin/startgg/search?q=`                        | `StartggSearchResult[]`                           | Nom ou URL ; 503 si start.gg ne répond pas             |
+| `POST /admin/startgg/imports`                         | `{ slug }`                                        | Tournoi importé en lecture seule                       |
+| `POST /admin/startgg/imports/:tournamentId/sync`      | —                                                 | Synchro immédiate                                      |
 
 ## Tests
 

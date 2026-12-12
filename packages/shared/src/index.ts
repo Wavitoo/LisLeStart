@@ -484,3 +484,240 @@ export interface Participant {
   /** Tête de série : 1 = la meilleure. */
   seed: number;
 }
+
+/*
+ * Back-office (administrateurs). Contrat proposé par le web, voir docs/web.md : routes sous
+ * `/admin`, réservées au rôle admin, chaque écriture inscrite au journal d'audit.
+ */
+
+/** Réponse de toute écriture du back-office qui n'a pas de corps utile. */
+export interface AdminWriteResponse {
+  /** Phrase de confirmation affichée à l'administrateur (« 3 absents remplacés »). */
+  message: string;
+}
+
+export type StatKind = "CHOICE" | "NUMBER" | "PLAYER";
+
+/** Statistique relevée à chaque manche (`GET /games`). */
+export interface StatDefinition {
+  id: string;
+  key: string;
+  label: string;
+  kind: StatKind;
+  /** Vide sauf pour CHOICE. */
+  choices: string[];
+}
+
+/** Jeu avec ses statistiques (`GET /games`, `POST /games`). */
+export interface Game extends GameSummary {
+  statistics: StatDefinition[];
+}
+
+/** Corps de `POST /games/:id/statistics`. */
+export type CreateStatInput = Omit<StatDefinition, "id">;
+
+/** Tournoi listé dans le back-office (`GET /admin/tournaments`), brouillons et privés compris. */
+export interface AdminTournamentSummary extends TournamentSummary {
+  gameId: string;
+  /** Tournoi importé : aucune modification possible, seulement les pronostics. */
+  readOnly: boolean;
+  /** Page du tournoi sur la source (start.gg) ; null pour un tournoi interne. */
+  sourceUrl: string | null;
+}
+
+export type RegistrationStatus = "pending" | "approved" | "refused" | "waitlisted";
+
+export interface Registration {
+  id: string;
+  /** Équipe ou joueur. */
+  name: string;
+  status: RegistrationStatus;
+  checkIn: CheckInStatus;
+  seed: number | null;
+  /** Réponses aux champs personnalisés, dans l'ordre du formulaire. */
+  answers: { label: string; value: string }[];
+  registeredAt: string;
+}
+
+/** Match vu par l'administrateur : planification et retards en plus. */
+export interface AdminMatch {
+  id: string;
+  stageName: string;
+  roundLabel: string;
+  bestOf: number;
+  /** null tant que le match n'est pas planifié. */
+  scheduledAt: string | null;
+  durationMinutes: number | null;
+  station: string | null;
+  status: MatchStatus;
+  slots: { participantId: string | null; name: string | null; score: number | null }[];
+  winnerId: string | null;
+  /** Participants signalés en retard. */
+  lateParticipantIds: string[];
+}
+
+/** Import CSV/JSON appliqué, annulable tant qu'aucun résultat ne l'a recouvert. */
+export interface FileImportSummary {
+  id: string;
+  kind: FileImportKind;
+  rowCount: number;
+  importedAt: string;
+  undoable: boolean;
+}
+
+/** Réponse de `GET /admin/tournaments/:id` : tout ce que gère la page du tournoi. */
+export interface AdminTournamentDetail {
+  tournament: AdminTournamentSummary & TournamentDetail;
+  registrations: Registration[];
+  /** Plage de check-in (ISO 8601) ; null sans check-in. */
+  checkIn: { opensAt: string; closesAt: string } | null;
+  seeding: SeedingMode;
+  matches: AdminMatch[];
+  imports: FileImportSummary[];
+}
+
+/** Corps de `POST /admin/matches/:id/result` : saisie ou correction (journal d'audit). */
+export type MatchResultInput =
+  | { outcome: "score"; scores: number[] }
+  | { outcome: "forfeit" | "disqualification" | "late"; participantId: string };
+
+export type FileImportKind = "participants" | "results";
+
+/** Ligne validée d'un import : participant (nom, tête de série) ou résultat (match, score). */
+export type FileImportRow =
+  | { kind: "participants"; name: string; seed: number | null; players: string[] }
+  | { kind: "results"; matchId: string; scores: number[] };
+
+export type DisputeStatus = "open" | "resolved";
+
+/** Score déclaré par un camp, avec sa preuve. */
+export interface DisputeDeclaration {
+  participantId: string;
+  participantName: string;
+  declaredBy: string;
+  /** Dans l'ordre des emplacements du match. */
+  scores: number[];
+  evidence: { note: string | null; url: string | null };
+  declaredAt: string;
+}
+
+/** Litige (`GET /admin/disputes`) : une déclaration par emplacement, dans l'ordre des emplacements. */
+export interface Dispute {
+  id: string;
+  tournamentId: string;
+  tournamentName: string;
+  matchId: string;
+  matchLabel: string;
+  status: DisputeStatus;
+  openedAt: string;
+  declarations: DisputeDeclaration[];
+  decision: { scores: number[]; comment: string; decidedAt: string } | null;
+}
+
+/** Corps de `POST /admin/disputes/:id/decision` : déclenche le recalcul en cascade. */
+export interface DisputeDecisionInput {
+  scores: number[];
+  comment: string;
+}
+
+/** Réglages des pronostics d'une étape (`GET /admin/tournaments/:id/prediction-settings`). */
+export interface PredictionSettings {
+  stageId: string;
+  stageName: string;
+  format: StageFormat;
+  /** Pronostic match par match. */
+  matchMode: boolean;
+  /** Arbre complet à remplir avant l'étape. */
+  bracketMode: boolean;
+  /** Points d'un bon vainqueur. */
+  points: number;
+  exactScoreBonus: number;
+  /** Points doublés à chaque tour de l'arbre. */
+  risingPoints: boolean;
+}
+
+export type PickemQuestionStatus = PickemStatus | "draft";
+
+/** Question Pick'em vue par l'administrateur. */
+export interface AdminPickemQuestion {
+  id: string;
+  title: string;
+  template: PickemTemplate;
+  status: PickemQuestionStatus;
+  points: number;
+  closesAt: string | null;
+  answerCount: number;
+  /** Part des bonnes réponses, une fois résolue. */
+  correctPercent: number | null;
+  cancelReason: string | null;
+}
+
+/**
+ * Réponse de `GET /admin/tournaments/:id/pickem`. `statistics` ne contient que les statistiques
+ * réellement relevées pour ce tournoi : le constructeur ne propose rien d'autre.
+ */
+export interface AdminPickemResponse {
+  source: Source;
+  /** Pronostiqueurs du tournoi, base du taux de réponse. */
+  predictorCount: number;
+  statistics: StatDefinition[];
+  stages: { id: string; name: string }[];
+  questions: AdminPickemQuestion[];
+}
+
+/** Corps de `POST /admin/tournaments/:id/pickem`. */
+export interface PickemQuestionInput {
+  template: PickemTemplate;
+  title: string;
+  /** null : tout le tournoi. */
+  stageId: string | null;
+  /** Statistique (most_picked, best_on_stat, total) ou condition (total, ranking, yes_no). */
+  subject: string;
+  points: number;
+  /** null : clôture au début de la portée (horloge du serveur). */
+  closesAt: string | null;
+  publish: boolean;
+}
+
+export type SyncStatus = "ok" | "syncing" | "error";
+
+/** Tournoi importé de start.gg et sa synchronisation. */
+export interface StartggImport {
+  tournamentId: string;
+  name: string;
+  sourceUrl: string;
+  syncStatus: SyncStatus;
+  lastSyncAt: string | null;
+  nextSyncAt: string | null;
+  /** Dernière erreur de synchro, en français. */
+  error: string | null;
+}
+
+/** Réponse de `GET /admin/startgg` : état du connecteur et tournois importés. */
+export interface StartggStatusResponse {
+  /** false : start.gg ne répond pas, les données en cache restent affichées. */
+  available: boolean;
+  checkedAt: string;
+  rateLimit: { remaining: number; limit: number; resetsAt: string };
+  imports: StartggImport[];
+}
+
+/** Résultat de `GET /admin/startgg/search?q=` (nom ou URL collée). */
+export interface StartggSearchResult {
+  slug: string;
+  name: string;
+  startsAt: string;
+  entrantCount: number;
+  url: string;
+  alreadyImported: boolean;
+}
+
+/** Réponse de `GET /admin/overview`. */
+export interface AdminOverview {
+  serverTime: string;
+  tournaments: AdminTournamentSummary[];
+  /** Matchs joués dont le résultat n'est pas encore saisi ou confirmé. */
+  awaitingResults: (AdminMatch & { tournamentId: string; tournamentName: string })[];
+  openDisputes: Dispute[];
+  recentImports: StartggImport[];
+}
