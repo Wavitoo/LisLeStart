@@ -63,7 +63,6 @@ interface FieldProps {
   children: (a11y: ControlA11y) => ReactNode;
 }
 
-/** Libellé, contrôle, aide et message d'erreur, empilés comme dans la maquette. */
 export function Field({
   id,
   label,

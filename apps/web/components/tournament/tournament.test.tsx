@@ -12,6 +12,7 @@ import {
   winnerName,
 } from "@/lib/tournament/format";
 import { Bracket } from "./bracket";
+import { BracketPicker } from "./bracket-picker";
 import { BracketSection } from "./bracket-section";
 import { BracketTable } from "./bracket-table";
 import { ParticipantsSection } from "./participants-section";
@@ -57,7 +58,7 @@ function renderView(tournament: MockTournament, overrides: ViewOverrides = {}) {
 }
 
 const groupNames = () =>
-  screen.getAllByRole("group").map((group) => group.getAttribute("aria-label"));
+  screen.getAllByRole("button").map((button) => button.querySelector(".sr-only")?.textContent);
 
 describe("Arbre à élimination simple (exempts, à déterminer)", () => {
   it("un titre par tour, une liste par tour, un match par élément de liste", () => {
@@ -119,15 +120,15 @@ describe("Arbre à élimination double", () => {
   it("vainqueur, match en direct, match à venir et à déterminer, lisibles sans la couleur", () => {
     const { container } = render(<Bracket stage={stageOf("coupe-hiver")} level={3} />);
     expect(
-      screen.getByRole("group", {
+      screen.getByRole("button", {
         name: "Quart de finale 1 : Les Hiboux 2, Brise-Glace 0, Les Hiboux gagne",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("group", { name: "Demi-finale 1 : Les Hiboux 1, Kraken Club 0, en cours" }),
+      screen.getByRole("button", { name: "Demi-finale 1 : Les Hiboux 1, Kraken Club 0, en cours" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("group", {
+      screen.getByRole("button", {
         name: "Repêchage tour 2 · match 1 : Vainqueur repêchage 1, Perdant demie 2, à venir",
       }),
     ).toBeInTheDocument();
@@ -194,6 +195,7 @@ describe("Vue liste équivalente", () => {
         "Vainqueur",
         "Format",
         "État",
+        "Pronostics",
       ]);
     }
   });
@@ -308,5 +310,51 @@ describe("Structure de la page", () => {
     expect(container.querySelector("header")).toHaveTextContent(
       "Poules, puis élimination double, puis finale BO5",
     );
+  });
+});
+
+describe("Saisie de l'arbre de pronostics", () => {
+  it("tout l'arbre se remplit au clavier, choix annoncés", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<BracketPicker stage={stageOf("open-echecs")} level={3} />);
+    const group = (name: string) => screen.getByRole("radiogroup", { name });
+    expect(screen.queryByRole("radiogroup", { name: "Finale" })).not.toBeInTheDocument();
+
+    await user.tab();
+    expect(within(group("Quart de finale 2")).getAllByRole("radio")[0]).toHaveFocus();
+    await user.keyboard(" ");
+    await user.tab();
+    await user.keyboard(" ");
+    await user.tab();
+    // Radix coche à la flèche dans un navigateur ; jsdom ne déplace que le focus, d'où l'Espace
+    await user.keyboard("{ArrowDown} ");
+    const [, quarterWinner] = within(group("Demi-finale 1")).getAllByRole("radio");
+    expect(quarterWinner).toBeChecked();
+    await user.tab();
+    await user.keyboard(" ");
+    await user.tab();
+    expect(within(group("Finale")).getAllByRole("radio")[0]).toHaveFocus();
+    await user.keyboard(" ");
+
+    expect(screen.getByText("5 sur 5 matchs pronostiqués")).toBeInTheDocument();
+    expect(container.querySelector("[aria-live]")).toHaveTextContent(
+      /choisi pour Finale\. 5 sur 5/,
+    );
+  });
+
+  it("changer un vainqueur efface les tours suivants qui en dépendaient", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<BracketPicker stage={stageOf("open-echecs")} level={3} />);
+    const radios = (name: string) =>
+      within(screen.getByRole("radiogroup", { name })).getAllByRole("radio");
+
+    await user.click(radios("Quart de finale 2")[0]!);
+    await user.click(radios("Demi-finale 1")[1]!);
+    await user.click(radios("Quart de finale 2")[1]!);
+
+    expect(
+      radios("Demi-finale 1").some((radio) => radio.getAttribute("aria-checked") === "true"),
+    ).toBe(false);
+    expect(container.querySelector("[aria-live]")).toHaveTextContent("1 pronostic suivant effacé.");
   });
 });

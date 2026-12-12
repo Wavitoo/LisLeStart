@@ -15,7 +15,6 @@ export default async function LoginPage({ searchParams }: Props) {
   const { suite } = await searchParams;
   const next = typeof suite === "string" ? suite : null;
 
-  // Déjà connecté : inutile de rester ici
   const user = await getCurrentUser();
   if (user) redirect(safeDestination(next, user.role));
 

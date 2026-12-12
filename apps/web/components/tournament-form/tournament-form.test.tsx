@@ -33,7 +33,6 @@ const validValues = {
   capacity: 16,
 };
 
-/** Deux étapes distinctes, comme dans la maquette. */
 const twoStages = {
   stages: [defaultStage("round_robin"), defaultStage("double_elimination")],
 };

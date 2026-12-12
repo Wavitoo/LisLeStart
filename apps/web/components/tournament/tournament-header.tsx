@@ -71,6 +71,14 @@ export function TournamentHeader({ detail }: { detail: TournamentDetail }) {
           {formatSummary(detail)}
         </dd>
       </dl>
+
+      <Link
+        href={`/tournois/${encodeURIComponent(detail.id)}/direct`}
+        className="mt-3 inline-flex h-12 w-fit items-center gap-2 rounded-control border-2 border-line-strong px-5.5 type-label text-fg"
+      >
+        <Icon name="expand" size={20} />
+        Dashboard plein écran
+      </Link>
     </header>
   );
 }

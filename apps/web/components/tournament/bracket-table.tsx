@@ -1,5 +1,6 @@
 import type { BracketMatch, BracketRound, BracketStage } from "@lislestart/shared";
 import { Heading, type HeadingLevel } from "@/components/ui/heading";
+import type { TournamentPredictions } from "@/lib/api/predictions-api";
 import { plural } from "@/lib/plural";
 import {
   formatTime,
@@ -10,6 +11,8 @@ import {
   slotLabel,
   winnerName,
 } from "@/lib/tournament/format";
+import { NO_PREDICTIONS } from "./bracket";
+import { MatchSheet } from "./match-sheet";
 import { ScrollRegion } from "./section";
 
 const th =
@@ -22,8 +25,13 @@ function score(match: BracketMatch): string {
   return `${a.score} – ${b.score}`;
 }
 
-/** Vue liste d'un tour : mêmes matchs et mêmes informations que l'arbre, en tableau. */
-function RoundTable({ round }: { round: BracketRound }) {
+function RoundTable({
+  round,
+  predictions,
+}: {
+  round: BracketRound;
+  predictions: TournamentPredictions;
+}) {
   return (
     <table className="w-full min-w-xl border-collapse" data-round={round.label}>
       <caption className="pb-2 text-left">
@@ -58,6 +66,9 @@ function RoundTable({ round }: { round: BracketRound }) {
           </th>
           <th scope="col" className={th}>
             État
+          </th>
+          <th scope="col" className={th}>
+            Pronostics
           </th>
         </tr>
       </thead>
@@ -99,6 +110,22 @@ function RoundTable({ round }: { round: BracketRound }) {
               </td>
               <td className={td}>BO{match.bestOf}</td>
               <td className={td}>{MATCH_STATUS_LABELS[match.status]}</td>
+              <td className={td}>
+                <MatchSheet
+                  match={match}
+                  name={matchName(round, match)}
+                  predictions={predictions}
+                  trigger={
+                    <button
+                      type="button"
+                      className="text-lime-text underline underline-offset-2"
+                      aria-label={`Fiche du match ${matchName(round, match)}`}
+                    >
+                      Fiche
+                    </button>
+                  }
+                />
+              </td>
             </tr>
           );
         })}
@@ -108,7 +135,15 @@ function RoundTable({ round }: { round: BracketRound }) {
 }
 
 /** Vue liste (équivalente) d'une étape : un tableau par tour, un titre par partie d'arbre. */
-export function BracketTable({ stage, level }: { stage: BracketStage; level: HeadingLevel }) {
+export function BracketTable({
+  stage,
+  level,
+  predictions = NO_PREDICTIONS,
+}: {
+  stage: BracketStage;
+  level: HeadingLevel;
+  predictions?: TournamentPredictions;
+}) {
   const sides = roundsBySide(stage.rounds);
   return (
     <div className="flex flex-col gap-8">
@@ -124,7 +159,11 @@ export function BracketTable({ stage, level }: { stage: BracketStage; level: Hea
             <ScrollRegion label={`${title ?? `Arbre ${stage.name}`}, tableaux des matchs`}>
               <div className="flex flex-col gap-6">
                 {group.rounds.map((round) => (
-                  <RoundTable key={`${round.side ?? ""}-${round.round}`} round={round} />
+                  <RoundTable
+                    key={`${round.side ?? ""}-${round.round}`}
+                    round={round}
+                    predictions={predictions}
+                  />
                 ))}
               </div>
             </ScrollRegion>
