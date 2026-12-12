@@ -4,6 +4,8 @@ import { Test } from "@nestjs/testing";
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { newSessionId, SessionStore } from "../src/auth/session.store";
+import { BadgesRepository } from "../src/badges/badges.repository";
+import type { BadgeHistory } from "../src/badges/badges.rules";
 import {
   EmailTakenError,
   UsersRepository,
@@ -110,6 +112,24 @@ export class MemoryRealtimeAccess extends RealtimeAccess {
   }
 }
 
+/** Historique résolu par utilisateur (vide par défaut) et titres choisis. */
+export class MemoryBadgesRepository extends BadgesRepository {
+  readonly histories = new Map<string, BadgeHistory>();
+  readonly titles = new Map<string, string | null>();
+
+  async history(userId: string): Promise<BadgeHistory> {
+    return this.histories.get(userId) ?? { predictions: [], pickems: [], wins: [] };
+  }
+
+  async titleOf(userId: string): Promise<string | null> {
+    return this.titles.get(userId) ?? null;
+  }
+
+  async setTitle(userId: string, badgeId: string | null): Promise<void> {
+    this.titles.set(userId, badgeId);
+  }
+}
+
 interface PredictionRow {
   matchId: string;
   userId: string;
@@ -183,6 +203,7 @@ export interface TestApp {
   sessions: MemorySessionStore;
   prisma: MemoryPrisma;
   realtime: MemoryRealtimeAccess;
+  badges: MemoryBadgesRepository;
   predictions: MemoryPredictionsRepository;
 }
 
@@ -195,6 +216,7 @@ export async function createTestApp(
   const sessions = new MemorySessionStore();
   const prisma = new MemoryPrisma();
   const realtime = new MemoryRealtimeAccess();
+  const badges = new MemoryBadgesRepository();
   const predictions = new MemoryPredictionsRepository();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule], controllers })
     .overrideProvider(APP_CONFIG)
@@ -207,6 +229,8 @@ export async function createTestApp(
     .useValue(sessions)
     .overrideProvider(RealtimeAccess)
     .useValue(realtime)
+    .overrideProvider(BadgesRepository)
+    .useValue(badges)
     .overrideProvider(PredictionsRepository)
     .useValue(predictions)
     .compile();
@@ -215,7 +239,7 @@ export async function createTestApp(
   await configureApp(app);
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
-  return { app, users, sessions, prisma, realtime, predictions };
+  return { app, users, sessions, prisma, realtime, badges, predictions };
 }
 
 /** Valeur du cookie de session posé par une réponse. */

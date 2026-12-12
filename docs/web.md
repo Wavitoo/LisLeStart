@@ -11,6 +11,7 @@ Next.js 15 (App Router), rendu côté serveur. Styles : Tailwind v4 avec les jet
 | `/tournois/[id]`             | public         | Page d'un tournoi : arbre, participants, planning, classement         |
 | `/tournois/[id]/direct`      | public         | Dashboard en direct plein écran, à projeter en salle                  |
 | `/connexion`, `/inscription` | public         | Connexion et création de compte (joueur ou spectateur)                |
+| `/profil`                    | connecté       | Badges et titres : statistiques, badges, choix du titre affiché       |
 | `/admin/tournois/nouveau`    | administrateur | Création de tournoi                                                   |
 
 ## Gabarit
@@ -82,6 +83,16 @@ Servies par l'API (module `predictions`) ; simulées par `createMockPredictionsA
 | `GET /leaderboards?scope=tournament&id=…` | non | `LeaderboardResponse` | Dashboard : top des pronostiqueurs du tournoi (voir [mobile.md](mobile.md)) |
 
 Les deux premières routes répondent 404 pour un tournoi inconnu ou sur invitation. Le serveur Next relaie le cookie de session pour `friends` ; si l'une des deux est en panne, la fiche l'indique sans masquer l'arbre.
+
+## Badges et titres (connecté)
+
+| Route             | Réponse (`@lislestart/shared`) | Notes                                                                   |
+| ----------------- | ------------------------------ | ----------------------------------------------------------------------- |
+| `GET /me/profile` | `UserProfile`                  | Titre, statistiques, tous les badges (obtenus ou non, avec progression) |
+| `GET /me/badges`  | `Badge[]`                      | Badges obtenus seulement (contrat mobile)                               |
+| `PUT /me/title`   | `UserProfile`                  | `{ "badgeId": "…" \| null }` ; 400 si le badge n'est pas obtenu         |
+
+Règles dans [predictions.md](predictions.md#badges-et-titres). `rank` (carte « Rang général »), `recentPredictions` (« Derniers pronostics ») et les badges Œil de lynx, Arbre parfait et Rassembleur ne sont **pas encore fournis par l'API** : ils viennent de l'API simulée (`API_MOCK=true`) et les cartes sont masquées sans eux. À brancher : voir les `TODO(backend)`. Le titre se choisit par un formulaire classique (boutons radio puis « Enregistrer le titre ») : il marche sans JavaScript et le résultat est annoncé par une zone `role="status"`.
 
 ## Tests
 

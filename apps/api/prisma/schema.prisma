@@ -80,6 +80,8 @@ model User {
   displayName  String
   passwordHash String
   role         Role           @default(SPECTATOR)
+  /// Badge obtenu affiché comme titre à côté du pseudo (identifiant calculé, voir src/badges)
+  titleBadgeId String?
   createdAt    DateTime       @default(now())
   memberships  TeamMember[]
   predictions  Prediction[]

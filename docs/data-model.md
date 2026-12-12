@@ -30,6 +30,7 @@ erDiagram
 | Entité            | Champ                             | Sens                                                                                                                                |
 | ----------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | User              | `role`                            | Enum `Role` : `ADMIN`, `PLAYER`, `SPECTATOR`                                                                                        |
+| User              | `titleBadgeId`                    | Titre affiché : identifiant d'un badge obtenu (badges calculés, voir predictions.md)                                                |
 | StatDefinition    | `kind`, `choices`                 | Enum `StatKind` : `CHOICE`, `NUMBER`, `PLAYER` ; `choices` liste les valeurs possibles                                              |
 | Tournament        | `source`                          | Enum `Source` : `INTERNAL`, `FILE_IMPORT` ou `STARTGG`                                                                              |
 | Tournament        | `externalId`                      | Identifiant start.gg d'un tournoi importé                                                                                           |
@@ -125,4 +126,4 @@ La validation des valeurs saisies pour une manche (`MatchGame.stats`) contre ces
 
 - Inscriptions (statut, check-in, champs personnalisés) : sprint 1.
 - Litiges : sprint 2.
-- Classements, badges, création et invitation dans les groupes d'amis : sprint 4 (les tables `FriendGroup` et `FriendGroupMember` existent déjà, pour les pronostics des amis).
+- Classements, création et invitation dans les groupes d'amis : sprint 4 (les tables `FriendGroup` et `FriendGroupMember` existent déjà, pour les pronostics des amis). Les badges sont calculés, sans table.

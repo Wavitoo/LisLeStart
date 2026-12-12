@@ -3,6 +3,7 @@ import { Heading, type HeadingLevel } from "@/components/ui/heading";
 import type { TournamentPredictions } from "@/lib/api/predictions-api";
 import { isEliminationFormat } from "@/lib/tournament/format";
 import { Bracket } from "./bracket";
+import { BracketPicker } from "./bracket-picker";
 import { BracketTable } from "./bracket-table";
 import { BracketViews } from "./bracket-views";
 import { EmptyState, SectionError, TournamentSection, type SectionData } from "./section";
@@ -63,6 +64,7 @@ export function BracketSection({
         </EmptyState>
       );
     } else {
+      const predictable = elimination.filter((stage) => stage.format === "single_elimination");
       content = (
         <BracketViews
           tree={
@@ -80,6 +82,14 @@ export function BracketSection({
                 <BracketTable stage={stage} level={level} predictions={predictions} />
               )}
             />
+          }
+          predict={
+            predictable.length > 0 && (
+              <Stages
+                stages={predictable}
+                render={(stage, level) => <BracketPicker stage={stage} level={level} />}
+              />
+            )
           }
         />
       );
