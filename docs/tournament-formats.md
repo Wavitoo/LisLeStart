@@ -4,18 +4,11 @@ Un tournoi est une suite d'étapes, chacune avec son format. Toute la logique vi
 
 | Format                                | Statut                                    | Code                    |
 | ------------------------------------- | ----------------------------------------- | ----------------------- |
-| Élimination simple (avec exempts)     | Sprint 0 : premier tour généré            | `single-elimination.ts` |
+| Élimination simple (avec exempts)     | Sprint 1 : arbre complet                  | `single-elimination.ts` |
 | Élimination double                    | Sprint 1                                  |                         |
 | Poules (round robin)                  | Sprint 2 : poules, calendrier, classement | `round-robin.ts`        |
 | Ronde suisse (sans rematch, Buchholz) | Sprint 2                                  |                         |
 | FFA (points de placement)             | Sprint 2                                  |                         |
-| Format                                | Statut                   | Code                    |
-| ------------------------------------- | ------------------------ | ----------------------- |
-| Élimination simple (avec exempts)     | Sprint 1 : arbre complet | `single-elimination.ts` |
-| Élimination double                    | Sprint 1                 |                         |
-| Poules (round robin)                  | Sprint 2                 |                         |
-| Ronde suisse (sans rematch, Buchholz) | Sprint 2                 |                         |
-| FFA (points de placement)             | Sprint 2                 |                         |
 
 ## Seeding
 
@@ -84,6 +77,7 @@ Sortie : `{ rows, playedMatches, totalMatches, complete }`. Chaque ligne : `rank
 Mini-classement à trois : 3 points chacun, donc égalité. Différences dans ces trois matchs : P1 +2 − 1 = **+1**, P3 −1 + 1 = **0**, P2 −2 + 1 = **−1**. Ordre P1, P3, P2, même si P2 a la meilleure différence de manches globale parce qu'il a écrasé P4 5-0. Si les trois matchs s'étaient tous terminés 1-0, le mini-classement serait parfait (3 points et 0 de différence pour chacun) : on passerait alors à la différence de manches globale.
 
 **Pourquoi recommencer.** Si quatre participants sont à égalité et que la confrontation directe sépare {A, B} de {C, D}, la question devient « qui de A ou de B est devant ? ». Le seul match qui compte est alors A – B, et non plus les matchs contre C et D. On reprend donc au premier critère, limité à A et B.
+
 ## Élimination simple
 
 Code : `packages/engine/src/single-elimination.ts` (fonctions pures, sans I/O). Tests : `single-elimination.test.ts` (tous les effectifs de 2 à 64).
@@ -176,6 +170,7 @@ Pour accepter un **nouveau** résultat, l'API vérifie que le match est `ready`.
 ### Correction d'un résultat
 
 On remplace le résultat du match dans la liste, puis on rappelle `applyResults`. L'arbre est recalculé ; les résultats en aval qui ne tiennent plus sont signalés dans `invalidated`, jamais appliqués en silence. Exemple sur 8 : p1 avait gagné son quart, sa demie et la finale ; on corrige le quart en faveur de p8. La demie (« vainqueur p1 ») devient `winner_not_in_match`, la finale `slot_empty`, la demie 1 redevient jouable (p8 – p4) et le champion redevient inconnu. Un résultat aval toujours possible (p4 bat le nouveau qualifié) reste appliqué.
+
 ## Réglages d'une étape
 
 Chaque étape d'un tournoi est `{ format, settings }` (voir `POST /tournaments` dans [data-model.md](data-model.md#tournois-internes-et-modèles)). Les réglages sont validés par l'API (`apps/api/src/tournaments/tournaments.schemas.ts`) ; un champ inconnu est refusé.
