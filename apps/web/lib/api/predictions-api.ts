@@ -2,6 +2,8 @@ import type {
   AuthUser,
   BracketMatch,
   FriendPrediction,
+  LeaderboardEntry,
+  LeaderboardResponse,
   MatchCrowd,
   TournamentCrowdResponse,
   TournamentFriendPredictionsResponse,
@@ -14,6 +16,8 @@ export interface PredictionsApi {
   crowd(tournamentId: string): Promise<MatchCrowd[]>;
   /** Demande une session : à n'appeler que pour un utilisateur connecté. */
   friends(tournamentId: string): Promise<TournamentFriendPredictionsResponse>;
+  /** Classement des pronostiqueurs du tournoi (`GET /leaderboards?scope=tournament&id=…`). */
+  leaderboard(tournamentId: string): Promise<LeaderboardEntry[]>;
 }
 
 export interface TournamentPredictions {
@@ -46,6 +50,10 @@ export function createHttpPredictionsApi(
       return (await get<TournamentCrowdResponse>(`${base(id)}/crowd`)).matches;
     },
     friends: (id) => get<TournamentFriendPredictionsResponse>(`${base(id)}/friends`),
+    async leaderboard(id) {
+      const query = new URLSearchParams({ scope: "tournament", id });
+      return (await get<LeaderboardResponse>(`/leaderboards?${query.toString()}`)).entries;
+    },
   };
 }
 
@@ -61,6 +69,15 @@ function lockedMocks(tournamentId: string): BracketMatch[] {
         m.slots.every((s) => s.participantId && !s.isBye),
     );
 }
+
+// Pseudos inventés, ceux de la maquette du dashboard.
+const MOCK_LEADERS: [string, string, number][] = [
+  ["renard", "renard_bleu", 1240],
+  ["mila", "Mila.K", 1185],
+  ["zero", "zéro_tilt", 1120],
+  [MOCK_SPECTATOR_ID, "Pacôme", 1090],
+  ["byte", "byte_size", 1060],
+];
 
 const ids = (m: BracketMatch) => m.slots.map((s) => s.participantId ?? "");
 
@@ -127,6 +144,15 @@ export function createMockPredictionsApi(me: AuthUser | null = null): Prediction
           };
         }),
       };
+    },
+    async leaderboard(tournamentId) {
+      if (!mockTournamentData()[tournamentId]) throw new PublicApiError(404);
+      return MOCK_LEADERS.map(([userId, displayName, points], i) => ({
+        rank: i + 1,
+        userId,
+        displayName,
+        points,
+      }));
     },
   };
 }

@@ -16,7 +16,7 @@ const sans = Manrope({
 });
 const mono = JetBrains_Mono({
   subsets: ["latin"],
-  weight: "500",
+  weight: ["500", "700"],
   variable: "--font-jetbrains-mono",
 });
 

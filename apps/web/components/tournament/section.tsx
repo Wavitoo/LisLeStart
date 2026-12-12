@@ -4,6 +4,15 @@ import { TOURNAMENT_SECTIONS, type TournamentSectionKey } from "./section-nav";
 /** Données d'une section : chargées, ou en erreur (les autres sections restent affichées). */
 export type SectionData<T> = { ok: true; data: T } | { ok: false };
 
+/** Une section en panne n'empêche pas d'afficher les autres. */
+export async function load<T>(promise: Promise<T>): Promise<SectionData<T>> {
+  try {
+    return { ok: true, data: await promise };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function TournamentSection({
   section,
   children,

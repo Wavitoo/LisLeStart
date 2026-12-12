@@ -7,6 +7,7 @@ import { expect, test } from "@playwright/test";
 // Une route dynamique sans exemple fait échouer le test ci-dessous.
 const dynamicExamples: Record<string, string> = {
   "/tournois/[id]": "/tournois/coupe-hiver", // tournoi de l'API simulée
+  "/tournois/[id]/direct": "/tournois/coupe-hiver/direct",
 };
 
 // Routes découvertes depuis app/**/page.tsx : groupes « (x) » retirés, dossiers « _x » et « @x » ignorés.

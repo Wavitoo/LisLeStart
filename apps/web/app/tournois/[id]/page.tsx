@@ -5,7 +5,7 @@ import { SiteShell } from "@/components/site/site-shell";
 import { BracketSection } from "@/components/tournament/bracket-section";
 import { ParticipantsSection } from "@/components/tournament/participants-section";
 import { ScheduleSection } from "@/components/tournament/schedule-section";
-import { SectionLoading, type SectionData } from "@/components/tournament/section";
+import { load, SectionLoading } from "@/components/tournament/section";
 import { StandingsSection } from "@/components/tournament/standings-section";
 import { TournamentView } from "@/components/tournament/tournament-view";
 import type { TournamentPredictions } from "@/lib/api/predictions-api";
@@ -23,15 +23,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   const detail = await getTournament(id).catch(() => null);
   return { title: detail ? `${detail.name} · Seedline` : "Tournoi · Seedline" };
-}
-
-/** Une section en panne n'empêche pas d'afficher les autres. */
-async function load<T>(promise: Promise<T>): Promise<SectionData<T>> {
-  try {
-    return { ok: true, data: await promise };
-  } catch {
-    return { ok: false };
-  }
 }
 
 async function loadPredictions(id: string): Promise<TournamentPredictions> {

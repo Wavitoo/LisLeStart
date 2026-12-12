@@ -18,7 +18,7 @@ function name(slot: ScheduledMatch["slots"][number] | undefined) {
 }
 
 /** « Pixel Fury 2 – 0 Échec et Mat » une fois joué, « Team Orage vs Pixel Fury » avant. */
-function opposition(match: ScheduledMatch) {
+export function opposition(match: ScheduledMatch) {
   const [a, b] = match.slots;
   if (a?.score != null && b?.score != null) {
     return `${name(a)} ${a.score} – ${b.score} ${name(b)}`;
