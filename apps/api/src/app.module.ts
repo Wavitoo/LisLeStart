@@ -6,6 +6,7 @@ import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
 import { APP_CONFIG, loadConfig } from "./config";
 import { GamesModule } from "./games/games.module";
+import { GroupsModule } from "./groups/groups.module";
 import { HealthController } from "./health/health.controller";
 import { PredictionsModule } from "./predictions/predictions.module";
 import { PrismaModule } from "./prisma/prisma.service";
@@ -37,6 +38,7 @@ class ConfigModule {}
     RealtimeModule,
     GamesModule,
     PredictionsModule,
+    GroupsModule,
   ],
   controllers: [HealthController],
   providers: [

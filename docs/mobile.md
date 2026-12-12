@@ -125,7 +125,7 @@ Réponse : `PUT` avec `{ "optionId": "…" }`, remplaçable jusqu'à la clôture
 ### `GET /leaderboards`, `GET /me/groups`, `GET /me/badges`
 
 - `GET /leaderboards?scope=global|tournament|group&id=…` (`LeaderboardResponse`) : les 10 premiers, `me` (la ligne de l'utilisateur, même hors du top ; `null` sans session) et `participantCount`. 404 si le tournoi ou le groupe n'existe pas, 403 attendu pour un groupe dont on n'est pas membre.
-- `GET /me/groups` (`FriendGroup[]`, connecté) : nom, nombre de membres, code d'invitation. Le bouton « Inviter des amis » partage ce code via le partage d'Android. Les groupes sont créés côté web (pôle d'Enzo), l'app ne fait que les afficher et inviter.
+- `GET /me/groups` (`FriendGroup[]`, connecté) : nom, nombre de membres, code d'invitation. Le bouton « Inviter des amis » partage ce code via le partage d'Android. Les groupes sont créés côté web (pôle d'Enzo), l'app ne fait que les afficher et inviter. Code au format `K7PM-Q2XD` ; lien d'invitation web : `/groupes?code=K7PM-Q2XD`. Seule la portée `group` de `/leaderboards` est livrée pour l'instant (voir [web.md](web.md)).
 - `GET /me/badges` (`Badge[]`, connecté) : nom, description, date.
 
 Le classement est rechargé à chaque retour sur l'onglet et en tirant vers le bas. La ligne de l'utilisateur passe sur surface-raised et porte « (toi) » (charte).

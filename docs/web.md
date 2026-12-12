@@ -69,6 +69,19 @@ Servies par l'API (module `predictions`) ; simulées par `createMockPredictionsA
 
 Les deux routes répondent 404 pour un tournoi inconnu ou sur invitation. Le serveur Next relaie le cookie de session pour `friends` ; si l'une des deux est en panne, la fiche l'indique sans masquer l'arbre.
 
+### Groupes d'amis et classement privé
+
+Pages `/groupes` (mes groupes, avec mon rang et le premier de chacun ; boutons « Créer un groupe » et « Rejoindre avec un code ») et `/groupes/:id` (classement du groupe, lien et code d'invitation à copier). Le lien d'invitation est `/groupes?code=K7PM-Q2XD` : il ouvre la fenêtre « Rejoindre » déjà remplie, après connexion si besoin. Servies par l'API (module `groups`) ; simulées par `createMockGroupsApi()` avec `API_MOCK=true` (Pacôme est dans « LAN du jeudi », « Babyfoot du midi » se rejoint avec `BABY-F7MD`).
+
+| Route                                | Session   | Réponse               | Notes                                                                            |
+| ------------------------------------ | --------- | --------------------- | -------------------------------------------------------------------------------- |
+| `GET /me/groups`                     | oui (401) | `FriendGroup[]`       | Triés par nom                                                                    |
+| `POST /groups` `{ name }`            | oui (401) | `FriendGroup` (201)   | 1 à 40 caractères ; le créateur est le premier membre                            |
+| `POST /groups/join` `{ code }`       | oui (401) | `FriendGroup` (200)   | Code ou lien collé, casse et tiret ignorés ; 400 mal formé, 404 inconnu ; 10/min |
+| `GET /leaderboards?scope=group&id=…` | oui (401) | `LeaderboardResponse` | 10 premiers + `me` ; ex æquo au même rang ; 403 non-membre, 404 inconnu          |
+
+Points d'un membre : somme des points de ses pronostics et de ses Pick'em résolus, tous tournois confondus. Les portées `global` et `tournament` arrivent avec l'issue « Classements par tournoi, saison et général » (400 en attendant).
+
 ## Tests
 
 - `pnpm --filter @lislestart/web test` : Vitest (schémas, formats, composants avec Testing Library).

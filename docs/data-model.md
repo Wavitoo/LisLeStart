@@ -125,4 +125,4 @@ La validation des valeurs saisies pour une manche (`MatchGame.stats`) contre ces
 
 - Inscriptions (statut, check-in, champs personnalisés) : sprint 1.
 - Litiges : sprint 2.
-- Classements, badges, création et invitation dans les groupes d'amis : sprint 4 (les tables `FriendGroup` et `FriendGroupMember` existent déjà, pour les pronostics des amis).
+- Classements général et par tournoi, badges : sprint 4. Les groupes d'amis (`FriendGroup`, `FriendGroupMember`) se créent et se rejoignent par code d'invitation, avec leur classement privé (voir [web.md](web.md)).
