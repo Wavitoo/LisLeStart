@@ -5,7 +5,7 @@ Un tournoi est une suite d'étapes, chacune avec son format. Toute la logique vi
 | Format                                | Statut                   | Code                    |
 | ------------------------------------- | ------------------------ | ----------------------- |
 | Élimination simple (avec exempts)     | Sprint 1 : arbre complet | `single-elimination.ts` |
-| Élimination double                    | Sprint 1                 |                         |
+| Élimination double (avec exempts)     | Sprint 1 : arbre complet | `double-elimination.ts` |
 | Poules (round robin)                  | Sprint 2                 |                         |
 | Ronde suisse (sans rematch, Buchholz) | Sprint 2                 |                         |
 | FFA (points de placement)             | Sprint 2                 |                         |
@@ -106,6 +106,136 @@ Pour accepter un **nouveau** résultat, l'API vérifie que le match est `ready`.
 ### Correction d'un résultat
 
 On remplace le résultat du match dans la liste, puis on rappelle `applyResults`. L'arbre est recalculé ; les résultats en aval qui ne tiennent plus sont signalés dans `invalidated`, jamais appliqués en silence. Exemple sur 8 : p1 avait gagné son quart, sa demie et la finale ; on corrige le quart en faveur de p8. La demie (« vainqueur p1 ») devient `winner_not_in_match`, la finale `slot_empty`, la demie 1 redevient jouable (p8 – p4) et le champion redevient inconnu. Un résultat aval toujours possible (p4 bat le nouveau qualifié) reste appliqué.
+
+## Élimination double
+
+Code : `packages/engine/src/double-elimination.ts` (fonctions pures, sans I/O). Tests : `double-elimination.test.ts` (tous les effectifs de 2 à 64).
+
+Il faut **deux défaites** pour être éliminé. Une première défaite fait descendre du **bracket des gagnants** vers le **bracket des perdants** ; une défaite dans le bracket des perdants élimine. Le champion des gagnants et celui des perdants se retrouvent en **grande finale**. Pas de match pour la 3e place.
+
+Le bracket des gagnants est exactement celui de l'élimination simple (`buildBracket`) : même ordre de seed (participants sans tête de série acceptés), même placement, mêmes exempts, mêmes erreurs de génération.
+
+### Bracket des perdants
+
+Pour un arbre de taille 2^k, le bracket des perdants a **2(k − 1) tours**, qui alternent :
+
+- **tours impairs** (1, 3, 5…) : les participants déjà dans le bracket des perdants se rencontrent entre eux, ce qui divise leur nombre par deux ;
+- **tours pairs** (2, 4, 6…), dits de **descente** : les survivants affrontent les perdants qui descendent du tour suivant du bracket des gagnants. Le tour 2(r − 1) des perdants accueille les perdants du tour r des gagnants.
+
+Le tour 1 des perdants est particulier : il oppose directement les perdants du tour 1 des gagnants (match 2m − 1 contre match 2m). Le vainqueur du dernier tour des perdants (qui a battu le perdant de la finale des gagnants) va en grande finale.
+
+**8 participants** (tours 1 à 3 : gagnants, 4 à 7 : perdants ; `V` = vainqueur de, `P` = perdant de) :
+
+```text
+Gagnants   T1               T2                 T3
+           M1  1 – 8   ┐
+           M2  4 – 5   ┘→  M1 V1.1 – V1.2  ┐
+           M3  2 – 7   ┐                   ┘→  M1 V2.1 – V2.2  ──→ grande finale (emplacement 0)
+           M4  3 – 6   ┘→  M2 V1.3 – V1.4  ┘
+
+Perdants   T4 (L1)           T5 (L2, descente)   T6 (L3)            T7 (L4, descente)
+           M1 P1.1 – P1.2 →  M1 V4.1 – P2.2  ┐
+           M2 P1.3 – P1.4 →  M2 V4.2 – P2.1  ┘→  M1 V5.1 – V5.2  →  M1 V6.1 – P3.1  ──→ grande finale (emplacement 1)
+
+Grande finale   T8   V3.1 – V7.1
+Reset           T9   mêmes participants, seulement si V7.1 gagne le T8
+```
+
+### Ordre des descentes
+
+Celui qui descend occupe l'emplacement 1 ; le survivant des perdants l'emplacement 0. Le perdant du match `m` du tour `r` des gagnants (c matchs dans ce tour) va au match `σ(m)` du tour de descente :
+
+| Tour r des gagnants | Règle                                                | Exemple, c = 4    |
+| ------------------- | ---------------------------------------------------- | ----------------- |
+| pair (2, 4, 6)      | **inversion** : σ(m) = c + 1 − m                     | 1 2 3 4 → 4 3 2 1 |
+| impair (3, 5)       | **demi-rotation** : σ(m) = ((m − 1 + c/2) mod c) + 1 | 1 2 3 4 → 3 4 1 2 |
+| finale (c = 1)      | dernier tour des perdants                            | —                 |
+
+Pourquoi : sans permutation, le perdant du match `m` retomberait sur le survivant issu de la même partie de l'arbre, c'est-à-dire souvent sur l'adversaire qu'il vient d'éliminer. L'inversion envoie les perdants à l'autre bout du bracket des perdants. Au tour de descente suivant, une seconde inversion ramènerait les perdants vers la moitié d'où viennent déjà les survivants ; la demi-rotation les envoie dans l'autre quart. Nombre de matchs de descente où une revanche du bracket des gagnants est **possible** :
+
+| Taille | Tour de descente          | Sans permutation | Inversion seule | Inversion + demi-rotation (retenu) |
+| ------ | ------------------------- | ---------------- | --------------- | ---------------------------------- |
+| 16     | perdants du T2 (4 matchs) | 4 / 4            | 0 / 4           | 0 / 4                              |
+| 32     | perdants du T3 (4 matchs) | 4 / 4            | 4 / 4           | 0 / 4                              |
+| 64     | perdants du T3 (8 matchs) | 8 / 8            | 8 / 8           | 0 / 8                              |
+
+Dans les petits tours (1 ou 2 matchs), une revanche devient inévitable : tout le monde vient de la même partie de l'arbre. Test : « ordre des descentes » dans `double-elimination.test.ts`.
+
+### Exempts
+
+Les exempts sont tous connus à la génération, puisqu'ils viennent du tour 1 des gagnants (taille − n exempts, au profit des meilleures têtes de série, voir l'élimination simple).
+
+- Un exempt du tour 1 des gagnants **ne produit aucun perdant** (`loserNext: null`).
+- Match du tour 1 des perdants dont **une seule** source est un vrai match : c'est un **exempt** (`isBye`, emplacement vide marqué `isBye`). Le perdant concerné avance d'office dès que le résultat du bracket des gagnants est connu.
+- Match du tour 1 des perdants dont les **deux** sources sont des exempts : il **n'est pas généré** (son numéro reste libre, les autres ne bougent pas). L'emplacement correspondant du tour 2 des perdants est marqué `isBye` : ce match devient un exempt pour celui qui descend.
+- À partir du tour 2 des perdants, chaque match a au moins un vrai participant (celui qui descend existe toujours) : la chaîne de passages automatiques fait au plus un saut puis rejoint le flux normal jusqu'à la grande finale. **Jamais d'exempt contre exempt.**
+
+| n   | Taille | Exempts gagnants | Exempts tour 1 perdants | Matchs non générés (= exempts tour 2 perdants) |
+| --- | ------ | ---------------- | ----------------------- | ---------------------------------------------- |
+| 3   | 4      | 1                | 1                       | 0                                              |
+| 5   | 8      | 3                | 1                       | 1                                              |
+| 6   | 8      | 2                | 2                       | 0                                              |
+| 9   | 16     | 7                | 1                       | 3                                              |
+| 17  | 32     | 15               | 1                       | 7                                              |
+
+### Grande finale et reset
+
+Grande finale : champion des gagnants (emplacement 0) contre champion des perdants (emplacement 1). Avec `grandFinalReset: true` (défaut) :
+
+- le champion des gagnants gagne : il est champion, le reset passe à l'état `skipped` ;
+- le champion des perdants gagne : chacun a une défaite, le **reset** (mêmes participants) devient jouable et décide du titre.
+
+Avec `grandFinalReset: false`, pas de match de reset : le vainqueur de la grande finale est champion (le champion des gagnants peut donc être éliminé avec une seule défaite).
+
+La grande finale et le reset ont `winnerNext` et `loserNext` à `null` : leur suite est conditionnelle et calculée par `applyDoubleResults`.
+
+### Nombre de matchs joués
+
+Chaque participant sauf le champion est éliminé, et chaque match élimine au plus une personne : (n − 1) matchs dans les gagnants, (n − 2) dans les perdants, 1 grande finale, soit **2n − 2** matchs. Avec un reset disputé : **2n − 1**.
+
+### Cas particuliers
+
+- **n = 2** : un seul match dans les gagnants, aucun bracket des perdants (`losersRoundCount: 0`). Le perdant va directement en grande finale : c'est une revanche (et un reset s'il la gagne). Sans elle, il serait éliminé après une seule défaite, contraire au principe du format. 2 ou 3 matchs.
+- **n = 3** (taille 4) : gagnants 1 – exempt et 2 – 3, puis 1 – vainqueur. Tour 1 des perdants : exempt pour le perdant de 2 – 3 ; tour 2 : contre le perdant de la finale des gagnants (revanche inévitable) ; puis grande finale. 4 matchs.
+
+### Numérotation des tours
+
+`round` est **unique sur toute l'étape** : un numéro de tour n'appartient qu'à un bracket, donc `(round, number)` se convertit directement en clé `Match(stageId, round, number)`. Chaque match porte aussi `bracket` (`winners`, `losers`, `grand_final`, type `BracketSide` de `@lislestart/shared`) et `bracketRound`, son tour dans le bracket (pour l'affichage).
+
+| Partie                       | `round`                  | `bracketRound` |
+| ---------------------------- | ------------------------ | -------------- |
+| Gagnants                     | 1 … k                    | 1 … k          |
+| Perdants, tour j             | k + j (j = 1 … 2(k − 1)) | j              |
+| Grande finale                | 3k − 1                   | 1              |
+| Reset (si `grandFinalReset`) | 3k                       | 2              |
+
+Exemples : 8 participants (k = 3) → gagnants 1-3, perdants 4-7, grande finale 8, reset 9 ; 2 participants → 1, 2, 3. Trier par `round` donne un ordre où chaque match vient après tous ceux qui l'alimentent : le recalcul se fait en un seul passage.
+
+### Entrée et sortie
+
+```ts
+buildDoubleBracket(participants: Participant[], settings = { grandFinalReset: true }): DoubleEliminationBracket
+applyDoubleResults(bracket, results: { match: { round, number }, winnerId }[]): DoubleEliminationState
+```
+
+- `DoubleEliminationBracket` : `size`, `winnersRoundCount`, `losersRoundCount`, `settings`, `seeds`, `grandFinal`, `reset` (ou `null`) et tous les matchs générés, triés par tour puis numéro. Chaque match a `round`, `number`, `bracket`, `bracketRound`, deux `slots` (`participantId`, `seed`, `isBye`, `from`, `fromResult` = `winner` ou `loser` du match `from`), `winnerNext` et `loserNext` (match et emplacement, `null` si le perdant est éliminé), `isBye`.
+- `DoubleEliminationState` : les matchs avec `state` (`bye`, `pending`, `ready`, `done`, ou `skipped` pour un reset inutile), `winnerId` et `loserId` ; `playable` ; `championId` ; `standings` (pour chaque participant, dans l'ordre des seeds : `losses` et `eliminated`) ; `invalidated`.
+
+Comme pour l'élimination simple, `applyDoubleResults` recalcule tout depuis l'arbre initial à partir du dernier `ResultEvent` de chaque match (ADR 0005) : le résultat ne dépend pas de l'ordre de la liste, et les entrées ne sont jamais modifiées.
+
+### Erreurs
+
+Exceptions `BracketError`, mêmes codes que l'élimination simple : `too_few_participants`, `duplicate_participant`, `duplicate_seed`, `invalid_seed` à la génération ; `unknown_match` (y compris un match des perdants non généré, ou le reset quand `grandFinalReset` est faux), `bye_match` (exempt des gagnants ou des perdants), `duplicate_result`, `unknown_winner` pour les résultats. Les messages précisent le bracket : « le match 1 du tour 4 (bracket des perdants) ».
+
+Résultats non appliqués, listés dans `invalidated` :
+
+- `slot_empty` : un emplacement attend encore un participant (y compris le reset avant la grande finale) ;
+- `winner_not_in_match` : le vainqueur déclaré ne joue pas ce match ;
+- `reset_not_needed` : résultat du reset alors que le champion des gagnants a remporté la grande finale. Ce n'est pas une exception, car une correction de la grande finale peut annuler un reset déjà joué : il doit alors être signalé, pas faire échouer le recalcul.
+
+### Correction d'un résultat
+
+Même principe que l'élimination simple : on remplace le résultat et on rappelle `applyDoubleResults`. Une correction dans le bracket des gagnants déplace **à la fois** le vainqueur et le perdant. Exemple sur 8 : p4 avait battu p5 au tour 1, puis p5 avait gagné au tour 1 des perdants et perdu au tour 2 des perdants. Si l'on corrige le tour 1 en faveur de p5, p4 descend à sa place : le résultat « p5 gagne » du tour 1 des perdants devient `winner_not_in_match`, celui du tour 2 des perdants `slot_empty`, et p5, battu ensuite par p1, descend au match 2 du tour 2 des perdants.
 
 ## À documenter par format
 
