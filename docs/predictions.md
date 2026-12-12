@@ -9,6 +9,10 @@
 
 Le verrouillage est vérifié par l'API sur l'horloge du serveur : un pronostic envoyé après le début est refusé, quel que soit l'affichage côté client.
 
+### Saisie d'un arbre complet (web)
+
+L'onglet « Pronostiquer » de l'arbre d'un tournoi (élimination simple) propose un groupe de boutons radio par match, tour après tour. Au clavier, Tab passe au match suivant et les flèches choisissent le vainqueur. Chaque vainqueur choisi remplit le match du tour suivant. Si on change d'avis, les pronostics des tours suivants qui dépendaient de l'ancien choix sont effacés. Le lecteur d'écran annonce chaque choix, ce qui a été effacé et la progression (`aria-live="polite"`). La logique est dans `apps/web/lib/tournament/bracket-picks.ts`. L'envoi reste marqué « Bientôt » tant que l'endpoint de l'arbre de pronostics n'existe pas.
+
 ## Répartition du public et pronostics des amis
 
 Visibles **seulement après le verrouillage** du match, pour ne pas influencer les pronostics. La règle est appliquée par l'API (`isPredictionLocked` dans `packages/engine`, même règle que le mobile) : un match encore ouvert n'apparaît tout simplement pas dans les réponses.
@@ -31,6 +35,21 @@ Points par bonne réponse, bonus pour le score exact, points croissants à mesur
 | Oui / non                       | Un 3-0 en finale ?                     | Résultats des matchs                               |
 
 Le constructeur ne propose que les questions réellement résolubles avec les données du tournoi. Si une donnée manque à la fin, la question est annulée et les participants sont prévenus.
+
+## Badges et titres
+
+Les badges sont **calculés** à chaque lecture depuis les pronostics et Pick'em résolus (`points` renseignés) : rien n'est stocké, donc une correction de résultat (recalcul en cascade) les met à jour d'elle-même. Règles pures et testées dans `apps/api/src/badges/badges.rules.ts`.
+
+| Badge                  | Condition                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| Meilleur pronostiqueur | 1er (ex æquo compris) du total pronostics + Pick'em d'un tournoi terminé ; un badge par tournoi gagné |
+| En feu / Inarrêtable   | Série de 5 / 10 pronostics justes d'affilée, dans l'ordre des matchs                                  |
+| Oracle du Pick'em      | 20 Pick'em justes                                                                                     |
+| Marathonien            | Pronostics résolus dans 5 tournois différents                                                         |
+
+Un pronostic est « juste » quand il a rapporté des points (`points > 0`). La date d'obtention est celle du match (ou de la clôture du Pick'em) qui atteint le seuil.
+
+**Titre** : l'utilisateur choisit un badge obtenu à afficher à côté de son pseudo (`User.titleBadgeId`). L'API refuse un badge non obtenu ; un titre perdu après une correction n'est plus affiché.
 
 ## Recalcul en cascade
 
