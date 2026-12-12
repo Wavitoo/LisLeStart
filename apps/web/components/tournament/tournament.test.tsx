@@ -58,7 +58,7 @@ function renderView(tournament: MockTournament, overrides: ViewOverrides = {}) {
 }
 
 const groupNames = () =>
-  screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+  screen.getAllByRole("button").map((button) => button.querySelector(".sr-only")?.textContent);
 
 describe("Arbre à élimination simple (exempts, à déterminer)", () => {
   it("un titre par tour, une liste par tour, un match par élément de liste", () => {
