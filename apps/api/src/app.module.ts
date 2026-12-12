@@ -40,6 +40,7 @@ class ConfigModule {}
     GamesModule,
     BadgesModule,
     PredictionsModule,
+    TournamentsModule,
   ],
   controllers: [HealthController],
   providers: [

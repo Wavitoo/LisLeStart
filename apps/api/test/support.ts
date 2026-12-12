@@ -218,12 +218,9 @@ export async function createTestApp(
   const sessions = new MemorySessionStore();
   const prisma = new MemoryPrisma();
   const realtime = new MemoryRealtimeAccess();
-  const builder = Test.createTestingModule({ imports: [AppModule], controllers });
-  for (const [token, value] of overrides) builder.overrideProvider(token).useValue(value);
-  const moduleRef = await builder
   const badges = new MemoryBadgesRepository();
   const predictions = new MemoryPredictionsRepository();
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule], controllers })
+  const builder = Test.createTestingModule({ imports: [AppModule], controllers })
     .overrideProvider(APP_CONFIG)
     .useValue({ ...testConfig, ...config })
     .overrideProvider(PrismaService)
@@ -237,8 +234,9 @@ export async function createTestApp(
     .overrideProvider(BadgesRepository)
     .useValue(badges)
     .overrideProvider(PredictionsRepository)
-    .useValue(predictions)
-    .compile();
+    .useValue(predictions);
+  for (const [token, value] of overrides) builder.overrideProvider(token).useValue(value);
+  const moduleRef = await builder.compile();
 
   const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
   await configureApp(app);
