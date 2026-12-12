@@ -139,7 +139,14 @@ test.describe("Page tournoi : clavier seul", () => {
     await page.keyboard.press("ArrowRight");
     await expect.poll(() => winners.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
 
-    // 5. Pas de piège : Tab passe à la zone suivante
+    // 5. Les matchs ouvrent leur fiche : Tab les parcourt dans l'ordre, puis passe à la zone suivante
+    const matches = winners.getByRole("button");
+    const count = await matches.count();
+    expect(count).toBeGreaterThan(0);
+    for (let index = 0; index < count; index++) {
+      await page.keyboard.press("Tab");
+      await expect(matches.nth(index)).toBeFocused();
+    }
     await page.keyboard.press("Tab");
     await expect(
       page.getByRole("region", { name: "Repêchage, défilement horizontal" }),

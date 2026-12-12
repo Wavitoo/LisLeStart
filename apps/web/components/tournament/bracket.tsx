@@ -62,10 +62,11 @@ function BracketMatchCard({
   const trigger = (
     <button
       type="button"
-      aria-label={describeMatch(round, match)}
       data-match-id={match.id}
-      className="w-full rounded-control text-left hover:bg-raised/50"
+      className="relative w-full rounded-control text-left hover:bg-raised/50"
     >
+      {/* Nom tiré du contenu plutôt que d'aria-label, qui devrait reprendre le texte visible (WCAG 2.5.3) */}
+      <span className="sr-only">{describeMatch(round, match)}</span>
       <div aria-hidden="true" className="flex flex-col gap-1.5">
         <div className="flex min-h-8 items-center justify-between gap-2">
           <MatchStatus match={match} />
