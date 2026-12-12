@@ -1,5 +1,6 @@
 import type { BracketStage } from "@lislestart/shared";
 import { Heading, type HeadingLevel } from "@/components/ui/heading";
+import type { TournamentPredictions } from "@/lib/api/predictions-api";
 import { isEliminationFormat } from "@/lib/tournament/format";
 import { Bracket } from "./bracket";
 import { BracketPicker } from "./bracket-picker";
@@ -31,7 +32,13 @@ function Stages({
   );
 }
 
-export function BracketSection({ result }: { result: SectionData<BracketStage[]> }) {
+export function BracketSection({
+  result,
+  predictions,
+}: {
+  result: SectionData<BracketStage[]>;
+  predictions?: TournamentPredictions;
+}) {
   let content: React.ReactNode;
   if (!result.ok) {
     content = <SectionError what="l'arbre" />;
@@ -63,13 +70,17 @@ export function BracketSection({ result }: { result: SectionData<BracketStage[]>
           tree={
             <Stages
               stages={elimination}
-              render={(stage, level) => <Bracket stage={stage} level={level} />}
+              render={(stage, level) => (
+                <Bracket stage={stage} level={level} predictions={predictions} />
+              )}
             />
           }
           list={
             <Stages
               stages={elimination}
-              render={(stage, level) => <BracketTable stage={stage} level={level} />}
+              render={(stage, level) => (
+                <BracketTable stage={stage} level={level} predictions={predictions} />
+              )}
             />
           }
           predict={

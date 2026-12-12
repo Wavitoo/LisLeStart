@@ -8,8 +8,6 @@ import { Select, type SelectOption } from "@/components/ui/select";
 import { cx } from "@/lib/cx";
 import type { TournamentFormValues } from "@/lib/tournament-form/schema";
 
-/* Champs du formulaire de tournoi, branchés sur react-hook-form (FormProvider). */
-
 export type FormPath = Path<TournamentFormValues>;
 
 function useFieldError(name: FormPath): string | undefined {
@@ -31,7 +29,6 @@ interface TextFieldProps extends BaseProps {
   type?: "text" | "datetime-local" | "date";
   placeholder?: string;
   autoComplete?: string;
-  /** Chiffres et dates en JetBrains Mono (Mono/S de la maquette). */
   mono?: boolean;
 }
 

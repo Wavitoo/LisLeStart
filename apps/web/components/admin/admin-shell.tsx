@@ -22,7 +22,6 @@ const SECTIONS: NavSection[] = [
   },
 ];
 
-/** Barre latérale du back-office (maquette). */
 export function AdminShell({ user, children }: { user: AuthUser; children: ReactNode }) {
   return (
     <AppShell

@@ -18,7 +18,6 @@ const ADMIN: NavSection = {
   items: [{ href: "/admin", label: "Administration", icon: "shield" }],
 };
 
-/** Gabarit des pages publiques : barre latérale et contenu principal. */
 export async function SiteShell({ children }: { children: ReactNode }) {
   const user = await getCurrentUser();
   return (
