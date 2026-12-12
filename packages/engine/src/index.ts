@@ -14,3 +14,4 @@ export {
   type SingleEliminationBracket,
   type SingleEliminationState,
 } from "./single-elimination.js";
+export { isPredictionLocked, sharePercents, type LockableMatch } from "./predictions.js";

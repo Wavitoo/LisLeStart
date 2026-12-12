@@ -106,11 +106,12 @@ Tout passe par une issue, une branche créée depuis `dev` et une pull request r
 
 Conformément à la charte IA du groupe IONIS, voici les outils utilisés et pour quoi faire. Section tenue à jour tout au long du projet.
 
-| Outil              | Usage                                                                                            | Parties concernées                  |
-| ------------------ | ------------------------------------------------------------------------------------------------ | ----------------------------------- |
-| Claude (Anthropic) | Cadrage du projet, maquette, squelette du dépôt, backlog                                         | `docs/`, configuration, `.github/`  |
-| Claude Code        | `AGENTS.md`, fichiers de configuration, workflows CI/CD à trois branches, répartition du backlog | `AGENTS.md`, `.github/`, `backlog/` |
-| _à compléter_      |                                                                                                  |                                     |
+| Outil              | Usage                                                                                            | Parties concernées                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Claude (Anthropic) | Cadrage du projet, maquette, squelette du dépôt, backlog                                         | `docs/`, configuration, `.github/`                                         |
+| Claude Code        | `AGENTS.md`, fichiers de configuration, workflows CI/CD à trois branches, répartition du backlog | `AGENTS.md`, `.github/`, `backlog/`                                        |
+| Claude Code        | Données simulées du web (spectateur et groupe d'amis fictifs) et tests de la fiche match         | `apps/web/lib/api/`, `apps/web/components/tournament/match-sheet.test.tsx` |
+| _à compléter_      |                                                                                                  |                                                                            |
 
 Tout code ou contenu généré passe par les mêmes règles que le reste : tests, revue en pull request, sécurité. Chaque membre doit pouvoir l'expliquer en soutenance.
 
