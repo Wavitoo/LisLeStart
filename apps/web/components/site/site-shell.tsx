@@ -4,7 +4,7 @@ import { AppShell, type NavSection } from "./app-shell";
 
 /*
  * Barre latérale publique (maquette web v2) : seules les pages livrées y figurent. Mes pronostics,
- * Groupes, Classements, Badges et Dashboard viendront avec leurs pages.
+ * Groupes, Classements et Dashboard viendront avec leurs pages.
  */
 const BROWSE: NavSection = {
   title: "Parcourir",
@@ -12,6 +12,11 @@ const BROWSE: NavSection = {
     { href: "/", label: "Accueil", icon: "home" },
     { href: "/tournois", label: "Tournois", icon: "trophy" },
   ],
+};
+/** Pages liées au compte : affichées seulement une fois connecté. */
+const COMMUNITY: NavSection = {
+  title: "Communauté",
+  items: [{ href: "/profil", label: "Badges et titres", icon: "medal" }],
 };
 const ADMIN: NavSection = {
   title: "Organisation",
@@ -25,7 +30,9 @@ export async function SiteShell({ children }: { children: ReactNode }) {
       brand="Seedline"
       homeHref="/"
       navLabel="Navigation principale"
-      sections={user?.role === "admin" ? [BROWSE, ADMIN] : [BROWSE]}
+      sections={
+        !user ? [BROWSE] : user.role === "admin" ? [BROWSE, COMMUNITY, ADMIN] : [BROWSE, COMMUNITY]
+      }
       user={user}
     >
       <div className="flex flex-col gap-7">{children}</div>

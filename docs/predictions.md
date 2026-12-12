@@ -36,6 +36,21 @@ Points par bonne réponse, bonus pour le score exact, points croissants à mesur
 
 Le constructeur ne propose que les questions réellement résolubles avec les données du tournoi. Si une donnée manque à la fin, la question est annulée et les participants sont prévenus.
 
+## Badges et titres
+
+Les badges sont **calculés** à chaque lecture depuis les pronostics et Pick'em résolus (`points` renseignés) : rien n'est stocké, donc une correction de résultat (recalcul en cascade) les met à jour d'elle-même. Règles pures et testées dans `apps/api/src/badges/badges.rules.ts`.
+
+| Badge                  | Condition                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| Meilleur pronostiqueur | 1er (ex æquo compris) du total pronostics + Pick'em d'un tournoi terminé ; un badge par tournoi gagné |
+| En feu / Inarrêtable   | Série de 5 / 10 pronostics justes d'affilée, dans l'ordre des matchs                                  |
+| Oracle du Pick'em      | 20 Pick'em justes                                                                                     |
+| Marathonien            | Pronostics résolus dans 5 tournois différents                                                         |
+
+Un pronostic est « juste » quand il a rapporté des points (`points > 0`). La date d'obtention est celle du match (ou de la clôture du Pick'em) qui atteint le seuil.
+
+**Titre** : l'utilisateur choisit un badge obtenu à afficher à côté de son pseudo (`User.titleBadgeId`). L'API refuse un badge non obtenu ; un titre perdu après une correction n'est plus affiché.
+
 ## Recalcul en cascade
 
 Voir [ADR 0005](adr/0005-recalcul-par-evenements.md).
