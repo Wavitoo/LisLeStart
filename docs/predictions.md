@@ -9,6 +9,10 @@
 
 Le verrouillage est vérifié par l'API sur l'horloge du serveur : un pronostic envoyé après le début est refusé, quel que soit l'affichage côté client.
 
+### Saisie d'un arbre complet (web)
+
+L'onglet « Pronostiquer » de l'arbre d'un tournoi (élimination simple) propose un groupe de boutons radio par match, tour après tour. Au clavier, Tab passe au match suivant et les flèches choisissent le vainqueur. Chaque vainqueur choisi remplit le match du tour suivant. Si on change d'avis, les pronostics des tours suivants qui dépendaient de l'ancien choix sont effacés. Le lecteur d'écran annonce chaque choix, ce qui a été effacé et la progression (`aria-live="polite"`). La logique est dans `apps/web/lib/tournament/bracket-picks.ts`. L'envoi reste marqué « Bientôt » tant que l'endpoint de l'arbre de pronostics n'existe pas.
+
 ## Barème (configurable par l'administrateur)
 
 Points par bonne réponse, bonus pour le score exact, points croissants à mesure qu'on avance dans l'arbre.

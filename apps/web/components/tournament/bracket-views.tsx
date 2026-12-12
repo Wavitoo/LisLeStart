@@ -13,7 +13,16 @@ const trigger =
  * gauche/droite pour changer de vue, Tab pour entrer dans le panneau. L'onglet actif se distingue
  * aussi par sa bordure double, pas seulement par la couleur.
  */
-export function BracketViews({ tree, list }: { tree: ReactNode; list: ReactNode }) {
+export function BracketViews({
+  tree,
+  list,
+  predict,
+}: {
+  tree: ReactNode;
+  list: ReactNode;
+  /** Saisie de l'arbre de pronostics ; absente quand aucune étape ne s'y prête. */
+  predict?: ReactNode;
+}) {
   return (
     <Tabs.Root defaultValue="arbre" className="flex flex-col gap-5">
       <Tabs.List
@@ -26,6 +35,11 @@ export function BracketViews({ tree, list }: { tree: ReactNode; list: ReactNode 
         <Tabs.Trigger value="liste" className={trigger}>
           Liste
         </Tabs.Trigger>
+        {predict && (
+          <Tabs.Trigger value="prono" className={trigger}>
+            Pronostiquer
+          </Tabs.Trigger>
+        )}
       </Tabs.List>
       {/* Pas de tabindex sur les panneaux : leurs zones de défilement sont déjà focalisables */}
       <Tabs.Content value="arbre" tabIndex={-1}>
@@ -34,6 +48,11 @@ export function BracketViews({ tree, list }: { tree: ReactNode; list: ReactNode 
       <Tabs.Content value="liste" tabIndex={-1}>
         {list}
       </Tabs.Content>
+      {predict && (
+        <Tabs.Content value="prono" tabIndex={-1}>
+          {predict}
+        </Tabs.Content>
+      )}
     </Tabs.Root>
   );
 }
