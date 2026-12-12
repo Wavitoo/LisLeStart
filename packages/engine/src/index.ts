@@ -15,3 +15,16 @@ export {
   type SingleEliminationState,
 } from "./single-elimination.js";
 export { isPredictionLocked, sharePercents, type LockableMatch } from "./predictions.js";
+export {
+  buildGroups,
+  buildSchedule,
+  computeStandings,
+  DEFAULT_ROUND_ROBIN_POINTS,
+  DEFAULT_ROUND_ROBIN_TIEBREAKERS,
+  type RoundRobinMatch,
+  type RoundRobinResult,
+  type RoundRobinRound,
+  type RoundRobinStandingRow,
+  type RoundRobinStandings,
+  type RoundRobinStandingsSettings,
+} from "./round-robin.js";
