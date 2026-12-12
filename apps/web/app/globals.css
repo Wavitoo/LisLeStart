@@ -157,6 +157,46 @@
   line-height: 1.1;
 }
 
+/* Styles du dashboard projeté (maquette 2019:695, 1920 × 1080, texte ≥ 18 px). */
+@utility type-display-xxl {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 5rem;
+  line-height: 0.95;
+}
+@utility type-display-dash {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 2.25rem;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+@utility type-body-dash {
+  font-family: var(--font-sans);
+  font-weight: 500;
+  font-size: 1.5rem;
+  line-height: 1.35;
+}
+@utility type-mono-xl {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 6rem;
+  line-height: 1;
+  letter-spacing: -2px;
+}
+@utility type-mono-dash {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 1.625rem;
+  line-height: 1.2;
+}
+@utility type-mono-m {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+
 @layer base {
   :root {
     color-scheme: dark;
