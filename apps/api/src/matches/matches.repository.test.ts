@@ -1,16 +1,12 @@
-import { Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaService } from "../prisma/prisma.service";
 import {
-  ConcurrentWriteError,
   PrismaMatchesRepository,
   PrismaMatchesTransaction,
   toStoredMatch,
   toStoredSlots,
 } from "./matches.repository";
-
-const prismaError = (code: string) =>
-  new Prisma.PrismaClientKnownRequestError("erreur simulée", { code, clientVersion: "test" });
 
 const tx = (models: Record<string, unknown>) =>
   new PrismaMatchesTransaction(models as unknown as Prisma.TransactionClient);
@@ -41,33 +37,32 @@ describe("PrismaMatchesTransaction", () => {
     });
   });
 
-  it("manches déjà enregistrées (unicité match + numéro) → ConcurrentWriteError", async () => {
-    const createMany = vi.fn(async () => {
-      throw prismaError("P2002");
+  it("remplace les manches d'un match (état dérivé)", async () => {
+    const deleteMany = vi.fn(async () => ({ count: 1 }));
+    const createMany = vi.fn(async () => ({ count: 1 }));
+    const t = tx({ matchGame: { deleteMany, createMany } });
+    await t.replaceGames("m1", [{ number: 1, scores: [1, 0], winnerSlot: 0, stats: {} }]);
+    expect(deleteMany).toHaveBeenCalledWith({ where: { matchId: "m1" } });
+    expect(createMany).toHaveBeenCalledWith({
+      data: [{ matchId: "m1", number: 1, result: { scores: [1, 0], winnerSlot: 0 }, stats: {} }],
     });
-    await expect(
-      tx({ matchGame: { createMany } }).createGames("m1", [
-        { number: 1, scores: [1, 0], winnerSlot: 0, stats: {} },
-      ]),
-    ).rejects.toBeInstanceOf(ConcurrentWriteError);
+    await t.replaceGames("m1", []);
+    expect(createMany).toHaveBeenCalledOnce();
   });
 
-  it("enregistre un ResultEvent ENTERED, source INTERNAL", async () => {
-    const create = vi.fn(async () => ({}));
-    await tx({ resultEvent: { create } }).createResultEvent({
+  it("enregistre un ResultEvent avec son type, sa source et sa date", async () => {
+    const create = vi.fn(async () => ({ id: "e1" }));
+    const createdAt = new Date("2027-01-23T10:00:00Z");
+    const event = {
       matchId: "m1",
       actorId: "a1",
+      type: "CORRECTED" as const,
+      source: "INTERNAL" as const,
+      createdAt,
       payload: { winnerId: "t1" },
-    });
-    expect(create).toHaveBeenCalledWith({
-      data: {
-        matchId: "m1",
-        actorId: "a1",
-        payload: { winnerId: "t1" },
-        type: "ENTERED",
-        source: "INTERNAL",
-      },
-    });
+    };
+    expect(await tx({ resultEvent: { create } }).createResultEvent(event)).toBe("e1");
+    expect(create).toHaveBeenCalledWith({ data: event, select: { id: true } });
   });
 });
 

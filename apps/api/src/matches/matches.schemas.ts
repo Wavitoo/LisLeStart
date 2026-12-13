@@ -45,5 +45,21 @@ export const enterResultSchema = z.strictObject(
   unknownField,
 );
 
+export const correctResultSchema = z.strictObject(
+  {
+    games: enterResultSchema.shape.games,
+    reason: z
+      .string({ error: "Indique le motif de la correction." })
+      .trim()
+      .min(1, { error: "Indique le motif de la correction." })
+      .max(500, { error: "Le motif fait 500 caractères maximum." }),
+    confirmInvalidation: z
+      .boolean({ error: "confirmInvalidation est un booléen (true ou false)." })
+      .default(false),
+  },
+  unknownField,
+);
+
 export type GameInput = z.output<typeof gameInputSchema>;
 export type EnterResultInput = z.output<typeof enterResultSchema>;
+export type CorrectResultInput = z.output<typeof correctResultSchema>;

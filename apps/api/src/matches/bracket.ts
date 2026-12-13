@@ -1,7 +1,7 @@
 /**
  * Pont pur entre le moteur (`@lislestart/engine`) et les lignes `Match` : génération des matchs
- * d'une étape, reconstruction de l'arbre depuis la base et calcul des matchs à réécrire après un
- * résultat. Aucune I/O : testable sans Nest ni base.
+ * d'une étape, reconstruction de l'arbre depuis la base, résolution de l'étape depuis l'historique
+ * des résultats et calcul de l'état dérivé à écrire. Aucune I/O : testable sans Nest ni base.
  */
 import {
   applyDoubleResults,
@@ -11,8 +11,10 @@ import {
   DEFAULT_DOUBLE_ELIMINATION_SETTINGS,
   type DoubleEliminationBracket,
   type DoubleEliminationSettings,
+  type EffectiveResult,
   type MatchResult,
   type SingleEliminationBracket,
+  type ValidResultEvent,
 } from "@lislestart/engine";
 import type { BracketSide, Participant } from "@lislestart/shared";
 import type {
@@ -20,6 +22,7 @@ import type {
   NewMatch,
   StageFormatName,
   StageTeam,
+  StoredGame,
   StoredMatch,
   StoredSlot,
 } from "./matches.repository";
@@ -95,7 +98,20 @@ function build(
     : { format, bracket: buildDoubleBracket(participants, settings.double) };
 }
 
-function resolve(tree: Bracket, results: readonly MatchResult[]): ResolvedStage {
+/** Résultat écarté par le moteur (arbre) ou par la règle des participants (API). */
+export type InvalidationCode =
+  "participants_changed" | "winner_not_in_match" | "slot_empty" | "reset_not_needed";
+
+interface EngineInvalidation {
+  result: MatchResult;
+  code: InvalidationCode;
+  message: string;
+}
+
+function resolve(
+  tree: Bracket,
+  results: readonly MatchResult[],
+): { resolved: ResolvedStage; invalidated: EngineInvalidation[] } {
   const matches = new Map<string, ResolvedStageMatch>();
   if (tree.format === "single_elimination") {
     const state = applyResults(tree.bracket, results);
@@ -111,7 +127,10 @@ function resolve(tree: Bracket, results: readonly MatchResult[]): ResolvedStage 
         slots: m.slots.map((s) => ({ ...s, fromResult: s.from ? "winner" : null })),
       });
     }
-    return { championId: state.championId, matches };
+    return {
+      resolved: { championId: state.championId, matches },
+      invalidated: state.invalidated,
+    };
   }
   const state = applyDoubleResults(tree.bracket, results);
   for (const m of state.matches) {
@@ -126,7 +145,10 @@ function resolve(tree: Bracket, results: readonly MatchResult[]): ResolvedStage 
       slots: m.slots.map((s) => ({ ...s })),
     });
   }
-  return { championId: state.championId, matches };
+  return {
+    resolved: { championId: state.championId, matches },
+    invalidated: state.invalidated,
+  };
 }
 
 /** Le match qui décide du titre (et le reset) se joue au BO de la finale. */
@@ -150,7 +172,7 @@ export function generateMatches(
 ): NewMatch[] {
   const settings = readSettings(rawSettings);
   const tree = build(format, participantsOf(teams), settings);
-  const { matches } = resolve(tree, []);
+  const { matches } = resolve(tree, []).resolved;
   return [...matches.values()].map((m) => ({
     round: m.round,
     number: m.number,
@@ -189,26 +211,109 @@ export function rebuild(
   return tree;
 }
 
-/** Résultats du moteur à partir du dernier `ResultEvent` de chaque match. */
-export function resultsOf(
-  matches: readonly StoredMatch[],
-  results: readonly { matchId: string; winnerId: string }[],
-): MatchResult[] {
-  const byId = new Map(matches.map((m) => [m.id, m]));
-  return results.flatMap(({ matchId, winnerId }) => {
-    const match = byId.get(matchId);
-    return match ? [{ match: { round: match.round, number: match.number }, winnerId }] : [];
-  });
+/** Résultat en vigueur qui n'est pas appliqué à l'arbre. */
+export interface RejectedResult {
+  matchId: string;
+  eventId: string;
+  winnerId: string;
+  code: InvalidationCode;
+  message: string;
 }
 
-/** État de l'étape tel que le calcule le moteur. */
-export function resolveStage(
+/** État de l'étape calculé depuis l'historique. */
+export interface StageResolution {
+  resolved: ResolvedStage;
+  /** Événement appliqué, par identifiant de match. */
+  applied: Map<string, ValidResultEvent>;
+  /** Résultats en vigueur que l'arbre ne peut plus appliquer (triés par tour puis numéro). */
+  rejected: RejectedResult[];
+}
+
+const label = (m: { round: number; number: number }) => `M${m.round}.${m.number}`;
+
+const sameParticipants = (
+  engine: ResolvedStageMatch,
+  participants: readonly [string, string],
+): boolean =>
+  engine.slots[0]?.participantId === participants[0] &&
+  engine.slots[1]?.participantId === participants[1];
+
+/**
+ * Résout l'étape à partir des résultats en vigueur (`replayResultEvents`).
+ *
+ * En plus des règles du moteur, l'API applique la règle des participants : un résultat n'est
+ * appliqué que si le match oppose toujours, dans le même ordre, les participants qui l'ont joué
+ * (`payload.participants`). Le moteur garderait « p4 a battu le nouveau qualifié », alors que la
+ * rencontre jouée opposait p4 à quelqu'un d'autre. On écarte ces résultats puis on relance le
+ * moteur, jusqu'à stabilité : chaque passe retire au moins un résultat, et la validité d'un
+ * match ne dépend que des tours qui l'alimentent. Les événements sans `participants`
+ * (antérieurs à #49) gardent les seules règles du moteur.
+ */
+export function resolveFromEvents(
   format: EliminationFormat,
   matches: readonly StoredMatch[],
-  results: readonly { matchId: string; winnerId: string }[],
+  effective: readonly EffectiveResult[],
   rawSettings: Record<string, unknown>,
-): ResolvedStage {
-  return resolve(rebuild(format, matches, rawSettings), resultsOf(matches, results));
+): StageResolution {
+  const tree = rebuild(format, matches, rawSettings);
+  const byId = new Map(matches.map((m) => [m.id, m]));
+  let candidates = effective.filter((r) => byId.has(r.matchId));
+  const rejected: RejectedResult[] = [];
+  const reject = (r: EffectiveResult, code: InvalidationCode, message: string) =>
+    rejected.push({
+      matchId: r.matchId,
+      eventId: r.event.id,
+      winnerId: r.event.payload.winnerId,
+      code,
+      message,
+    });
+
+  for (;;) {
+    const { resolved, invalidated } = resolve(
+      tree,
+      candidates.map((r) => {
+        const m = byId.get(r.matchId)!;
+        return { match: { round: m.round, number: m.number }, winnerId: r.event.payload.winnerId };
+      }),
+    );
+    const mismatched = candidates.filter((r) => {
+      const participants = r.event.payload.participants;
+      const engine = resolved.matches.get(matchKey(byId.get(r.matchId)!));
+      return (
+        participants !== undefined &&
+        engine?.state === "done" &&
+        !sameParticipants(engine, participants)
+      );
+    });
+    if (mismatched.length > 0) {
+      for (const r of mismatched) {
+        const m = byId.get(r.matchId)!;
+        const [a, b] = r.event.payload.participants!;
+        reject(
+          r,
+          "participants_changed",
+          `Résultat ignoré : ${label(m)} n'oppose plus les participants qui l'ont joué ` +
+            `(${a} contre ${b}).`,
+        );
+      }
+      candidates = candidates.filter((r) => !mismatched.includes(r));
+      continue;
+    }
+
+    const engineRejected = new Map(invalidated.map((i) => [matchKey(i.result.match), i]));
+    const applied = new Map<string, ValidResultEvent>();
+    for (const r of candidates) {
+      const invalid = engineRejected.get(matchKey(byId.get(r.matchId)!));
+      if (invalid) reject(r, invalid.code, invalid.message);
+      else applied.set(r.matchId, r.event);
+    }
+    const order = (id: string) => {
+      const m = byId.get(id)!;
+      return m.round * 100_000 + m.number;
+    };
+    rejected.sort((x, y) => order(x.matchId) - order(y.matchId));
+    return { resolved, applied, rejected };
+  }
 }
 
 /** Comparaison de JSON indépendante de l'ordre des clés (PostgreSQL `jsonb` les réordonne). */
@@ -230,33 +335,76 @@ export interface PlannedUpdate {
   match: StoredMatch;
   status: MatchStatusName;
   slots: StoredSlot[];
+  /** Manches à réécrire ; null si elles ne changent pas. */
+  games: StoredGame[] | null;
 }
 
 /**
- * Matchs dont le statut ou les emplacements changent pour refléter l'état du moteur.
- * Le score d'un emplacement est conservé tant que le même participant l'occupe ;
- * `scores` remplace ceux d'un match précis (celui qu'on vient de saisir).
+ * État dérivé voulu pour chaque match, comparé à la base ; ne renvoie que les matchs à réécrire
+ * (le recalcul est donc idempotent). Tout vient de l'historique :
+ * - emplacements : participants calculés par le moteur, manches gagnées du résultat appliqué ;
+ * - statut : `done` pour un match joué, un exempt ou un reset inutile ; un match `done` dont le
+ *   résultat n'est plus appliqué redevient `scheduled` ; les autres statuts sont conservés ;
+ * - manches : celles du résultat appliqué, aucune sinon.
  */
-export function planUpdates(
+export function planStage(
   matches: readonly StoredMatch[],
-  resolved: ResolvedStage,
-  scores: { matchId: string; gamesWon: [number, number] } | null,
+  { resolved, applied }: StageResolution,
 ): PlannedUpdate[] {
   return matches.flatMap((match) => {
     const engine = resolved.matches.get(matchKey(match));
     if (!engine) return [];
-    const slots: StoredSlot[] = engine.slots.map((slot, i) => {
-      const current = match.slots[i];
-      const score =
-        scores?.matchId === match.id
-          ? (scores.gamesWon[i] ?? null)
-          : current && current.participantId === slot.participantId
-            ? current.score
-            : null;
-      return { ...slot, score };
-    });
-    const status = statusOf(engine.state) ?? match.status;
-    if (status === match.status && sameJson(slots, match.slots)) return [];
-    return [{ match, status, slots }];
+    const result = applied.get(match.id)?.payload ?? null;
+    const slots: StoredSlot[] = engine.slots.map((slot, i) => ({
+      ...slot,
+      score: result ? (result.gamesWon[i] ?? null) : null,
+    }));
+    const status = statusOf(engine.state) ?? (match.status === "done" ? "scheduled" : match.status);
+    const games: StoredGame[] = result
+      ? result.games.map((g) => ({
+          number: g.number,
+          scores: [g.scores[0], g.scores[1]],
+          winnerSlot: g.winnerSlot,
+          stats: g.stats,
+        }))
+      : [];
+    const gamesChanged = !sameJson(games, match.games);
+    if (status === match.status && sameJson(slots, match.slots) && !gamesChanged) return [];
+    return [{ match, status, slots, games: gamesChanged ? games : null }];
+  });
+}
+
+/** Résultat d'un match remis à zéro par un recalcul. */
+export interface InvalidationImpact extends RejectedResult {
+  round: number;
+  number: number;
+  bracket: BracketSide | null;
+  bracketRound: number;
+}
+
+/**
+ * Matchs qui ont un résultat dans l'état enregistré (terminé, avec des manches) et dont le
+ * résultat n'est plus appliqué : ce recalcul les remettrait à zéro.
+ */
+export function invalidations(
+  matches: readonly StoredMatch[],
+  { resolved, applied, rejected }: StageResolution,
+): InvalidationImpact[] {
+  const byId = new Map(matches.map((m) => [m.id, m]));
+  return rejected.flatMap((r) => {
+    const match = byId.get(r.matchId);
+    if (!match || match.status !== "done" || match.games.length === 0 || applied.has(r.matchId)) {
+      return [];
+    }
+    const engine = resolved.matches.get(matchKey(match));
+    return [
+      {
+        ...r,
+        round: match.round,
+        number: match.number,
+        bracket: engine?.bracket ?? null,
+        bracketRound: engine?.bracketRound ?? match.round,
+      },
+    ];
   });
 }
