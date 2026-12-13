@@ -389,6 +389,55 @@ Résultats non appliqués, listés dans `invalidated` :
 
 Même principe que l'élimination simple : on remplace le résultat et on rappelle `applyDoubleResults`. Une correction dans le bracket des gagnants déplace **à la fois** le vainqueur et le perdant. Exemple sur 8 : p4 avait battu p5 au tour 1, puis p5 avait gagné au tour 1 des perdants et perdu au tour 2 des perdants. Si l'on corrige le tour 1 en faveur de p5, p4 descend à sa place : le résultat « p5 gagne » du tour 1 des perdants devient `winner_not_in_match`, celui du tour 2 des perdants `slot_empty`, et p5, battu ensuite par p1, descend au match 2 du tour 2 des perdants.
 
+## Saisie des résultats (élimination simple et double)
+
+Issue #35. Code : moteur `packages/engine/src/match-result.ts` (fonctions pures), API `apps/api/src/matches/` (pont moteur ⇄ base dans `bracket.ts`). Routes réservées aux administrateurs, décrites dans OpenAPI (`/docs`, tag « matchs ») :
+
+| Route                                     | Rôle                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| `POST /stages/{stageId}/matches/generate` | Crée tous les matchs de l'étape depuis le moteur                      |
+| `GET /stages/{stageId}/matches`           | Matchs, manches, statistiques, état calculé par le moteur et champion |
+| `GET /matches/{id}`                       | Un match                                                              |
+| `POST /matches/{id}/result`               | Saisit les manches d'un match et fait avancer l'arbre                 |
+
+### Génération des matchs
+
+Participants : les équipes inscrites au tournoi (une équipe d'un joueur en solo), triées par tête de série (`Team.seed`), puis sans seed par identifiant. Le moteur (`buildBracket`, `buildDoubleBracket`) crée **tout** l'arbre : une ligne `Match` par match, clé `(round, number)` (numérotation des tours ci-dessus). `Match.slots` reçoit les emplacements du moteur tels quels (`participantId`, `seed` effectif, `isBye`, `from`, `fromResult`) plus `score` (manches gagnées, `null` avant le match). `bestOf` vaut le `bestOf` de l'étape, ou `finalBestOf` pour la finale (en double : grande finale et reset). Un exempt est enregistré `done`, sans manche ; son participant est déjà placé au tour suivant.
+
+Refus (409) : matchs déjà générés, format autre qu'élimination, tournoi importé ou en lecture seule, étape autre que la première (les suivantes attendent les qualifiés), moins de 2 équipes, têtes de série en double. Le reset de grande finale suit `settings.grandFinalReset` s'il existe, sinon le défaut du moteur (reset activé) : le schéma des réglages d'étape n'a pas encore ce champ.
+
+### Règles d'un résultat
+
+Corps : `{ "games": [ { "scores": [13, 9], "stats": { "carte": "Mirage", "mvp": "<userId>" } }, … ] }`, manches dans l'ordre joué, scores dans l'ordre des emplacements.
+
+- **BO** (`computeMatchOutcome`) : le vainqueur d'une manche est l'emplacement au plus grand score ; le match est gagné à `ceil(bestOf / 2)` manches (1 en BO1, 2 en BO3, 3 en BO5). Refusés (400) : match incomplet, plus de `bestOf` manches, manche jouée après la victoire, manche à égalité, score négatif ou non entier. L'erreur pointe la manche fautive (`games.2`).
+- **Statistiques** (`validateMatchGameStats`), contre les `StatDefinition` du jeu : clé inconnue refusée ; `NUMBER` = nombre fini ≥ 0 ; `CHOICE` = une valeur de `choices` ; `PLAYER` = identifiant d'un membre (titulaire ou remplaçant) de l'une des deux équipes du match. Aucune statistique n'est obligatoire. Toutes les erreurs sont renvoyées d'un coup (400, champ `games.<n>.stats`).
+- **Match jouable** : tournoi interne non verrouillé, deux participants connus (état moteur `ready`), statut ni `done`, ni `forfeit`, ni `disputed`. Sinon 409 : déjà terminé (la correction relève du recalcul, #49), exempt, emplacement encore vide, en litige.
+
+### Une transaction, sept étapes
+
+`POST /matches/{id}/result` fait tout dans **une** transaction Prisma interactive (`MatchesService.enterResult`) :
+
+1. **Verrou** `SELECT id FROM "Stage" WHERE id = $1 FOR UPDATE`, puis lecture de l'étape, de ses matchs et du dernier `ResultEvent` de chaque match. Les saisies d'une même étape passent l'une après l'autre : sans verrou, deux demies saisies en même temps écriraient chacune la finale avec un emplacement vide, et l'une des deux écritures serait perdue.
+2. Validation des statistiques.
+3. Issue du BO.
+4. Création des `MatchGame` (`result` = `{ scores, winnerSlot }`, `stats`). L'unicité `(matchId, number)` arrête une double saisie (409).
+5. **Avancement de l'arbre** : l'arbre est reconstruit depuis la base (les seeds effectifs du tour 1 suffisent, le moteur est déterministe), puis `applyResults` / `applyDoubleResults` rejoue **tous** les résultats de l'étape, nouveau compris (ADR 0005). Seuls les matchs dont le statut ou les emplacements changent sont réécrits : le match saisi passe `done` avec ses manches gagnées et `startedAt` (horloge du serveur) s'il était vide ; le vainqueur entre dans le match suivant ; en double, le perdant descend dans le bracket des perdants ; un reset devenu inutile passe `done` sans participant (état `skipped`). Chaque mise à jour vérifie que le statut lu n'a pas changé (sinon 409).
+6. `ResultEvent` : type `ENTERED`, source `INTERNAL`, `actorId` = l'administrateur, `payload` = `{ winnerId, gamesWon, games }`.
+7. Journal d'audit : action `score.entered`, cible `match:<id>`, `before` = `{ status, slots }`, `after` = `{ status, slots, games, gamesWon, winnerId, advanced }` (`advanced` : matchs où un participant a avancé).
+
+Une erreur à n'importe quelle étape, audit compris, annule tout : ni manche, ni avancement, ni événement. La réponse contient le match et la liste `updated` des matchs réécrits.
+
+`GET` ajoute à chaque match l'état du moteur (`state` : `bye`, `pending`, `ready`, `done`, `skipped`), le vainqueur, et en double `bracket` / `bracketRound`.
+
+### Tests
+
+Moteur : `match-result.test.ts`. API : `apps/api/test/matches.e2e.test.ts` (application complète, dépôt en mémoire qui simule le tout-ou-rien et le verrou : arbres de 8 joués entièrement en simple et en double, exempts à 5 et 6, BO, statistiques, refus, audit, atomicité, saisies simultanées, OpenAPI), `src/matches/*.test.ts` (pont moteur, dépôt Prisma). Le vrai ROLLBACK et le vrai verrou PostgreSQL : `test/matches.postgres.test.ts`, lancé seulement avec `TEST_DATABASE_URL` vers une base **locale** migrée (mode d'emploi en tête du fichier).
+
+### Hors périmètre
+
+Correction d'un résultat et recalcul en cascade (#49), déclaration par les joueurs et litiges (#44), forfaits (#45), planification (#46), import CSV/JSON (#47), verrouillage des pronostics (#52, #54 ; la saisie renseigne seulement `startedAt`), diffusion temps réel, poules, ronde suisse et FFA, génération des étapes suivantes (qualifications), filtre sur le check-in.
+
 ## Réglages d'une étape
 
 Chaque étape d'un tournoi est `{ format, settings }` (voir `POST /tournaments` dans [data-model.md](data-model.md#tournois-internes-et-modèles)). Les réglages sont validés par l'API (`apps/api/src/tournaments/tournaments.schemas.ts`) ; un champ inconnu est refusé.
