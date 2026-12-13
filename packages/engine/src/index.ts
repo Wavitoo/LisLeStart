@@ -68,3 +68,19 @@ export {
   type RoundRobinStandings,
   type RoundRobinStandingsSettings,
 } from "./round-robin.js";
+export {
+  compareResultEvents,
+  EFFECTIVE_RESULT_EVENT_TYPES,
+  replayResultEvents,
+  RESULT_EVENT_TYPES,
+  ResultEventError,
+  type EffectiveResult,
+  type IgnoredResultEvent,
+  type ReplayOutcome,
+  type ResultEventErrorCode,
+  type ResultEventGame,
+  type ResultEventInput,
+  type ResultEventType,
+  type ResultPayload,
+  type ValidResultEvent,
+} from "./result-events.js";
