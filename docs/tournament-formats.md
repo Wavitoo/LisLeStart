@@ -2,17 +2,10 @@
 
 Un tournoi est une suite d'étapes, chacune avec son format. Toute la logique vit dans `packages/engine`.
 
-| Format                                | Statut                   | Code                    |
-| ------------------------------------- | ------------------------ | ----------------------- |
-| Élimination simple (avec exempts)     | Sprint 1 : arbre complet | `single-elimination.ts` |
-| Élimination double (avec exempts)     | Sprint 1 : arbre complet | `double-elimination.ts` |
-| Poules (round robin)                  | Sprint 2                 |                         |
-| Ronde suisse (sans rematch, Buchholz) | Sprint 2                 |                         |
-| FFA (points de placement)             | Sprint 2                 |                         |
 | Format                                | Statut                                    | Code                    |
 | ------------------------------------- | ----------------------------------------- | ----------------------- |
 | Élimination simple (avec exempts)     | Sprint 1 : arbre complet                  | `single-elimination.ts` |
-| Élimination double                    | Sprint 1                                  |                         |
+| Élimination double (avec exempts)     | Sprint 1 : arbre complet                  | `double-elimination.ts` |
 | Poules (round robin)                  | Sprint 2 : poules, calendrier, classement | `round-robin.ts`        |
 | Ronde suisse (sans rematch, Buchholz) | Sprint 2                                  |                         |
 | FFA (points de placement)             | Sprint 2                                  |                         |
@@ -307,6 +300,7 @@ Résultats non appliqués, listés dans `invalidated` :
 ### Correction d'un résultat
 
 Même principe que l'élimination simple : on remplace le résultat et on rappelle `applyDoubleResults`. Une correction dans le bracket des gagnants déplace **à la fois** le vainqueur et le perdant. Exemple sur 8 : p4 avait battu p5 au tour 1, puis p5 avait gagné au tour 1 des perdants et perdu au tour 2 des perdants. Si l'on corrige le tour 1 en faveur de p5, p4 descend à sa place : le résultat « p5 gagne » du tour 1 des perdants devient `winner_not_in_match`, celui du tour 2 des perdants `slot_empty`, et p5, battu ensuite par p1, descend au match 2 du tour 2 des perdants.
+
 ## Réglages d'une étape
 
 Chaque étape d'un tournoi est `{ format, settings }` (voir `POST /tournaments` dans [data-model.md](data-model.md#tournois-internes-et-modèles)). Les réglages sont validés par l'API (`apps/api/src/tournaments/tournaments.schemas.ts`) ; un champ inconnu est refusé.

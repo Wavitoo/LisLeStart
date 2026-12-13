@@ -30,6 +30,7 @@ export {
   type DoubleEliminationState,
   type DoubleEliminationTarget,
 } from "./double-elimination.js";
+export {
   buildGroups,
   buildSchedule,
   computeStandings,
