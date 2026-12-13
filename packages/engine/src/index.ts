@@ -43,6 +43,17 @@ export {
 } from "./ffa.js";
 export { isPredictionLocked, sharePercents, type LockableMatch } from "./predictions.js";
 export {
+  computeMatchOutcome,
+  gamesToWin,
+  MatchResultError,
+  validateMatchGameStats,
+  type GameScore,
+  type MatchOutcome,
+  type MatchResultErrorCode,
+  type StatDefinitionInput,
+  type StatKind,
+} from "./match-result.js";
+export {
   applyDoubleResults,
   buildDoubleBracket,
   DEFAULT_DOUBLE_ELIMINATION_SETTINGS,
@@ -70,3 +81,19 @@ export {
   type RoundRobinStandings,
   type RoundRobinStandingsSettings,
 } from "./round-robin.js";
+export {
+  compareResultEvents,
+  EFFECTIVE_RESULT_EVENT_TYPES,
+  replayResultEvents,
+  RESULT_EVENT_TYPES,
+  ResultEventError,
+  type EffectiveResult,
+  type IgnoredResultEvent,
+  type ReplayOutcome,
+  type ResultEventErrorCode,
+  type ResultEventGame,
+  type ResultEventInput,
+  type ResultEventType,
+  type ResultPayload,
+  type ValidResultEvent,
+} from "./result-events.js";

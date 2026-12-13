@@ -351,7 +351,7 @@ Pour accepter un **nouveau** résultat, l'API vérifie que le match est `ready`.
 
 ### Correction d'un résultat
 
-On remplace le résultat du match dans la liste, puis on rappelle `applyResults`. L'arbre est recalculé ; les résultats en aval qui ne tiennent plus sont signalés dans `invalidated`, jamais appliqués en silence. Exemple sur 8 : p1 avait gagné son quart, sa demie et la finale ; on corrige le quart en faveur de p8. La demie (« vainqueur p1 ») devient `winner_not_in_match`, la finale `slot_empty`, la demie 1 redevient jouable (p8 – p4) et le champion redevient inconnu. Un résultat aval toujours possible (p4 bat le nouveau qualifié) reste appliqué.
+On remplace le résultat du match dans la liste, puis on rappelle `applyResults`. L'arbre est recalculé ; les résultats en aval qui ne tiennent plus sont signalés dans `invalidated`, jamais appliqués en silence. Exemple sur 8 : p1 avait gagné son quart, sa demie et la finale ; on corrige le quart en faveur de p8. La demie (« vainqueur p1 ») devient `winner_not_in_match`, la finale `slot_empty`, la demie 1 redevient jouable (p8 – p4) et le champion redevient inconnu. Un résultat aval toujours possible (p4 bat le nouveau qualifié) reste appliqué par le moteur ; l'API, elle, l'écarte aussi, car cette demie s'est jouée contre p1 (règle des participants, voir [Résultats, événements et recalcul](#résultats-événements-et-recalcul)).
 
 ## Élimination double
 
@@ -482,6 +482,143 @@ Résultats non appliqués, listés dans `invalidated` :
 ### Correction d'un résultat
 
 Même principe que l'élimination simple : on remplace le résultat et on rappelle `applyDoubleResults`. Une correction dans le bracket des gagnants déplace **à la fois** le vainqueur et le perdant. Exemple sur 8 : p4 avait battu p5 au tour 1, puis p5 avait gagné au tour 1 des perdants et perdu au tour 2 des perdants. Si l'on corrige le tour 1 en faveur de p5, p4 descend à sa place : le résultat « p5 gagne » du tour 1 des perdants devient `winner_not_in_match`, celui du tour 2 des perdants `slot_empty`, et p5, battu ensuite par p1, descend au match 2 du tour 2 des perdants.
+
+## Saisie des résultats (élimination simple et double)
+
+Issue #35. Code : moteur `packages/engine/src/match-result.ts` (fonctions pures), API `apps/api/src/matches/` (pont moteur ⇄ base dans `bracket.ts`). Routes réservées aux administrateurs, décrites dans OpenAPI (`/docs`, tag « matchs ») :
+
+| Route                                     | Rôle                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| `POST /stages/{stageId}/matches/generate` | Crée tous les matchs de l'étape depuis le moteur                      |
+| `GET /stages/{stageId}/matches`           | Matchs, manches, statistiques, état calculé par le moteur et champion |
+| `GET /matches/{id}`                       | Un match                                                              |
+| `POST /matches/{id}/result`               | Saisit les manches d'un match et fait avancer l'arbre                 |
+| `POST /matches/{id}/result/correct`       | Corrige un résultat (issue #49, voir plus bas)                        |
+| `GET /matches/{id}/events`                | Historique des résultats d'un match (#49)                             |
+| `GET /stages/{stageId}/events`            | Historique des résultats d'une étape (#49)                            |
+| `POST /stages/{stageId}/recompute`        | Recalcule l'étape depuis l'historique (#49)                           |
+
+### Génération des matchs
+
+Participants : les équipes inscrites au tournoi (une équipe d'un joueur en solo), triées par tête de série (`Team.seed`), puis sans seed par identifiant. Le moteur (`buildBracket`, `buildDoubleBracket`) crée **tout** l'arbre : une ligne `Match` par match, clé `(round, number)` (numérotation des tours ci-dessus). `Match.slots` reçoit les emplacements du moteur tels quels (`participantId`, `seed` effectif, `isBye`, `from`, `fromResult`) plus `score` (manches gagnées, `null` avant le match). `bestOf` vaut le `bestOf` de l'étape, ou `finalBestOf` pour la finale (en double : grande finale et reset). Un exempt est enregistré `done`, sans manche ; son participant est déjà placé au tour suivant.
+
+Refus (409) : matchs déjà générés, format autre qu'élimination, tournoi importé ou en lecture seule, étape autre que la première (les suivantes attendent les qualifiés), moins de 2 équipes, têtes de série en double. Le reset de grande finale suit `settings.grandFinalReset` s'il existe, sinon le défaut du moteur (reset activé) : le schéma des réglages d'étape n'a pas encore ce champ.
+
+### Règles d'un résultat
+
+Corps : `{ "games": [ { "scores": [13, 9], "stats": { "carte": "Mirage", "mvp": "<userId>" } }, … ] }`, manches dans l'ordre joué, scores dans l'ordre des emplacements.
+
+- **BO** (`computeMatchOutcome`) : le vainqueur d'une manche est l'emplacement au plus grand score ; le match est gagné à `ceil(bestOf / 2)` manches (1 en BO1, 2 en BO3, 3 en BO5). Refusés (400) : match incomplet, plus de `bestOf` manches, manche jouée après la victoire, manche à égalité, score négatif ou non entier. L'erreur pointe la manche fautive (`games.2`).
+- **Statistiques** (`validateMatchGameStats`), contre les `StatDefinition` du jeu : clé inconnue refusée ; `NUMBER` = nombre fini ≥ 0 ; `CHOICE` = une valeur de `choices` ; `PLAYER` = identifiant d'un membre (titulaire ou remplaçant) de l'une des deux équipes du match. Aucune statistique n'est obligatoire. Toutes les erreurs sont renvoyées d'un coup (400, champ `games.<n>.stats`).
+- **Match jouable** : tournoi interne non verrouillé, deux participants connus (état moteur `ready`), statut ni `done`, ni `forfeit`, ni `disputed`. Sinon 409 : déjà terminé (pour corriger : `POST /matches/{id}/result/correct`), exempt, emplacement encore vide, en litige.
+
+### Une transaction : l'événement d'abord, puis le recalcul
+
+`POST /matches/{id}/result` fait tout dans **une** transaction Prisma interactive (`MatchesService.enterResult`) :
+
+1. **Verrou** `SELECT id FROM "Stage" WHERE id = $1 FOR UPDATE`, puis lecture de l'étape, de ses matchs et de son historique. Les écritures d'une même étape passent l'une après l'autre : sans verrou, deux demies saisies en même temps écriraient chacune la finale avec un emplacement vide, et l'une des deux écritures serait perdue.
+2. Validation des statistiques.
+3. Issue du BO.
+4. `ResultEvent` : type `ENTERED`, source `INTERNAL`, `actorId` = l'administrateur, date fixée sous le verrou, `payload` = résultat complet `{ participants, winnerId, gamesWon, games }`.
+5. **Recalcul de l'étape depuis l'historique** (`StageRecomputeService`, détaillé plus bas) : manches (`MatchGame`, `result` = `{ scores, winnerSlot }`, `stats`), statuts et emplacements. Le match saisi passe `done` avec ses manches gagnées et `startedAt` (horloge du serveur) s'il était vide ; le vainqueur entre dans le match suivant ; en double, le perdant descend dans le bracket des perdants ; un reset devenu inutile passe `done` sans participant (état `skipped`). Seuls les matchs qui changent sont réécrits, et chaque mise à jour vérifie que le statut lu n'a pas changé (sinon 409).
+6. Journal d'audit : action `score.entered`, cible `match:<id>`, `before` = `{ status, slots }`, `after` = `{ status, slots, games, gamesWon, winnerId, advanced }` (`advanced` : matchs où un participant a avancé).
+
+Une erreur à n'importe quelle étape, audit compris, annule tout : ni événement, ni manche, ni avancement. La réponse contient le match et la liste `updated` des matchs réécrits.
+
+`GET` ajoute à chaque match l'état du moteur (`state` : `bye`, `pending`, `ready`, `done`, `skipped`), le vainqueur, et en double `bracket` / `bracketRound`.
+
+### Tests
+
+Moteur : `match-result.test.ts`, `result-events.test.ts`. API : `apps/api/test/matches.e2e.test.ts`, `apps/api/test/results.e2e.test.ts` (corrections et recalcul) (application complète, dépôt en mémoire qui simule le tout-ou-rien et le verrou : arbres de 8 joués entièrement en simple et en double, exempts à 5 et 6, BO, statistiques, refus, audit, atomicité, saisies simultanées, OpenAPI), `src/matches/*.test.ts` (pont moteur, dépôt Prisma). Le vrai ROLLBACK, le vrai verrou PostgreSQL et la protection d'ajout seul : `test/matches.postgres.test.ts`, lancé seulement avec `TEST_DATABASE_URL` vers une base **locale** migrée (mode d'emploi en tête du fichier).
+
+### Hors périmètre
+
+Déclaration par les joueurs et litiges (#44), forfaits (#45), planification (#46), import CSV/JSON (#47), verrouillage des pronostics (#52, #54 ; la saisie renseigne seulement `startedAt`), diffusion temps réel, poules, ronde suisse et FFA, génération des étapes suivantes (qualifications), filtre sur le check-in.
+
+## Résultats, événements et recalcul
+
+Issue #49, [ADR 0005](adr/0005-recalcul-par-evenements.md). Code : moteur `packages/engine/src/result-events.ts` (`replayResultEvents`, pur), API `apps/api/src/matches/` (`bracket.ts` pour la résolution et le plan d'écriture, purs ; `stage-recompute.service.ts` pour l'écriture).
+
+### Principe
+
+Un résultat n'est **jamais** écrit directement dans un match. Il est ajouté à l'historique sous forme de `ResultEvent`, puis l'état de toute l'étape est **recalculé** depuis cet historique. L'historique est en ajout seul : on ne modifie ni ne supprime un événement, on en ajoute un nouveau. Tout le reste est de l'**état dérivé**, que l'on peut effacer et reconstruire : statuts, participants au-delà du tour 1, scores des emplacements et `MatchGame`. Les lignes `Match` et les seeds du tour 1 ne sont pas dérivés : ils viennent des inscriptions et définissent l'arbre.
+
+### Types d'événements
+
+| Type        | Origine                                       | Effectif ? |
+| ----------- | --------------------------------------------- | ---------- |
+| `ENTERED`   | saisie par un administrateur                  | oui        |
+| `CORRECTED` | correction par un administrateur (avec motif) | oui        |
+| `CONFIRMED` | double confirmation des joueurs (#44)         | oui        |
+| `IMPORTED`  | import de fichier (#47)                       | oui        |
+| `SYNCED`    | synchronisation start.gg (#56)                | oui        |
+| `DECLARED`  | déclaration d'un joueur (#44)                 | **non**    |
+
+`DECLARED` n'est jamais appliqué tel quel : une déclaration attend la confirmation de l'adversaire, qui produira un `CONFIRMED`.
+
+Payload d'un événement effectif : `{ participants: [a, b], winnerId, gamesWon: [n, n], games: [{ number, scores, winnerSlot, stats }], reason? }`. `participants` (les occupants des deux emplacements au moment du résultat) a été ajouté par #49 : les événements plus anciens n'en ont pas et restent acceptés.
+
+### Algorithme de recalcul
+
+1. **Rejeu** (`replayResultEvents`, moteur) : tous les événements de l'étape sont triés par date puis par identifiant (ordre déterministe, indépendant de l'ordre de lecture). Pour chaque match, **le plus récent des événements effectifs gagne**. Les autres sont listés comme remplacés (`superseded`) ou en attente (`declared`). Un événement invalide (match hors de l'étape, type inconnu, payload incomplet) arrête le recalcul avec une erreur en français (409).
+2. **Arbre** : l'arbre est reconstruit depuis les seeds du tour 1, puis `applyResults` / `applyDoubleResults` applique les résultats en vigueur. Le moteur écarte ceux qui ne tiennent plus : `winner_not_in_match`, `slot_empty`, `reset_not_needed`.
+3. **Règle des participants** (API) : un résultat n'est appliqué que si le match oppose toujours, dans le même ordre, les `participants` qui l'ont joué. Sinon il est écarté (`participants_changed`) et le moteur est relancé, jusqu'à stabilité. Sans cette règle, « p4 bat p1 » resterait appliqué alors que la demie oppose désormais p4 à p8 : un résultat ne vaut que pour la rencontre réellement jouée.
+4. **Plan** (`planStage`) : pour chaque match, l'état voulu. Emplacements = participants du moteur + manches gagnées du résultat appliqué ; statut `done` pour un match joué, un exempt ou un reset inutile, `scheduled` pour un match `done` dont le résultat n'est plus appliqué, inchangé sinon ; manches = celles du résultat appliqué, aucune sinon. Seuls les écarts avec la base sont écrits : le recalcul est **idempotent**.
+5. **Écriture** : statuts et emplacements, manches remplacées, une entrée d'audit `result.invalidated` par match remis à zéro.
+
+`startedAt` n'est pas dérivé : c'est l'heure de verrouillage des pronostics, il n'est jamais remis à zéro. Le recalcul des points de pronostics viendra avec #52 et #55.
+
+**Un seul chemin d'écriture** : saisie, correction et recalcul manuel passent tous par `StageRecomputeService.recompute`. Les synchronisations et imports à venir ajouteront leurs événements puis l'appelleront.
+
+### Transaction, verrou et horodatage
+
+Chaque écriture se fait dans une transaction qui commence par `SELECT … FOR UPDATE` sur la ligne `Stage`. Ce verrou de ligne a été préféré à un verrou consultatif parce qu'il est déjà utilisé par la saisie, qu'il est libéré automatiquement au COMMIT comme au ROLLBACK, et qu'il échoue proprement si l'étape n'existe pas. Deux corrections simultanées sur une même étape passent donc l'une après l'autre ; la seconde voit l'événement de la première.
+
+La date d'un événement est fixée par l'application **après** avoir obtenu le verrou : `max(maintenant, dernier événement de l'étape + 1 ms)`. Le `now()` de PostgreSQL donne l'heure du début de la transaction : une transaction qui a attendu le verrou serait datée avant celle qui l'a précédée, et « le plus récent gagne » choisirait le mauvais résultat.
+
+### Correction d'un résultat
+
+`POST /matches/{id}/result/correct`, corps `{ games, reason, confirmInvalidation? }` : mêmes règles de manches et de statistiques que la saisie, motif de 1 à 500 caractères, `confirmInvalidation` à `false` par défaut.
+
+1. Verrou, lecture de l'étape et de son historique.
+2. Refus : match inconnu (404) ; tournoi importé ou en lecture seule, format non pris en charge, exempt ou reset inutile, match en litige, match pas encore terminé (409).
+3. Validation des manches (400 si invalides).
+4. **Simulation** : l'historique plus l'événement `CORRECTED` candidat est rejoué en mémoire. On compare avec l'état enregistré : sont **invalidés** les matchs terminés (avec des manches) dont le résultat ne serait plus appliqué.
+5. S'il y en a et que `confirmInvalidation` vaut `false` : **409** `invalidation_required` avec la liste `impacts` (match, tour, bracket, événement, vainqueur, code, message) et `changed` (matchs dont l'état changerait). Rien n'est écrit.
+6. Sinon : événement `CORRECTED` (source `INTERNAL`, auteur, payload complet + motif), recalcul (qui remet à zéro les matchs invalidés et écrit leurs entrées `result.invalidated`), puis entrée d'audit `score.corrected` (`before` : ancien événement, statut, emplacements, manches, vainqueur ; `after` : nouvel événement, motif, état, liste des matchs invalidés).
+
+Réponse 201 : `{ match, changed, invalidated }`. Si le vainqueur ne change pas (scores ou statistiques seulement), `changed` ne contient que le match corrigé et `invalidated` est vide.
+
+Les événements d'un match invalidé **restent** dans l'historique ; seul l'état dérivé est remis à zéro. Conséquence voulue : si l'on revient plus tard sur la correction, la rencontre qui avait réellement eu lieu (mêmes participants) redevient valide et son résultat est rétabli automatiquement.
+
+`POST /stages/{stageId}/recompute` relance le recalcul sans ajouter d'événement et renvoie `{ stageId, changed, invalidated }` : vide si l'état était à jour. `GET /matches/{id}/events` et `GET /stages/{stageId}/events` donnent l'historique dans l'ordre chronologique, avec l'auteur.
+
+### Exemple chiffré : 8 équipes, élimination simple
+
+Quarts : M1.1 (1 – 8), M1.2 (4 – 5), M1.3 (2 – 7), M1.4 (3 – 6). Demies : M2.1 (vainqueurs de M1.1 et M1.2), M2.2. Finale : M3.1.
+
+| Événement | Match | Type        | Contenu                               |
+| --------- | ----- | ----------- | ------------------------------------- |
+| e1 … e4   | M1.x  | `ENTERED`   | 1, 4, 2 et 3 gagnent leur quart       |
+| e5        | M2.1  | `ENTERED`   | participants [1, 4], 4 gagne          |
+| e6        | M2.2  | `ENTERED`   | participants [2, 3], 2 gagne          |
+| e7        | M1.1  | `CORRECTED` | 8 a en fait gagné : « score inversé » |
+
+Rejeu : pour M1.1, e7 remplace e1 (e1 reste dans l'historique, marqué `superseded`). L'arbre met 8 en M2.1, qui oppose désormais [8, 4]. Le moteur garderait e5 (4 joue encore), mais e5 a été joué par [1, 4] : écarté (`participants_changed`). Si 1 avait gagné la demie, c'est le moteur qui l'écarterait (`winner_not_in_match`).
+
+- Sans confirmation : 409, `impacts` = [M2.1, e5, `participants_changed`], `changed` = [M1.1, M2.1, M3.1].
+- Avec `confirmInvalidation: true` : M1.1 `done` (0 – 1) ; M2.1 `scheduled`, sans manche, [8, 4] jouable ; M3.1 [vide, 2] ; M2.2 inchangé. Audit : `score.corrected` (M1.1), `result.invalidated` (M2.1, cause e7). Historique : 7 événements.
+- On ressaisit M2.1 (e8, `ENTERED`, [8, 4]), puis la finale : le tournoi se termine.
+
+En élimination double, une correction du bracket des gagnants change aussi le **perdant qui descend** : le match des perdants déjà joué est invalidé de la même façon. Une correction de la grande finale crée le reset (le bracket des perdants gagne désormais) ou le rend inutile (`reset_not_needed` si le reset avait été joué).
+
+### Intégrité
+
+Aucun code applicatif ne modifie ni ne supprime un `ResultEvent` ou une entrée d'`AuditLog`. Le client Prisma de l'application est étendu (`appendOnly` dans `apps/api/src/prisma/prisma.service.ts`) : `update`, `updateMany`, `upsert`, `delete` et `deleteMany` sur ces deux modèles lèvent une erreur, y compris dans les transactions. `AuditLog` est en plus protégé par un trigger PostgreSQL. La suppression d'un tournoi entier reste possible (cascade faite par la base).
+
+### Hors périmètre de #49
+
+Double confirmation et litiges (#44), forfaits (#45), import CSV/JSON (#47), connecteur start.gg (#56), pronostics et recalcul de leurs points (#52, #55), diffusion temps réel, poules, suisse et FFA (le recalcul les refuse en 409).
 
 ## Réglages d'une étape
 

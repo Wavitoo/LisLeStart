@@ -1,0 +1,409 @@
+import { Injectable } from "@nestjs/common";
+import type { ResultEventType, StatDefinitionInput } from "@lislestart/engine";
+import { Prisma, type MatchStatus as DbMatchStatus } from "@prisma/client";
+import { PrismaService } from "../prisma/prisma.service";
+
+export const MATCH_STATUSES = [
+  "scheduled",
+  "called",
+  "live",
+  "disputed",
+  "done",
+  "forfeit",
+] as const;
+export type MatchStatusName = (typeof MATCH_STATUSES)[number];
+
+export type StageFormatName =
+  "single_elimination" | "double_elimination" | "round_robin" | "swiss" | "free_for_all";
+
+export interface MatchRefJson {
+  round: number;
+  number: number;
+}
+
+/** Contenu d'un élément de `Match.slots` : emplacement du moteur, plus les manches gagnées. */
+export interface StoredSlot {
+  participantId: string | null;
+  /** Seed effectif (rang de 1 à n) dans l'étape. */
+  seed: number | null;
+  isBye: boolean;
+  from: MatchRefJson | null;
+  /** Élimination double : l'emplacement reçoit le vainqueur ou le perdant de `from`. */
+  fromResult: "winner" | "loser" | null;
+  /** Manches gagnées ; null tant que le match n'est pas joué. */
+  score: number | null;
+}
+
+/** Une manche (`MatchGame`) : `result` = scores et vainqueur, `stats` = clé → valeur. */
+export interface StoredGame {
+  number: number;
+  scores: [number, number];
+  winnerSlot: 0 | 1;
+  stats: Record<string, string | number>;
+}
+
+export interface StoredMatch {
+  id: string;
+  stageId: string;
+  round: number;
+  number: number;
+  bestOf: number;
+  status: MatchStatusName;
+  scheduledAt: Date | null;
+  startedAt: Date | null;
+  slots: StoredSlot[];
+  games: StoredGame[];
+}
+
+/** Étape avec son tournoi, ses matchs et le dernier résultat enregistré de chaque match. */
+export interface StageSnapshot {
+  id: string;
+  order: number;
+  format: StageFormatName;
+  settings: Record<string, unknown>;
+  tournament: {
+    id: string;
+    gameId: string;
+    source: "internal" | "file_import" | "startgg";
+    readOnly: boolean;
+  };
+  /** Triés par tour puis numéro. */
+  matches: StoredMatch[];
+  /** Tous les `ResultEvent` de l'étape, dans l'ordre chronologique : l'historique (ADR 0005). */
+  events: StoredResultEvent[];
+}
+
+export type ResultSourceName = "INTERNAL" | "FILE_IMPORT" | "STARTGG";
+
+/** Une ligne `ResultEvent` ; le payload est du JSON, vérifié par `replayResultEvents`. */
+export interface StoredResultEvent {
+  id: string;
+  matchId: string;
+  type: ResultEventType;
+  source: ResultSourceName;
+  actorId: string | null;
+  createdAt: Date;
+  payload: unknown;
+}
+
+/** Événement avec son auteur, pour la lecture de l'historique. */
+export interface ResultEventRecord extends Omit<StoredResultEvent, "actorId"> {
+  actor: { id: string; displayName: string } | null;
+}
+
+export interface StageTeam {
+  id: string;
+  name: string;
+  seed: number | null;
+}
+
+export interface NewMatch {
+  round: number;
+  number: number;
+  bestOf: number;
+  status: MatchStatusName;
+  slots: StoredSlot[];
+}
+
+export interface MatchUpdate {
+  status: MatchStatusName;
+  slots: StoredSlot[];
+  startedAt?: Date;
+}
+
+export interface NewResultEvent {
+  matchId: string;
+  actorId: string;
+  type: "ENTERED" | "CORRECTED";
+  source: "INTERNAL";
+  /** Fixée par l'application sous le verrou d'étape : voir `nextEventDate`. */
+  createdAt: Date;
+  payload: Prisma.InputJsonValue;
+}
+
+/** Levée quand une écriture concurrente a déjà créé les matchs ou modifié un match. */
+export class ConcurrentWriteError extends Error {}
+
+/**
+ * Opérations disponibles dans une transaction de saisie. Tout ce qui est écrit par la transaction
+ * (manches, matchs, événement, journal d'audit via `db`) est annulé si une étape échoue.
+ */
+export interface MatchesTransaction {
+  /** Client de la transaction, à passer à `AuditService.record`. */
+  readonly db: Prisma.TransactionClient;
+  /**
+   * Verrou exclusif sur l'étape jusqu'à la fin de la transaction : les saisies d'une même étape
+   * passent l'une après l'autre. Renvoie false si l'étape n'existe pas.
+   */
+  lockStage(stageId: string): Promise<boolean>;
+  loadStage(stageId: string): Promise<StageSnapshot | null>;
+  statDefinitions(gameId: string): Promise<StatDefinitionInput[]>;
+  /** Identifiants des joueurs (titulaires et remplaçants) des équipes données. */
+  playerIds(teamIds: string[]): Promise<string[]>;
+  /** Équipes inscrites au tournoi. */
+  teams(tournamentId: string): Promise<StageTeam[]>;
+  /** @throws ConcurrentWriteError si l'étape a déjà ces matchs. */
+  createMatches(stageId: string, matches: NewMatch[]): Promise<void>;
+  /** Remplace les manches du match (état dérivé, reconstruit depuis l'historique). */
+  replaceGames(matchId: string, games: StoredGame[]): Promise<void>;
+  /** Met à jour le match s'il a toujours le statut attendu ; renvoie false sinon. */
+  updateMatch(id: string, expectedStatus: MatchStatusName, update: MatchUpdate): Promise<boolean>;
+  /** Ajout seul : renvoie l'identifiant de l'événement créé. */
+  createResultEvent(event: NewResultEvent): Promise<string>;
+}
+
+/** Accès aux matchs ; remplacé par un faux en mémoire dans les tests de bout en bout. */
+export abstract class MatchesRepository {
+  abstract stageIdOfMatch(matchId: string): Promise<string | null>;
+  abstract findStage(stageId: string): Promise<StageSnapshot | null>;
+  /** Historique chronologique d'un match ou d'une étape, avec les auteurs. */
+  abstract listEvents(
+    filter: { matchId: string } | { stageId: string },
+  ): Promise<ResultEventRecord[]>;
+  /** Exécute `fn` dans une transaction : tout ou rien. */
+  abstract transaction<T>(fn: (tx: MatchesTransaction) => Promise<T>): Promise<T>;
+}
+
+const isPrismaError = (error: unknown, code: string): boolean =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
+
+const toDbStatus = (status: MatchStatusName) => status.toUpperCase() as DbMatchStatus;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const toRef = (value: unknown): MatchRefJson | null =>
+  isRecord(value) && typeof value.round === "number" && typeof value.number === "number"
+    ? { round: value.round, number: value.number }
+    : null;
+
+/** `Match.slots` est du JSON : relu champ par champ, sans faire confiance à sa forme. */
+export function toStoredSlots(value: unknown): StoredSlot[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((slot: unknown) => {
+    const s = isRecord(slot) ? slot : {};
+    return {
+      participantId: typeof s.participantId === "string" ? s.participantId : null,
+      seed: typeof s.seed === "number" ? s.seed : null,
+      isBye: s.isBye === true,
+      from: toRef(s.from),
+      fromResult: s.fromResult === "winner" || s.fromResult === "loser" ? s.fromResult : null,
+      score: typeof s.score === "number" ? s.score : null,
+    };
+  });
+}
+
+function toStoredGame(row: { number: number; result: unknown; stats: unknown }): StoredGame {
+  const result = isRecord(row.result) ? row.result : {};
+  const scores = Array.isArray(result.scores) ? result.scores : [];
+  const stats = isRecord(row.stats) ? row.stats : {};
+  return {
+    number: row.number,
+    scores: [Number(scores[0] ?? 0), Number(scores[1] ?? 0)],
+    winnerSlot: result.winnerSlot === 1 ? 1 : 0,
+    stats: Object.fromEntries(
+      Object.entries(stats).filter(
+        (entry): entry is [string, string | number] =>
+          typeof entry[1] === "string" || typeof entry[1] === "number",
+      ),
+    ),
+  };
+}
+
+const matchInclude = {
+  games: { orderBy: { number: "asc" } },
+} as const satisfies Prisma.MatchInclude;
+
+type MatchRow = Prisma.MatchGetPayload<{ include: typeof matchInclude }>;
+
+/** Ligne Prisma → forme de l'API. Exportée pour les tests. */
+export function toStoredMatch(row: MatchRow): StoredMatch {
+  return {
+    id: row.id,
+    stageId: row.stageId,
+    round: row.round,
+    number: row.number,
+    bestOf: row.bestOf,
+    status: row.status.toLowerCase() as MatchStatusName,
+    scheduledAt: row.scheduledAt,
+    startedAt: row.startedAt,
+    slots: toStoredSlots(row.slots),
+    games: row.games.map(toStoredGame),
+  };
+}
+
+type Db = Prisma.TransactionClient;
+
+async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null> {
+  const stage = await db.stage.findUnique({
+    where: { id: stageId },
+    include: {
+      tournament: { select: { id: true, gameId: true, source: true, readOnly: true } },
+      matches: { include: matchInclude, orderBy: [{ round: "asc" }, { number: "asc" }] },
+    },
+  });
+  if (!stage) return null;
+  const events = await db.resultEvent.findMany({
+    where: { match: { stageId } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: eventSelect,
+  });
+  return {
+    id: stage.id,
+    order: stage.order,
+    format: stage.format.toLowerCase() as StageFormatName,
+    settings: isRecord(stage.settings) ? stage.settings : {},
+    tournament: {
+      id: stage.tournament.id,
+      gameId: stage.tournament.gameId,
+      source: stage.tournament.source.toLowerCase() as StageSnapshot["tournament"]["source"],
+      readOnly: stage.tournament.readOnly,
+    },
+    matches: stage.matches.map(toStoredMatch),
+    events: events.map((e) => ({ ...e, payload: e.payload as unknown })),
+  };
+}
+
+const eventSelect = {
+  id: true,
+  matchId: true,
+  type: true,
+  source: true,
+  actorId: true,
+  createdAt: true,
+  payload: true,
+} as const satisfies Prisma.ResultEventSelect;
+
+const slotsJson = (slots: StoredSlot[]) => slots as unknown as Prisma.InputJsonValue;
+
+/** Transaction Prisma interactive. Exportée pour les tests du dépôt. */
+export class PrismaMatchesTransaction implements MatchesTransaction {
+  constructor(readonly db: Db) {}
+
+  async lockStage(stageId: string): Promise<boolean> {
+    // Requête paramétrée : stageId n'est jamais concaténé dans le SQL
+    const rows = await this.db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Stage" WHERE id = ${stageId} FOR UPDATE`;
+    return rows.length > 0;
+  }
+
+  loadStage(stageId: string): Promise<StageSnapshot | null> {
+    return loadStage(this.db, stageId);
+  }
+
+  async statDefinitions(gameId: string): Promise<StatDefinitionInput[]> {
+    return this.db.statDefinition.findMany({
+      where: { gameId },
+      select: { key: true, label: true, kind: true, choices: true },
+      orderBy: { key: "asc" },
+    });
+  }
+
+  async playerIds(teamIds: string[]): Promise<string[]> {
+    const members = await this.db.teamMember.findMany({
+      where: { teamId: { in: teamIds } },
+      select: { userId: true },
+    });
+    return members.map((m) => m.userId);
+  }
+
+  teams(tournamentId: string): Promise<StageTeam[]> {
+    return this.db.team.findMany({
+      where: { tournamentId },
+      select: { id: true, name: true, seed: true },
+      orderBy: { id: "asc" },
+    });
+  }
+
+  async createMatches(stageId: string, matches: NewMatch[]): Promise<void> {
+    try {
+      await this.db.match.createMany({
+        data: matches.map((m) => ({
+          stageId,
+          round: m.round,
+          number: m.number,
+          bestOf: m.bestOf,
+          status: toDbStatus(m.status),
+          slots: slotsJson(m.slots),
+        })),
+      });
+    } catch (error) {
+      if (isPrismaError(error, "P2002")) throw new ConcurrentWriteError();
+      throw error;
+    }
+  }
+
+  async replaceGames(matchId: string, games: StoredGame[]): Promise<void> {
+    await this.db.matchGame.deleteMany({ where: { matchId } });
+    if (games.length === 0) return;
+    await this.db.matchGame.createMany({
+      data: games.map((g) => ({
+        matchId,
+        number: g.number,
+        result: { scores: g.scores, winnerSlot: g.winnerSlot },
+        stats: g.stats,
+      })),
+    });
+  }
+
+  async updateMatch(
+    id: string,
+    expectedStatus: MatchStatusName,
+    { status, slots, startedAt }: MatchUpdate,
+  ): Promise<boolean> {
+    const { count } = await this.db.match.updateMany({
+      where: { id, status: toDbStatus(expectedStatus) },
+      data: {
+        status: toDbStatus(status),
+        slots: slotsJson(slots),
+        ...(startedAt ? { startedAt } : {}),
+      },
+    });
+    return count === 1;
+  }
+
+  async createResultEvent(event: NewResultEvent): Promise<string> {
+    const { id } = await this.db.resultEvent.create({ data: event, select: { id: true } });
+    return id;
+  }
+}
+
+@Injectable()
+export class PrismaMatchesRepository extends MatchesRepository {
+  constructor(private readonly prisma: PrismaService) {
+    super();
+  }
+
+  async stageIdOfMatch(matchId: string): Promise<string | null> {
+    const row = await this.prisma.match.findUnique({
+      where: { id: matchId },
+      select: { stageId: true },
+    });
+    return row?.stageId ?? null;
+  }
+
+  findStage(stageId: string): Promise<StageSnapshot | null> {
+    return loadStage(this.prisma, stageId);
+  }
+
+  async listEvents(
+    filter: { matchId: string } | { stageId: string },
+  ): Promise<ResultEventRecord[]> {
+    const rows = await this.prisma.resultEvent.findMany({
+      where:
+        "matchId" in filter ? { matchId: filter.matchId } : { match: { stageId: filter.stageId } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { ...eventSelect, actor: { select: { id: true, displayName: true } } },
+    });
+    return rows.map(({ actorId: _, ...row }) => ({ ...row, payload: row.payload as unknown }));
+  }
+
+  transaction<T>(fn: (tx: MatchesTransaction) => Promise<T>): Promise<T> {
+    // Délai large : un arbre de 128 places se recalcule en un seul passage, mais avec le verrou
+    // les saisies simultanées d'une étape attendent leur tour.
+    return this.prisma.$transaction((db) => fn(new PrismaMatchesTransaction(db)), {
+      maxWait: 10_000,
+      timeout: 15_000,
+    });
+  }
+}
