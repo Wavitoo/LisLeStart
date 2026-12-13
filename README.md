@@ -115,6 +115,7 @@ Conformément à la charte IA du groupe IONIS, voici les outils utilisés et pou
 | Claude Code        | Création de tournois, duplication et modèles (schémas, service, tests), relu et testé par Martin                           | `apps/api/src/tournaments/`, `docs/`                                                                                |
 | Claude Code        | Saisie des résultats : validation des manches et statistiques (moteur), génération des matchs, transaction, audit, tests   | `packages/engine/src/match-result*.ts`, `apps/api/src/matches/`, `apps/api/test/matches.*`, `docs/`                 |
 | Claude Code        | Événements de résultat et recalcul : rejeu de l'historique (moteur), recalcul d'étape, correction avec invalidation, tests | `packages/engine/src/result-events*.ts`, `apps/api/src/matches/`, `apps/api/src/prisma/`, `apps/api/test/`, `docs/` |
+| Claude Code        | Moteur de ronde suisse (appariement avec retour arrière, exempt, Buchholz), ses tests et sa doc                            | `packages/engine/src/swiss*.ts`, `docs/tournament-formats.md`                                                       |
 | _à compléter_      |                                                                                                                            |                                                                                                                     |
 
 Tout code ou contenu généré passe par les mêmes règles que le reste : tests, revue en pull request, sécurité. Chaque membre doit pouvoir l'expliquer en soutenance.
