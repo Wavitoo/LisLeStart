@@ -30,6 +30,21 @@ export {
 } from "./ffa.js";
 export { isPredictionLocked, sharePercents, type LockableMatch } from "./predictions.js";
 export {
+  applyDoubleResults,
+  buildDoubleBracket,
+  DEFAULT_DOUBLE_ELIMINATION_SETTINGS,
+  type DoubleEliminationBracket,
+  type DoubleEliminationInvalidatedResult,
+  type DoubleEliminationMatch,
+  type DoubleEliminationMatchState,
+  type DoubleEliminationResolvedMatch,
+  type DoubleEliminationSettings,
+  type DoubleEliminationSlot,
+  type DoubleEliminationStanding,
+  type DoubleEliminationState,
+  type DoubleEliminationTarget,
+} from "./double-elimination.js";
+export {
   buildGroups,
   buildSchedule,
   computeStandings,
