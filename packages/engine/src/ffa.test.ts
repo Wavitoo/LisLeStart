@@ -110,7 +110,7 @@ describe("buildLobbies", () => {
         expect(new Set(ids).size).toBe(n);
         for (const lobby of lobbies) {
           const seeds = lobby.participants.map((p) => p.seed);
-          expect(seeds).toEqual([...seeds].sort((a, b) => a - b));
+          expect(seeds).toEqual([...seeds].sort((a, b) => (a ?? 0) - (b ?? 0)));
         }
       }
     });
@@ -134,6 +134,32 @@ describe("buildLobbies", () => {
     const list = players(4);
     list[3] = { ...list[3]!, seed: 1 };
     expectCode(() => buildLobbies(list, 4), "DUPLICATE_SEED");
+  });
+
+  it("place les participants sans seed après les têtes de série, dans l'ordre d'entrée", () => {
+    const list: Participant[] = [
+      { id: "x", name: "Sans seed X", seed: null },
+      { id: "s2", name: "Seed 2", seed: 2 },
+      { id: "y", name: "Sans seed Y", seed: null },
+      { id: "s1", name: "Seed 1", seed: 1 },
+    ];
+    const lobbies = buildLobbies(list, 2);
+    expect(lobbies.map((l) => l.participants.map((p) => p.id))).toEqual([
+      ["s1", "y"],
+      ["s2", "x"],
+    ]);
+  });
+
+  it("accepte un lobby où personne n'a de seed", () => {
+    const list = players(4).map((p) => ({ ...p, seed: null }));
+    const lobbies = buildLobbies(list, 4);
+    expect(lobbies[0]!.participants.map((p) => p.id)).toEqual(["p1", "p2", "p3", "p4"]);
+  });
+
+  it.each([0, -1, 1.5])("refuse une tête de série invalide : %s", (seed) => {
+    const list = players(4);
+    list[2] = { ...list[2]!, seed };
+    expectCode(() => buildLobbies(list, 4), "INVALID_SEED");
   });
 
   it("refuse une répartition qui laisserait un lobby d'un seul participant", () => {
@@ -320,6 +346,20 @@ describe("computeFfaStandings : départage", () => {
     expect(standings.rows.every((r) => r.points === 0 && r.lastGamePlace === null)).toBe(true);
     expect(standings.gamesPlayed).toBe(0);
     expect(standings.isComplete).toBe(false);
+  });
+
+  it("départage une égalité parfaite en plaçant les participants sans seed en dernier", () => {
+    const lobby: FfaLobby = {
+      number: 1,
+      participants: [
+        { id: "x", name: "Sans seed X", seed: null },
+        { id: "s1", name: "Seed 1", seed: 1 },
+        { id: "y", name: "Sans seed Y", seed: null },
+      ],
+    };
+    const standings = computeFfaStandings(lobby, [], { plannedGames: 1 });
+    expect(order(standings.rows)).toEqual(["s1", "x", "y"]);
+    expect(standings.rows.every((r) => r.exAequo)).toBe(true);
   });
 
   it("scinde progressivement une égalité à trois", () => {

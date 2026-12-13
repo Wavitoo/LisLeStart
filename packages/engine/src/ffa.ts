@@ -12,7 +12,7 @@ import type { Participant } from "@lislestart/shared";
 export interface FfaLobby {
   /** Numéro du lobby, à partir de 1. */
   number: number;
-  /** Participants triés par tête de série. */
+  /** Participants dans l'ordre de seed effectif (seeds croissants, puis seeds null). */
   participants: Participant[];
 }
 
@@ -78,6 +78,7 @@ export type FfaErrorCode =
   | "NOT_ENOUGH_PARTICIPANTS"
   | "DUPLICATE_PARTICIPANT"
   | "DUPLICATE_SEED"
+  | "INVALID_SEED"
   | "LOBBY_TOO_SMALL"
   | "PLANNED_GAMES_INVALID"
   | "POINTS_TOO_SHORT"
@@ -107,7 +108,12 @@ function fail(code: FfaErrorCode, message: string): never {
 
 const isNonNegativeInteger = (value: number): boolean => Number.isInteger(value) && value >= 0;
 
-function validateParticipants(participants: readonly Participant[]): void {
+/**
+ * Vérifie identifiants et têtes de série uniques, puis renvoie une copie dans l'ordre de seed
+ * effectif : d'abord les participants avec un seed manuel (croissant), puis les autres
+ * (seed null) dans l'ordre d'entrée. Même règle que l'élimination simple et les poules.
+ */
+function validateParticipants(participants: readonly Participant[]): Participant[] {
   if (participants.length < 2) {
     fail(
       "NOT_ENOUGH_PARTICIPANTS",
@@ -119,12 +125,24 @@ function validateParticipants(participants: readonly Participant[]): void {
   for (const p of participants) {
     if (ids.has(p.id))
       fail("DUPLICATE_PARTICIPANT", `Le participant « ${p.id} » apparaît deux fois.`);
+    ids.add(p.id);
+    if (p.seed === null) continue;
+    if (!Number.isInteger(p.seed) || p.seed < 1) {
+      fail(
+        "INVALID_SEED",
+        `La tête de série de « ${p.id} » doit être un entier ≥ 1 (reçu : ${p.seed}).`,
+      );
+    }
     if (seeds.has(p.seed)) {
       fail("DUPLICATE_SEED", `La tête de série ${p.seed} est attribuée à plusieurs participants.`);
     }
-    ids.add(p.id);
     seeds.add(p.seed);
   }
+  const seeded = participants
+    .filter((p) => p.seed !== null)
+    .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0));
+  const unseeded = participants.filter((p) => p.seed === null);
+  return [...seeded, ...unseeded];
 }
 
 /**
@@ -139,9 +157,7 @@ export function buildLobbies(participants: readonly Participant[], lobbySize: nu
       `La taille de lobby doit être un entier supérieur ou égal à 2 (reçu : ${lobbySize}).`,
     );
   }
-  validateParticipants(participants);
-
-  const sorted = [...participants].sort((a, b) => a.seed - b.seed);
+  const sorted = validateParticipants(participants);
   const count = Math.ceil(sorted.length / lobbySize);
   if (Math.floor(sorted.length / count) < 2) {
     fail(
@@ -289,7 +305,7 @@ export function computeFfaStandings(
       `Le nombre de manches prévues doit être un entier supérieur ou égal à 1 (reçu : ${plannedGames}).`,
     );
   }
-  validateParticipants(lobby.participants);
+  const seedRank = new Map(validateParticipants(lobby.participants).map((p, i) => [p.id, i]));
   const size = lobby.participants.length;
   const scale = resolvePlacementPoints(size, settings.placementPoints);
   const ids = new Set(lobby.participants.map((p) => p.id));
@@ -325,7 +341,8 @@ export function computeFfaStandings(
   }));
 
   const rows = [...rowsById.values()].sort(
-    (a, b) => compareOnResults(a, b) || a.participant.seed - b.participant.seed,
+    (a, b) =>
+      compareOnResults(a, b) || seedRank.get(a.participant.id)! - seedRank.get(b.participant.id)!,
   );
   rows.forEach((row, index) => {
     row.rank = index + 1;
