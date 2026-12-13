@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { StatDefinitionInput } from "@lislestart/engine";
+import type { ResultEventType, StatDefinitionInput } from "@lislestart/engine";
 import { Prisma, type MatchStatus as DbMatchStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -69,8 +69,26 @@ export interface StageSnapshot {
   };
   /** Triés par tour puis numéro. */
   matches: StoredMatch[];
-  /** Dernier `ResultEvent` de chaque match (ADR 0005) : c'est lui que rejoue le moteur. */
-  results: { matchId: string; winnerId: string }[];
+  /** Tous les `ResultEvent` de l'étape, dans l'ordre chronologique : l'historique (ADR 0005). */
+  events: StoredResultEvent[];
+}
+
+export type ResultSourceName = "INTERNAL" | "FILE_IMPORT" | "STARTGG";
+
+/** Une ligne `ResultEvent` ; le payload est du JSON, vérifié par `replayResultEvents`. */
+export interface StoredResultEvent {
+  id: string;
+  matchId: string;
+  type: ResultEventType;
+  source: ResultSourceName;
+  actorId: string | null;
+  createdAt: Date;
+  payload: unknown;
+}
+
+/** Événement avec son auteur, pour la lecture de l'historique. */
+export interface ResultEventRecord extends Omit<StoredResultEvent, "actorId"> {
+  actor: { id: string; displayName: string } | null;
 }
 
 export interface StageTeam {
@@ -96,10 +114,14 @@ export interface MatchUpdate {
 export interface NewResultEvent {
   matchId: string;
   actorId: string;
+  type: "ENTERED" | "CORRECTED";
+  source: "INTERNAL";
+  /** Fixée par l'application sous le verrou d'étape : voir `nextEventDate`. */
+  createdAt: Date;
   payload: Prisma.InputJsonValue;
 }
 
-/** Levée quand une écriture concurrente a déjà créé les manches ou les matchs. */
+/** Levée quand une écriture concurrente a déjà créé les matchs ou modifié un match. */
 export class ConcurrentWriteError extends Error {}
 
 /**
@@ -122,17 +144,22 @@ export interface MatchesTransaction {
   teams(tournamentId: string): Promise<StageTeam[]>;
   /** @throws ConcurrentWriteError si l'étape a déjà ces matchs. */
   createMatches(stageId: string, matches: NewMatch[]): Promise<void>;
-  /** @throws ConcurrentWriteError si le match a déjà des manches. */
-  createGames(matchId: string, games: StoredGame[]): Promise<void>;
+  /** Remplace les manches du match (état dérivé, reconstruit depuis l'historique). */
+  replaceGames(matchId: string, games: StoredGame[]): Promise<void>;
   /** Met à jour le match s'il a toujours le statut attendu ; renvoie false sinon. */
   updateMatch(id: string, expectedStatus: MatchStatusName, update: MatchUpdate): Promise<boolean>;
-  createResultEvent(event: NewResultEvent): Promise<void>;
+  /** Ajout seul : renvoie l'identifiant de l'événement créé. */
+  createResultEvent(event: NewResultEvent): Promise<string>;
 }
 
 /** Accès aux matchs ; remplacé par un faux en mémoire dans les tests de bout en bout. */
 export abstract class MatchesRepository {
   abstract stageIdOfMatch(matchId: string): Promise<string | null>;
   abstract findStage(stageId: string): Promise<StageSnapshot | null>;
+  /** Historique chronologique d'un match ou d'une étape, avec les auteurs. */
+  abstract listEvents(
+    filter: { matchId: string } | { stageId: string },
+  ): Promise<ResultEventRecord[]>;
   /** Exécute `fn` dans une transaction : tout ou rien. */
   abstract transaction<T>(fn: (tx: MatchesTransaction) => Promise<T>): Promise<T>;
 }
@@ -218,9 +245,8 @@ async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null>
   if (!stage) return null;
   const events = await db.resultEvent.findMany({
     where: { match: { stageId } },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    distinct: ["matchId"],
-    select: { matchId: true, payload: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: eventSelect,
   });
   return {
     id: stage.id,
@@ -234,12 +260,19 @@ async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null>
       readOnly: stage.tournament.readOnly,
     },
     matches: stage.matches.map(toStoredMatch),
-    results: events.flatMap((event) => {
-      const winnerId = isRecord(event.payload) ? event.payload.winnerId : null;
-      return typeof winnerId === "string" ? [{ matchId: event.matchId, winnerId }] : [];
-    }),
+    events: events.map((e) => ({ ...e, payload: e.payload as unknown })),
   };
 }
+
+const eventSelect = {
+  id: true,
+  matchId: true,
+  type: true,
+  source: true,
+  actorId: true,
+  createdAt: true,
+  payload: true,
+} as const satisfies Prisma.ResultEventSelect;
 
 const slotsJson = (slots: StoredSlot[]) => slots as unknown as Prisma.InputJsonValue;
 
@@ -300,20 +333,17 @@ export class PrismaMatchesTransaction implements MatchesTransaction {
     }
   }
 
-  async createGames(matchId: string, games: StoredGame[]): Promise<void> {
-    try {
-      await this.db.matchGame.createMany({
-        data: games.map((g) => ({
-          matchId,
-          number: g.number,
-          result: { scores: g.scores, winnerSlot: g.winnerSlot },
-          stats: g.stats,
-        })),
-      });
-    } catch (error) {
-      if (isPrismaError(error, "P2002")) throw new ConcurrentWriteError();
-      throw error;
-    }
+  async replaceGames(matchId: string, games: StoredGame[]): Promise<void> {
+    await this.db.matchGame.deleteMany({ where: { matchId } });
+    if (games.length === 0) return;
+    await this.db.matchGame.createMany({
+      data: games.map((g) => ({
+        matchId,
+        number: g.number,
+        result: { scores: g.scores, winnerSlot: g.winnerSlot },
+        stats: g.stats,
+      })),
+    });
   }
 
   async updateMatch(
@@ -332,10 +362,9 @@ export class PrismaMatchesTransaction implements MatchesTransaction {
     return count === 1;
   }
 
-  async createResultEvent({ matchId, actorId, payload }: NewResultEvent): Promise<void> {
-    await this.db.resultEvent.create({
-      data: { matchId, actorId, payload, type: "ENTERED", source: "INTERNAL" },
-    });
+  async createResultEvent(event: NewResultEvent): Promise<string> {
+    const { id } = await this.db.resultEvent.create({ data: event, select: { id: true } });
+    return id;
   }
 }
 
@@ -355,6 +384,18 @@ export class PrismaMatchesRepository extends MatchesRepository {
 
   findStage(stageId: string): Promise<StageSnapshot | null> {
     return loadStage(this.prisma, stageId);
+  }
+
+  async listEvents(
+    filter: { matchId: string } | { stageId: string },
+  ): Promise<ResultEventRecord[]> {
+    const rows = await this.prisma.resultEvent.findMany({
+      where:
+        "matchId" in filter ? { matchId: filter.matchId } : { match: { stageId: filter.stageId } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { ...eventSelect, actor: { select: { id: true, displayName: true } } },
+    });
+    return rows.map(({ actorId: _, ...row }) => ({ ...row, payload: row.payload as unknown }));
   }
 
   transaction<T>(fn: (tx: MatchesTransaction) => Promise<T>): Promise<T> {

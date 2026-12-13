@@ -8,11 +8,13 @@ import {
   type MatchUpdate,
   type NewMatch,
   type NewResultEvent,
+  type ResultEventRecord,
   type StageFormatName,
   type StageSnapshot,
   type StageTeam,
   type StoredGame,
   type StoredMatch,
+  type StoredResultEvent,
 } from "../src/matches/matches.repository";
 import type { MemoryPrisma } from "./support";
 
@@ -31,12 +33,7 @@ interface MemoryStage {
   settings: Record<string, unknown>;
 }
 
-export interface MemoryResultEvent extends NewResultEvent {
-  id: string;
-  type: "ENTERED";
-  source: "INTERNAL";
-  createdAt: Date;
-}
+export type MemoryResultEvent = StoredResultEvent;
 
 /** Données modifiables par une transaction : copiées au début, gardées seulement si tout réussit. */
 interface Mutable {
@@ -64,6 +61,8 @@ export class MemoryMatchesRepository extends MatchesRepository {
 
   /** Faux Prisma de l'application, où le journal d'audit est versé au COMMIT. */
   auditSink: MemoryPrisma | null = null;
+  /** Noms affichés des auteurs d'événements (sinon l'identifiant). */
+  readonly displayNames = new Map<string, string>();
 
   id(prefix: string): string {
     return `${prefix}-${++this.next}`;
@@ -75,6 +74,24 @@ export class MemoryMatchesRepository extends MatchesRepository {
 
   async findStage(stageId: string): Promise<StageSnapshot | null> {
     return this.snapshot(this.state, stageId);
+  }
+
+  async listEvents(
+    filter: { matchId: string } | { stageId: string },
+  ): Promise<ResultEventRecord[]> {
+    const matchIds = new Set(
+      "matchId" in filter
+        ? [filter.matchId]
+        : this.state.matches.filter((m) => m.stageId === filter.stageId).map((m) => m.id),
+    );
+    return structuredClone(
+      chronological(this.state.events.filter((e) => matchIds.has(e.matchId))),
+    ).map(({ actorId, ...event }) => ({
+      ...event,
+      actor: actorId
+        ? { id: actorId, displayName: this.displayNames.get(actorId) ?? actorId }
+        : null,
+    }));
   }
 
   transaction<T>(fn: (tx: MatchesTransaction) => Promise<T>): Promise<T> {
@@ -97,8 +114,6 @@ export class MemoryMatchesRepository extends MatchesRepository {
     if (!stage || !tournament) return null;
     const matches = state.matches.filter((m) => m.stageId === stageId).sort(byRound);
     const ids = new Set(matches.map((m) => m.id));
-    const latest = new Map<string, MemoryResultEvent>();
-    for (const event of state.events) if (ids.has(event.matchId)) latest.set(event.matchId, event);
     return structuredClone({
       id: stage.id,
       order: stage.order,
@@ -106,10 +121,7 @@ export class MemoryMatchesRepository extends MatchesRepository {
       settings: stage.settings,
       tournament: { ...tournament },
       matches,
-      results: [...latest.values()].map((e) => ({
-        matchId: e.matchId,
-        winnerId: (e.payload as { winnerId: string }).winnerId,
-      })),
+      events: chronological(state.events.filter((e) => ids.has(e.matchId))),
     });
   }
 
@@ -150,10 +162,8 @@ export class MemoryMatchesRepository extends MatchesRepository {
           });
         }
       },
-      createGames: async (matchId: string, games: StoredGame[]) => {
-        const match = state.matches.find((m) => m.id === matchId)!;
-        if (match.games.length > 0) throw new ConcurrentWriteError();
-        match.games = structuredClone(games);
+      replaceGames: async (matchId: string, games: StoredGame[]) => {
+        state.matches.find((m) => m.id === matchId)!.games = structuredClone(games);
       },
       updateMatch: async (id: string, expected: MatchStatusName, update: MatchUpdate) => {
         const match = state.matches.find((m) => m.id === id);
@@ -164,14 +174,18 @@ export class MemoryMatchesRepository extends MatchesRepository {
         return true;
       },
       createResultEvent: async (event: NewResultEvent) => {
-        state.events.push({
-          ...structuredClone(event),
-          id: this.id("event"),
-          type: "ENTERED",
-          source: "INTERNAL",
-          createdAt: new Date(),
-        });
+        const id = this.id("event");
+        state.events.push({ ...structuredClone(event), id });
+        return id;
       },
     };
   }
+}
+
+/** Ordre de PostgreSQL dans le dépôt Prisma : date puis identifiant. */
+function chronological(events: MemoryResultEvent[]): MemoryResultEvent[] {
+  return [...events].sort(
+    (a, b) =>
+      a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 }

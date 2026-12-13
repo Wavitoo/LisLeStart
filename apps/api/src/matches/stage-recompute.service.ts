@@ -1,0 +1,161 @@
+import { ConflictException, Injectable, InternalServerErrorException } from "@nestjs/common";
+import { BracketError, replayResultEvents, ResultEventError } from "@lislestart/engine";
+import { AuditService } from "../audit/audit.service";
+import {
+  BracketMismatchError,
+  invalidations,
+  planStage,
+  resolveFromEvents,
+  type EliminationFormat,
+  type InvalidationImpact,
+  type StageResolution,
+} from "./bracket";
+import {
+  ConcurrentWriteError,
+  type MatchesTransaction,
+  type StageSnapshot,
+  type StoredResultEvent,
+} from "./matches.repository";
+
+/** Erreurs du moteur ou incohérences de base pendant le calcul de l'arbre. */
+export function engineCall<T>(compute: () => T): T {
+  try {
+    return compute();
+  } catch (error) {
+    if (error instanceof BracketError || error instanceof ResultEventError) {
+      throw new ConflictException(error.message);
+    }
+    if (error instanceof BracketMismatchError) {
+      throw new InternalServerErrorException(
+        "L'arbre enregistré est incohérent ; contacte un administrateur technique.",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * État de l'étape recalculé depuis son historique : `replayResultEvents` (le plus récent
+ * effectif gagne par match), puis le moteur du format. `extra` : événements pas encore écrits,
+ * pour simuler une correction avant de l'enregistrer. Pur, sans écriture.
+ */
+export function resolveStageHistory(
+  stage: StageSnapshot,
+  format: EliminationFormat,
+  extra: readonly StoredResultEvent[] = [],
+): StageResolution {
+  return engineCall(() => {
+    const { effective } = replayResultEvents(
+      [...stage.events, ...extra].map((e) => ({ ...e, occurredAt: e.createdAt })),
+      { matchIds: stage.matches.map((m) => m.id) },
+    );
+    return resolveFromEvents(format, stage.matches, effective, stage.settings);
+  });
+}
+
+/**
+ * Date du prochain événement de l'étape, à prendre sous le verrou : jamais avant le dernier
+ * événement enregistré, pour que l'ordre chronologique suive l'ordre de passage sous le verrou
+ * (le `now()` de PostgreSQL est l'heure du début de la transaction, avant l'attente du verrou).
+ */
+export function nextEventDate(events: readonly StoredResultEvent[], now: Date): Date {
+  const last = events.reduce((max, e) => Math.max(max, e.createdAt.getTime()), -Infinity);
+  return new Date(Math.max(now.getTime(), last + 1));
+}
+
+export interface RecomputeCause {
+  /** Administrateur à l'origine du recalcul, inscrit au journal d'audit. */
+  actorId: string;
+  /** Événement qui a déclenché le recalcul (saisie, correction) ; null pour un recalcul manuel. */
+  eventId: string | null;
+}
+
+export interface RecomputeOutcome {
+  /** L'étape relue après écriture, et son état résolu. */
+  stage: StageSnapshot;
+  resolution: StageResolution;
+  /** Identifiants des matchs réécrits. */
+  changed: Set<string>;
+  /** Résultats remis à zéro. */
+  invalidated: InvalidationImpact[];
+}
+
+/**
+ * Recalcul d'une étape depuis l'historique : l'UNIQUE chemin d'écriture de l'état dérivé
+ * (statuts, emplacements, scores, manches). Saisie, correction et recalcul manuel y passent ;
+ * les synchronisations et imports à venir aussi.
+ */
+@Injectable()
+export class StageRecomputeService {
+  constructor(private readonly audit: AuditService) {}
+
+  /**
+   * À appeler dans une transaction qui a déjà verrouillé l'étape (`tx.lockStage`). Relit
+   * l'étape et tout son historique, événements écrits par cette transaction compris.
+   * Idempotent : sur un état à jour, n'écrit rien.
+   * @param startedAt début à renseigner sur un match (saisie d'un résultat), s'il n'en a pas.
+   */
+  async recompute(
+    tx: MatchesTransaction,
+    stageId: string,
+    format: EliminationFormat,
+    cause: RecomputeCause,
+    startedAt?: { matchId: string; at: Date },
+  ): Promise<RecomputeOutcome> {
+    const stage = await tx.loadStage(stageId);
+    if (!stage) throw new ConcurrentWriteError();
+    const resolution = resolveStageHistory(stage, format);
+    const updates = planStage(stage.matches, resolution);
+    const invalidated = invalidations(stage.matches, resolution);
+
+    for (const { match, status, slots, games } of updates) {
+      const start = startedAt?.matchId === match.id && !match.startedAt ? startedAt.at : null;
+      const written = await tx.updateMatch(match.id, match.status, {
+        status,
+        slots,
+        ...(start ? { startedAt: start } : {}),
+      });
+      if (!written) throw new ConcurrentWriteError();
+      if (games) await tx.replaceGames(match.id, games);
+    }
+
+    // Une trace par résultat remis à zéro ; son événement reste dans l'historique
+    for (const impact of invalidated) {
+      const match = stage.matches.find((m) => m.id === impact.matchId)!;
+      await this.audit.record(
+        {
+          actorId: cause.actorId,
+          action: "result.invalidated",
+          target: `match:${impact.matchId}`,
+          before: toJson({
+            status: match.status,
+            slots: match.slots,
+            games: match.games,
+            eventId: impact.eventId,
+            winnerId: impact.winnerId,
+          }),
+          after: toJson({
+            status: "scheduled",
+            code: impact.code,
+            message: impact.message,
+            causeEventId: cause.eventId,
+          }),
+        },
+        tx.db,
+      );
+    }
+
+    const saved = await tx.loadStage(stageId);
+    if (!saved) throw new ConcurrentWriteError();
+    return {
+      stage: saved,
+      resolution: resolveStageHistory(saved, format),
+      changed: new Set(updates.map((u) => u.match.id)),
+      invalidated,
+    };
+  }
+}
+
+/** Objets du domaine → JSON pour Prisma (déjà sérialisables : pas de Date ni de classe). */
+export const toJson = <T>(value: T) => JSON.parse(JSON.stringify(value)) as never;

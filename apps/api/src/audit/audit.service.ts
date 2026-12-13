@@ -7,6 +7,8 @@ export const AUDIT_ACTIONS = [
   "tournament.created",
   "score.entered",
   "score.corrected",
+  /** Résultat remis à zéro par le recalcul (correction en amont) ; son événement est conservé. */
+  "result.invalidated",
   "dispute.decided",
   "pickem.created",
   "pickem.resolved",
