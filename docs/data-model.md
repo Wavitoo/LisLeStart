@@ -58,7 +58,7 @@ erDiagram
 | PickemQuestion     | `template`                | Enum `PickemTemplate` : `MOST_PICKED`, `BEST_ON_STAT`, `TOTAL`, `RANKING`, `YES_NO`            |
 | PickemQuestion     | `status`                  | Enum `PickemStatus` : `OPEN` (défaut), `LOCKED`, `RESOLVED`, `CANCELLED`                       |
 | PickemQuestion     | `closesAt`, `answer`      | Clôture des réponses ; réponse correcte, renseignée à la résolution                            |
-| AuditLog           | `action`                  | `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`…                     |
+| AuditLog           | `action`                  | `score.entered`, `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`…    |
 | AuditLog           | `actorId`                 | Auteur de l'action ; vide pour une action automatique (synchro start.gg)                       |
 | AuditLog           | `before`, `after`         | État avant et après la modification                                                            |
 
@@ -110,7 +110,7 @@ POST /games/{gameId}/statistics
 { "key": "table", "label": "Table", "kind": "CHOICE", "choices": ["Table 1", "Table 2"] }
 ```
 
-La validation des valeurs saisies pour une manche (`MatchGame.stats`) contre ces définitions arrive avec l'issue #36. Modifier ou supprimer un jeu ou une statistique n'est pas encore possible.
+Les valeurs saisies pour une manche (`MatchGame.stats`) sont validées contre ces définitions à la saisie du résultat (issue #35, voir [tournament-formats.md](tournament-formats.md#saisie-des-résultats-élimination-simple-et-double)). Modifier ou supprimer un jeu ou une statistique n'est pas encore possible.
 
 ## Tournois internes et modèles
 

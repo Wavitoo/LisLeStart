@@ -5,6 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 /** Actions sensibles journalisées (cahier des charges : scores, litiges, Pick'em ; tournois). */
 export const AUDIT_ACTIONS = [
   "tournament.created",
+  "score.entered",
   "score.corrected",
   "dispute.decided",
   "pickem.created",

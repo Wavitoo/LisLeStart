@@ -30,6 +30,17 @@ export {
 } from "./ffa.js";
 export { isPredictionLocked, sharePercents, type LockableMatch } from "./predictions.js";
 export {
+  computeMatchOutcome,
+  gamesToWin,
+  MatchResultError,
+  validateMatchGameStats,
+  type GameScore,
+  type MatchOutcome,
+  type MatchResultErrorCode,
+  type StatDefinitionInput,
+  type StatKind,
+} from "./match-result.js";
+export {
   applyDoubleResults,
   buildDoubleBracket,
   DEFAULT_DOUBLE_ELIMINATION_SETTINGS,
