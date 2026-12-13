@@ -113,6 +113,12 @@ Conformément à la charte IA du groupe IONIS, voici les outils utilisés et pou
 | Claude Code        | Données simulées du web (spectateur et groupe d'amis fictifs) et tests de la fiche match           | `apps/web/lib/api/`, `apps/web/components/tournament/match-sheet.test.tsx` |
 | Claude Code        | Moteur d'élimination double (bracket des perdants, descentes, exempts, grande finale) et ses tests | `packages/engine/src/double-elimination*.ts`, `docs/tournament-formats.md` |
 | _à compléter_      |                                                                                                    |                                                                            |
+| Outil              | Usage                                                                                            | Parties concernées                   |
+| ------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| Claude (Anthropic) | Cadrage du projet, maquette, squelette du dépôt, backlog                                         | `docs/`, configuration, `.github/`   |
+| Claude Code        | `AGENTS.md`, fichiers de configuration, workflows CI/CD à trois branches, répartition du backlog | `AGENTS.md`, `.github/`, `backlog/`  |
+| Claude Code        | Création de tournois, duplication et modèles (schémas, service, tests), relu et testé par Martin | `apps/api/src/tournaments/`, `docs/` |
+| _à compléter_      |                                                                                                  |                                      |
 
 Tout code ou contenu généré passe par les mêmes règles que le reste : tests, revue en pull request, sécurité. Chaque membre doit pouvoir l'expliquer en soutenance.
 

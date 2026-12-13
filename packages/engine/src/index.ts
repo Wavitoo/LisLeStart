@@ -30,3 +30,15 @@ export {
   type DoubleEliminationState,
   type DoubleEliminationTarget,
 } from "./double-elimination.js";
+  buildGroups,
+  buildSchedule,
+  computeStandings,
+  DEFAULT_ROUND_ROBIN_POINTS,
+  DEFAULT_ROUND_ROBIN_TIEBREAKERS,
+  type RoundRobinMatch,
+  type RoundRobinResult,
+  type RoundRobinRound,
+  type RoundRobinStandingRow,
+  type RoundRobinStandings,
+  type RoundRobinStandingsSettings,
+} from "./round-robin.js";

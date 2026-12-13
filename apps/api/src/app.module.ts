@@ -11,6 +11,7 @@ import { HealthController } from "./health/health.controller";
 import { PredictionsModule } from "./predictions/predictions.module";
 import { PrismaModule } from "./prisma/prisma.service";
 import { RealtimeModule } from "./realtime/realtime.module";
+import { TournamentsModule } from "./tournaments/tournaments.module";
 
 /** Les gardes globales s'appliquent aussi à Socket.IO, où il n'y a ni IP ni en-têtes HTTP. */
 @Injectable()
@@ -39,6 +40,7 @@ class ConfigModule {}
     GamesModule,
     BadgesModule,
     PredictionsModule,
+    TournamentsModule,
   ],
   controllers: [HealthController],
   providers: [
