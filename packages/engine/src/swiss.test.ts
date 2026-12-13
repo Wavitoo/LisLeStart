@@ -184,6 +184,19 @@ describe("generateRound : appariement par score", () => {
     expect(round.bye).toBe("p13");
   });
 
+  it("place les participants sans tête de série après les autres, dans l'ordre d'entrée", () => {
+    const list: Participant[] = [
+      { id: "p3", name: "Joueur 3", seed: null },
+      { id: "p2", name: "Joueur 2", seed: 2 },
+      { id: "p4", name: "Joueur 4", seed: null },
+      { id: "p1", name: "Joueur 1", seed: 1 },
+    ];
+    expect(pairsOf(generateRound(list, []))).toEqual([
+      ["p1", "p3"],
+      ["p2", "p4"],
+    ]);
+  });
+
   it("tour 2 pour 8 : gagnants entre eux, perdants entre eux", () => {
     const r1 = handRound(1, [
       ["p1", "p5", 2, 0],
@@ -362,7 +375,7 @@ describe("generateRound : exempt", () => {
     }
     const hadBye = new Set(rounds.map((r) => r.bye));
     const ideal = computeSwissStandings(list, rounds, options)
-      .sort((x, y) => x.points - y.points || y.participant.seed - x.participant.seed)
+      .sort((x, y) => x.points - y.points || y.participant.seed! - x.participant.seed!)
       .find((row) => !hadBye.has(row.participant.id))!.participant.id;
 
     const round7 = generateRound(list, rounds, options);

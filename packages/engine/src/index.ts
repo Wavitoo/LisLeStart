@@ -28,6 +28,7 @@ export {
   type SwissScoring,
   type SwissStanding,
 } from "./swiss.js";
+export {
   buildLobbies,
   computeFfaStandings,
   FfaValidationError,

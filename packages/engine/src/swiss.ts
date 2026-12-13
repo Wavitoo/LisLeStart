@@ -144,15 +144,27 @@ function validateParticipants(participants: readonly Participant[]): Map<string,
     if (byId.has(p.id)) {
       throw new Error(`Identifiant de participant en double : « ${p.id} ».`);
     }
-    if (seeds.has(p.seed)) {
+    if (p.seed !== null && seeds.has(p.seed)) {
       throw new Error(
         `Chaque participant doit avoir une tête de série unique (doublon : ${p.seed}).`,
       );
     }
     byId.set(p.id, p);
-    seeds.add(p.seed);
+    if (p.seed !== null) seeds.add(p.seed);
   }
   return byId;
+}
+
+/**
+ * Rang de tête de série de chaque participant (0 = la meilleure) : les têtes de série
+ * manuelles par ordre croissant, puis les participants sans seed dans l'ordre d'entrée.
+ */
+function seedRanks(participants: readonly Participant[]): Map<string, number> {
+  const seeded = participants
+    .filter((p) => p.seed !== null)
+    .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0));
+  const unseeded = participants.filter((p) => p.seed === null);
+  return new Map([...seeded, ...unseeded].map((p, i) => [p.id, i]));
 }
 
 /** Score d'un match ramené à l'ordre des emplacements de l'appariement. */
@@ -377,6 +389,7 @@ export function computeSwissStandings(
   const byId = validateParticipants(participants);
   const resolved = resolveSwissOptions(participants.length, options);
   const tallies = tally(participants, readHistory(byId, rounds, resolved), resolved.points);
+  const rank = seedRanks(participants);
 
   const rows = participants.map((participant) => {
     const t = tallies.get(participant.id)!;
@@ -400,7 +413,7 @@ export function computeSwissStandings(
       y.points - x.points ||
       y.buchholz - x.buchholz ||
       y.gameDifference - x.gameDifference ||
-      x.participant.seed - y.participant.seed,
+      rank.get(x.participant.id)! - rank.get(y.participant.id)!,
   );
   return rows.map((row, index) => ({ rank: index + 1, ...row }));
 }
@@ -431,8 +444,10 @@ export function generateRound(
 
   // Classement de travail : points décroissants, puis tête de série.
   const tallies = tally(participants, history, resolved.points);
+  const rank = seedRanks(participants);
   const ranked = [...participants].sort(
-    (x, y) => tallies.get(y.id)!.points - tallies.get(x.id)!.points || x.seed - y.seed,
+    (x, y) =>
+      tallies.get(y.id)!.points - tallies.get(x.id)!.points || rank.get(x.id)! - rank.get(y.id)!,
   );
   const points = ranked.map((p) => tallies.get(p.id)!.points);
   const canMeet = (i: number, j: number): boolean =>
