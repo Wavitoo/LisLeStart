@@ -9,6 +9,7 @@ import { ClockModule } from "./common/clock";
 import { ConnectorRegistryModule, ConnectorsModule } from "./connectors/connectors.module";
 import { APP_CONFIG, loadConfig } from "./config";
 import { GamesModule } from "./games/games.module";
+import { GroupsModule } from "./groups/groups.module";
 import { HealthController } from "./health/health.controller";
 import { MatchesModule } from "./matches/matches.module";
 import { PredictionsModule } from "./predictions/predictions.module";
@@ -44,6 +45,7 @@ class ConfigModule {}
     GamesModule,
     BadgesModule,
     PredictionsModule,
+    GroupsModule,
     TournamentsModule,
     MatchesModule,
     ConnectorRegistryModule,

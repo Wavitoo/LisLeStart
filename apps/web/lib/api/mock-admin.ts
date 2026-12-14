@@ -1,0 +1,679 @@
+import type {
+  AdminMatch,
+  AdminPickemQuestion,
+  AdminTournamentDetail,
+  Dispute,
+  Game,
+  PredictionSettings,
+  Registration,
+  StartggImport,
+  StartggSearchResult,
+  StartggStatusResponse,
+} from "@lislestart/shared";
+import type { AdminApi, WriteResult } from "./admin-api";
+import { mockTournamentData } from "./mock-tournaments";
+
+/*
+ * Back-office simulé (API_MOCK=true) : état en mémoire du serveur Next, données fictives
+ * (aucune personne ni marque réelle). Les règles métier restent simplistes : le vrai calcul
+ * (arbre, recalcul en cascade, audit) est fait par l'API.
+ */
+
+/** Jeux fictifs de démonstration, avec leurs statistiques par manche. */
+export const MOCK_GAMES: Game[] = [
+  {
+    id: "game-fps",
+    name: "FPS 5v5",
+    statistics: [
+      {
+        id: "s1",
+        key: "carte",
+        label: "Carte",
+        kind: "CHOICE",
+        choices: ["Port", "Usine", "Désert"],
+      },
+      { id: "s2", key: "kills", label: "Kills", kind: "NUMBER", choices: [] },
+      { id: "s3", key: "mvp", label: "MVP", kind: "PLAYER", choices: [] },
+    ],
+  },
+  { id: "game-fighting", name: "Combat 1v1", statistics: [] },
+  {
+    id: "game-chess",
+    name: "Échecs",
+    statistics: [
+      {
+        id: "s4",
+        key: "ouverture",
+        label: "Ouverture",
+        kind: "CHOICE",
+        choices: ["Italienne", "Sicilienne"],
+      },
+    ],
+  },
+  {
+    id: "game-foosball",
+    name: "Babyfoot",
+    statistics: [{ id: "s5", key: "buts", label: "Buts", kind: "NUMBER", choices: [] }],
+  },
+  { id: "game-racing", name: "Course de karts", statistics: [] },
+];
+
+const GAME_IDS: Record<string, string> = {
+  "FPS 5v5": "game-fps",
+  Échecs: "game-chess",
+  Babyfoot: "game-foosball",
+};
+
+const ok = (message: string): WriteResult => ({ ok: true, message });
+const notFound: WriteResult = { ok: false, message: "Élément introuvable : recharge la page." };
+const READ_ONLY: WriteResult = {
+  ok: false,
+  message: "Tournoi importé en lecture seule : les modifications se font sur la source.",
+};
+
+function internalTournaments(): Map<string, AdminTournamentDetail> {
+  const tournaments = new Map<string, AdminTournamentDetail>();
+  for (const { detail, participants, schedule } of Object.values(mockTournamentData())) {
+    const registrations: Registration[] = participants.participants.map((participant, index) => ({
+      id: `reg-${participant.id}`,
+      name: participant.name,
+      status: "approved",
+      checkIn: participant.checkIn,
+      seed: participant.seed,
+      answers: [
+        {
+          label: "Pseudo Discord",
+          value: `${participant.name.toLowerCase().replace(/\W+/g, "")}#${1000 + index}`,
+        },
+      ],
+      registeredAt: "2026-11-20T10:00:00+01:00",
+    }));
+    if (detail.id === "coupe-hiver") {
+      registrations.push(
+        {
+          id: "reg-pending-1",
+          name: "Les Marmottes",
+          status: "pending",
+          checkIn: "pending",
+          seed: null,
+          answers: [{ label: "Pseudo Discord", value: "marmottes#2001" }],
+          registeredAt: "2026-12-01T09:00:00+01:00",
+        },
+        {
+          id: "reg-wait-1",
+          name: "Vent du Nord",
+          status: "waitlisted",
+          checkIn: "pending",
+          seed: null,
+          answers: [{ label: "Pseudo Discord", value: "ventdunord#2002" }],
+          registeredAt: "2026-12-02T09:00:00+01:00",
+        },
+      );
+    }
+    const matches: AdminMatch[] = schedule.map((match) => ({
+      id: match.id,
+      stageName: match.stageName,
+      roundLabel: match.roundLabel,
+      bestOf: 3,
+      scheduledAt: match.scheduledAt,
+      durationMinutes: 45,
+      station: match.station,
+      status: match.status,
+      slots: match.slots.map(({ participantId, name, score }) => ({ participantId, name, score })),
+      winnerId: match.winnerId,
+      lateParticipantIds: [],
+    }));
+    tournaments.set(detail.id, {
+      tournament: {
+        ...detail,
+        gameId: GAME_IDS[detail.game] ?? "game-fps",
+        readOnly: false,
+        sourceUrl: null,
+      },
+      registrations,
+      checkIn: {
+        opensAt: new Date(Date.parse(detail.startsAt) - 3_600_000).toISOString(),
+        closesAt: detail.startsAt,
+      },
+      seeding: "manual",
+      matches,
+      imports: [],
+    });
+  }
+  return tournaments;
+}
+
+function importedTournament(slug: string, name: string, now: number): AdminTournamentDetail {
+  return {
+    tournament: {
+      id: `sgg-${slug}`,
+      name,
+      game: "Combat 1v1",
+      gameId: "game-fighting",
+      source: "startgg",
+      location: "onsite",
+      startsAt: new Date(now - 86_400_000).toISOString(),
+      endsAt: new Date(now + 86_400_000).toISOString(),
+      participantCount: 32,
+      participantMode: "solo",
+      capacity: 32,
+      description: null,
+      stages: [{ id: `sgg-${slug}-pools`, name: "Pools", format: "double_elimination" }],
+      finalBestOf: 5,
+      readOnly: true,
+      sourceUrl: `https://www.start.gg/tournament/${slug}`,
+    },
+    registrations: [],
+    checkIn: null,
+    seeding: "auto",
+    matches: [],
+    imports: [],
+  };
+}
+
+const SEARCH_RESULTS = [
+  { slug: "open-des-remparts", name: "Open des Remparts", entrantCount: 32 },
+  { slug: "coupe-des-lucioles", name: "Coupe des Lucioles", entrantCount: 64 },
+  { slug: "tournoi-du-phare", name: "Tournoi du Phare", entrantCount: 24 },
+];
+
+export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
+  const now = Date.now();
+  const games = structuredClone(MOCK_GAMES);
+  const tournaments = internalTournaments();
+  const remparts = importedTournament("open-des-remparts", "Open des Remparts", now);
+  tournaments.set(remparts.tournament.id, remparts);
+  const snapshots = new Map<string, { tournamentId: string; before: AdminTournamentDetail }>();
+  const settings = new Map<string, PredictionSettings[]>();
+  const questions = new Map<string, AdminPickemQuestion[]>([
+    [
+      "coupe-hiver",
+      [
+        {
+          id: "q1",
+          title: "Qui sera le plus souvent MVP ?",
+          template: "best_on_stat",
+          status: "open",
+          points: 30,
+          closesAt: null,
+          answerCount: 412,
+          correctPercent: null,
+          cancelReason: null,
+        },
+        {
+          id: "q2",
+          title: "Carte : laquelle sera la plus jouée ?",
+          template: "most_picked",
+          status: "open",
+          points: 20,
+          closesAt: null,
+          answerCount: 388,
+          correctPercent: null,
+          cancelReason: null,
+        },
+        {
+          id: "q3",
+          title: "Un 2-0 en quarts ?",
+          template: "yes_no",
+          status: "resolved",
+          points: 10,
+          closesAt: null,
+          answerCount: 455,
+          correctPercent: 63,
+          cancelReason: null,
+        },
+        {
+          id: "q4",
+          title: "Personnage le plus joué ?",
+          template: "most_picked",
+          status: "cancelled",
+          points: 20,
+          closesAt: null,
+          answerCount: 120,
+          correctPercent: null,
+          cancelReason: "Le personnage joué n'a pas été relevé pendant les matchs.",
+        },
+      ],
+    ],
+  ]);
+  const disputes: Dispute[] = [
+    {
+      id: "d1",
+      tournamentId: "coupe-hiver",
+      tournamentName: "Coupe d'hiver",
+      matchId: tournaments.get("coupe-hiver")?.matches[0]?.id ?? "m1",
+      matchLabel: "Quart de finale 1",
+      status: "open",
+      openedAt: new Date(now - 20 * 60_000).toISOString(),
+      declarations: [
+        {
+          participantId: "p1",
+          participantName: "Les Hiboux",
+          declaredBy: "Capitaine des Hiboux",
+          scores: [2, 1],
+          evidence: {
+            note: "Capture de l'écran de fin de la manche 3.",
+            url: "https://example.test/preuve-hiboux.png",
+          },
+          declaredAt: new Date(now - 25 * 60_000).toISOString(),
+        },
+        {
+          participantId: "p2",
+          participantName: "Brise-Glace",
+          declaredBy: "Capitaine de Brise-Glace",
+          scores: [1, 2],
+          evidence: {
+            note: "La manche 2 a été rejouée après une déconnexion, nous l'avons gagnée.",
+            url: null,
+          },
+          declaredAt: new Date(now - 22 * 60_000).toISOString(),
+        },
+      ],
+      decision: null,
+    },
+  ];
+  const imports: StartggImport[] = [
+    {
+      tournamentId: remparts.tournament.id,
+      name: remparts.tournament.name,
+      sourceUrl: remparts.tournament.sourceUrl ?? "",
+      syncStatus: "ok",
+      lastSyncAt: new Date(now - 4 * 60_000).toISOString(),
+      nextSyncAt: new Date(now + 60_000).toISOString(),
+      error: null,
+    },
+    {
+      tournamentId: "sgg-coupe-des-lucioles",
+      name: "Coupe des Lucioles",
+      sourceUrl: "https://www.start.gg/tournament/coupe-des-lucioles",
+      syncStatus: "error",
+      lastSyncAt: new Date(now - 3_600_000).toISOString(),
+      nextSyncAt: new Date(now + 5 * 60_000).toISOString(),
+      error: "start.gg ne répond pas : données en cache affichées, nouvel essai automatique.",
+    },
+  ];
+  const lucioles = importedTournament("coupe-des-lucioles", "Coupe des Lucioles", now);
+  tournaments.set(lucioles.tournament.id, lucioles);
+  const templates: string[] = [];
+
+  const findMatch = (matchId: string) => {
+    for (const detail of tournaments.values()) {
+      const match = detail.matches.find((candidate) => candidate.id === matchId);
+      if (match) return { detail, match };
+    }
+    return null;
+  };
+  const slotName = (match: AdminMatch, id: string) =>
+    match.slots.find((slot) => slot.participantId === id)?.name ?? "Participant";
+  const applyScores = (match: AdminMatch, scores: number[]) => {
+    match.slots.forEach((slot, index) => (slot.score = scores[index] ?? 0));
+    const best = Math.max(...scores);
+    match.winnerId = match.slots[scores.indexOf(best)]?.participantId ?? null;
+    match.status = "done";
+  };
+
+  return {
+    async listGames() {
+      return structuredClone(games);
+    },
+    async createGame(name) {
+      if (games.some((game) => game.name.toLowerCase() === name.toLowerCase())) {
+        return { ok: false, message: `Un jeu s'appelle déjà « ${name} » : choisis un autre nom.` };
+      }
+      games.push({ id: `game-${games.length + 1}`, name, statistics: [] });
+      games.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+      return ok(`Jeu « ${name} » créé.`);
+    },
+    async addStatistic(gameId, input) {
+      const game = games.find((candidate) => candidate.id === gameId);
+      if (!game) return notFound;
+      if (game.statistics.some((stat) => stat.key === input.key)) {
+        return { ok: false, message: `La clé « ${input.key} » existe déjà pour ce jeu.` };
+      }
+      game.statistics.push({ id: `${gameId}-${input.key}`, ...input });
+      game.statistics.sort((a, b) => a.key.localeCompare(b.key));
+      return ok(`Statistique « ${input.label} » ajoutée.`);
+    },
+
+    async overview() {
+      const list = [...tournaments.values()];
+      return {
+        serverTime: new Date().toISOString(),
+        tournaments: list.map(({ tournament }) => tournament),
+        awaitingResults: list.flatMap(({ tournament, matches }) =>
+          matches
+            .filter((match) => match.status === "live" || match.status === "called")
+            .map((match) => ({
+              ...match,
+              tournamentId: tournament.id,
+              tournamentName: tournament.name,
+            })),
+        ),
+        openDisputes: disputes.filter((dispute) => dispute.status === "open"),
+        recentImports: imports.slice(0, 3),
+      };
+    },
+    async listTournaments() {
+      return [...tournaments.values()].map(({ tournament }) => tournament);
+    },
+    async tournament(id) {
+      const detail = tournaments.get(id);
+      return detail ? structuredClone(detail) : null;
+    },
+    async duplicateTournament(id) {
+      const detail = tournaments.get(id);
+      if (!detail) return notFound;
+      if (detail.tournament.readOnly) return READ_ONLY;
+      const copyId = `${id}-copie-${tournaments.size}`;
+      const copy = structuredClone(detail);
+      copy.tournament = {
+        ...copy.tournament,
+        id: copyId,
+        name: `${detail.tournament.name} (copie)`,
+        participantCount: 0,
+      };
+      Object.assign(copy, { registrations: [], matches: [], imports: [] });
+      tournaments.set(copyId, copy);
+      return { ok: true, message: "Tournoi dupliqué, sans inscrits ni matchs.", id: copyId };
+    },
+    async saveTemplate(id, name) {
+      if (!tournaments.has(id)) return notFound;
+      templates.push(name);
+      return ok(`Modèle « ${name} » enregistré : il sera proposé à la création d'un tournoi.`);
+    },
+    async setRegistrationStatus(tournamentId, registrationId, status) {
+      const registration = tournaments
+        .get(tournamentId)
+        ?.registrations.find((r) => r.id === registrationId);
+      if (!registration) return notFound;
+      registration.status = status;
+      const labels = {
+        approved: "acceptée",
+        refused: "refusée",
+        waitlisted: "mise en liste d'attente",
+        pending: "remise en attente",
+      };
+      return ok(`Inscription de « ${registration.name} » ${labels[status]}.`);
+    },
+    async setCheckIn(id, window) {
+      const detail = tournaments.get(id);
+      if (!detail) return notFound;
+      detail.checkIn = window;
+      return ok(window ? "Plage de check-in enregistrée." : "Check-in désactivé.");
+    },
+    async replaceAbsent(id) {
+      const detail = tournaments.get(id);
+      if (!detail) return notFound;
+      const absent = detail.registrations.filter(
+        (r) => r.status === "approved" && r.checkIn === "absent",
+      );
+      const waiting = detail.registrations.filter((r) => r.status === "waitlisted");
+      const count = Math.min(absent.length, waiting.length);
+      absent.slice(0, count).forEach((registration, index) => {
+        const replacement = waiting[index];
+        if (!replacement) return;
+        Object.assign(replacement, {
+          status: "approved",
+          checkIn: "checked_in",
+          seed: registration.seed,
+        });
+        Object.assign(registration, { status: "refused", seed: null });
+      });
+      if (absent.length === 0) return ok("Aucun absent à remplacer.");
+      return ok(
+        `${count} absent${count > 1 ? "s" : ""} remplacé${count > 1 ? "s" : ""} par la liste d'attente` +
+          (absent.length > count ? ` ; ${absent.length - count} sans remplaçant.` : "."),
+      );
+    },
+    async setSeeding(id, mode, order) {
+      const detail = tournaments.get(id);
+      if (!detail) return notFound;
+      const approved = detail.registrations.filter((r) => r.status === "approved");
+      const sorted =
+        mode === "auto"
+          ? [...approved].sort((a, b) => a.registeredAt.localeCompare(b.registeredAt))
+          : order
+              .map((regId) => approved.find((r) => r.id === regId))
+              .filter((r) => r !== undefined);
+      if (sorted.length !== approved.length)
+        return {
+          ok: false,
+          message: "La liste ne correspond plus aux inscrits : recharge la page.",
+        };
+      sorted.forEach((registration, index) => (registration.seed = index + 1));
+      detail.seeding = mode;
+      return ok(mode === "auto" ? "Seeding automatique appliqué." : "Seeding manuel enregistré.");
+    },
+    async scheduleMatch(matchId, input) {
+      const found = findMatch(matchId);
+      if (!found) return notFound;
+      if (found.detail.tournament.readOnly) return READ_ONLY;
+      Object.assign(found.match, input);
+      return ok(`${found.match.roundLabel} : planning enregistré.`);
+    },
+    async recordResult(matchId, input) {
+      const found = findMatch(matchId);
+      if (!found) return notFound;
+      const { match, detail } = found;
+      if (detail.tournament.readOnly) return READ_ONLY;
+      if (input.outcome === "score") {
+        if (input.scores.length !== match.slots.length || new Set(input.scores).size === 1) {
+          return {
+            ok: false,
+            message: "Score invalide : un vainqueur est obligatoire, sans égalité.",
+          };
+        }
+        applyScores(match, input.scores);
+        return ok(`${match.roundLabel} : résultat enregistré au journal d'audit.`);
+      }
+      const name = slotName(match, input.participantId);
+      if (input.outcome === "late") {
+        match.lateParticipantIds.push(input.participantId);
+        return ok(`Retard de « ${name} » noté au journal d'audit.`);
+      }
+      match.winnerId =
+        match.slots.find((slot) => slot.participantId !== input.participantId)?.participantId ??
+        null;
+      match.status = input.outcome === "forfeit" ? "forfeit" : "done";
+      return ok(
+        `${input.outcome === "forfeit" ? "Forfait" : "Disqualification"} de « ${name} » enregistré au journal d'audit.`,
+      );
+    },
+    async importRows(id, kind, rows) {
+      const detail = tournaments.get(id);
+      if (!detail) return notFound;
+      if (detail.tournament.readOnly) return READ_ONLY;
+      const before = structuredClone(detail);
+      for (const row of rows) {
+        if (row.kind === "participants") {
+          detail.registrations.push({
+            id: `reg-import-${detail.registrations.length + 1}`,
+            name: row.name,
+            status: "approved",
+            checkIn: "pending",
+            seed: row.seed,
+            answers: [],
+            registeredAt: new Date().toISOString(),
+          });
+        } else {
+          const match = detail.matches.find((candidate) => candidate.id === row.matchId);
+          if (match) applyScores(match, row.scores);
+        }
+      }
+      const importId = `import-${Date.now()}`;
+      snapshots.set(importId, { tournamentId: id, before });
+      detail.imports.forEach((entry) => (entry.undoable = false));
+      detail.imports.unshift({
+        id: importId,
+        kind,
+        rowCount: rows.length,
+        importedAt: new Date().toISOString(),
+        undoable: true,
+      });
+      return ok(
+        `${rows.length} ligne${rows.length > 1 ? "s" : ""} importée${rows.length > 1 ? "s" : ""}.`,
+      );
+    },
+    async undoImport(importId) {
+      const snapshot = snapshots.get(importId);
+      if (!snapshot || tournaments.get(snapshot.tournamentId)?.imports[0]?.id !== importId) {
+        return { ok: false, message: "Seul le dernier import peut être annulé." };
+      }
+      const { before, tournamentId } = snapshot;
+      // Annulation du dernier import seulement : l'état d'avant contient déjà la bonne liste.
+      tournaments.set(tournamentId, before);
+      snapshots.delete(importId);
+      return ok("Import annulé : le tournoi est revenu à son état précédent.");
+    },
+
+    async predictionSettings(id) {
+      const detail = tournaments.get(id);
+      if (!detail) return null;
+      if (!settings.has(id)) {
+        settings.set(
+          id,
+          detail.tournament.stages.map((stage) => ({
+            stageId: stage.id,
+            stageName: stage.name,
+            format: stage.format,
+            matchMode: true,
+            bracketMode: stage.format.endsWith("elimination"),
+            points: 10,
+            exactScoreBonus: 5,
+            risingPoints: true,
+          })),
+        );
+      }
+      return structuredClone(settings.get(id) ?? []);
+    },
+    async savePredictionSettings(input) {
+      for (const list of settings.values()) {
+        const index = list.findIndex((entry) => entry.stageId === input.stageId);
+        if (index >= 0) {
+          list[index] = input;
+          return ok(`Réglages de « ${input.stageName} » enregistrés.`);
+        }
+      }
+      return notFound;
+    },
+    async pickem(id) {
+      const detail = tournaments.get(id);
+      if (!detail) return null;
+      const game = games.find((candidate) => candidate.id === detail.tournament.gameId);
+      return {
+        source: detail.tournament.source,
+        predictorCount: 640,
+        statistics:
+          detail.tournament.source === "startgg" ? [] : structuredClone(game?.statistics ?? []),
+        stages: detail.tournament.stages.map(({ id: stageId, name }) => ({ id: stageId, name })),
+        questions: structuredClone(questions.get(id) ?? []),
+      };
+    },
+    async createPickem(id, input) {
+      if (!tournaments.has(id)) return notFound;
+      const list = questions.get(id) ?? [];
+      list.unshift({
+        id: `q-${Date.now()}`,
+        title: input.title,
+        template: input.template,
+        status: input.publish ? "open" : "draft",
+        points: input.points,
+        closesAt: input.closesAt,
+        answerCount: 0,
+        correctPercent: null,
+        cancelReason: null,
+      });
+      questions.set(id, list);
+      return ok(
+        input.publish
+          ? "Question publiée, inscrite au journal d'audit."
+          : "Question enregistrée en brouillon.",
+      );
+    },
+    async cancelPickem(questionId, reason) {
+      for (const list of questions.values()) {
+        const question = list.find((candidate) => candidate.id === questionId);
+        if (question) {
+          Object.assign(question, { status: "cancelled", cancelReason: reason });
+          return ok(
+            `« ${question.title} » annulée : les ${question.answerCount} participants sont prévenus.`,
+          );
+        }
+      }
+      return notFound;
+    },
+
+    async disputes() {
+      return structuredClone(disputes);
+    },
+    async decideDispute(id, input) {
+      const dispute = disputes.find((candidate) => candidate.id === id);
+      if (!dispute) return notFound;
+      if (dispute.status === "resolved")
+        return { ok: false, message: "Ce litige est déjà tranché." };
+      dispute.status = "resolved";
+      dispute.decision = { ...input, decidedAt: new Date().toISOString() };
+      const found = findMatch(dispute.matchId);
+      if (found) applyScores(found.match, input.scores);
+      return ok(
+        "Décision enregistrée au journal d'audit ; arbre, pronostics et classements recalculés.",
+      );
+    },
+
+    async startgg(): Promise<StartggStatusResponse> {
+      return {
+        available: true,
+        checkedAt: new Date().toISOString(),
+        rateLimit: {
+          remaining: 68,
+          limit: 80,
+          resetsAt: new Date(Date.now() + 45_000).toISOString(),
+        },
+        imports: structuredClone(imports),
+      };
+    },
+    async searchStartgg(query) {
+      // « panne » simule un start.gg qui ne répond pas
+      if (query.toLowerCase().includes("panne")) return null;
+      const needle = query.toLowerCase().replace(/^https?:\/\/(www\.)?start\.gg\/tournament\//, "");
+      return SEARCH_RESULTS.filter(
+        (result) => result.slug.includes(needle) || result.name.toLowerCase().includes(needle),
+      ).map((result): StartggSearchResult => ({
+        ...result,
+        startsAt: new Date(now + 7 * 86_400_000).toISOString(),
+        url: `https://www.start.gg/tournament/${result.slug}`,
+        alreadyImported: imports.some((entry) => entry.tournamentId === `sgg-${result.slug}`),
+      }));
+    },
+    async importStartgg(slug) {
+      const result = SEARCH_RESULTS.find((candidate) => candidate.slug === slug);
+      if (!result) return notFound;
+      if (imports.some((entry) => entry.tournamentId === `sgg-${slug}`)) {
+        return { ok: false, message: "Ce tournoi est déjà importé." };
+      }
+      const detail = importedTournament(slug, result.name, Date.now());
+      tournaments.set(detail.tournament.id, detail);
+      imports.unshift({
+        tournamentId: detail.tournament.id,
+        name: result.name,
+        sourceUrl: detail.tournament.sourceUrl ?? "",
+        syncStatus: "syncing",
+        lastSyncAt: null,
+        nextSyncAt: new Date(Date.now() + 60_000).toISOString(),
+        error: null,
+      });
+      return ok(`« ${result.name} » importé en lecture seule ; première synchronisation en cours.`);
+    },
+    async syncStartgg(tournamentId) {
+      const entry = imports.find((candidate) => candidate.tournamentId === tournamentId);
+      if (!entry) return notFound;
+      Object.assign(entry, {
+        syncStatus: "ok",
+        error: null,
+        lastSyncAt: new Date().toISOString(),
+        nextSyncAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      });
+      return ok(`« ${entry.name} » synchronisé.`);
+    },
+  };
+}

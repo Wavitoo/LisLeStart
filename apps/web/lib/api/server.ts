@@ -10,6 +10,7 @@ import {
   type AuthApi,
   type RequestContext,
 } from "./auth-api";
+import { createHttpGroupsApi, createMockGroupsApi, type GroupsApi } from "./groups-api";
 import { createHttpProfileApi, createMockProfileApi, type ProfileApi } from "./profile-api";
 import {
   createHttpPredictionsApi,
@@ -91,4 +92,9 @@ export async function getProfileApi(): Promise<ProfileApi> {
 export async function getPredictionsApi(): Promise<PredictionsApi> {
   if (isMockApi()) return createMockPredictionsApi(await getCurrentUser());
   return createHttpPredictionsApi(apiUrl(), await sessionCookie());
+}
+
+export async function getGroupsApi(): Promise<GroupsApi> {
+  if (isMockApi()) return createMockGroupsApi(await getCurrentUser());
+  return createHttpGroupsApi(apiUrl(), await sessionCookie());
 }

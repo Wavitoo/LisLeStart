@@ -2,7 +2,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { MOCK_GAMES } from "@/lib/api/admin-api";
+import { MOCK_GAMES } from "@/lib/api/mock-admin";
 import type { TournamentFormValues } from "@/lib/tournament-form/schema";
 import { defaultStage, defaultTournamentValues } from "@/lib/tournament-form/values";
 import { TournamentForm } from "./tournament-form";
