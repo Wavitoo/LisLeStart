@@ -4,6 +4,8 @@ import type { ExternalSource } from "../../src/connectors/connector.types";
 import {
   DuplicateImportError,
   ImportRepository,
+  type ImportedMatchPatch,
+  type SyncedTournamentState,
   type ImportedTournamentRecord,
   type ImportTransaction,
   type LockedTournament,
@@ -38,6 +40,9 @@ export class MemoryImportRepository extends ImportRepository {
   readonly teamExternal = new Map<string, string>();
   readonly stageExternal = new Map<string, string>();
   readonly matchExternal = new Map<string, string>();
+  /** Retraits à la source (synchronisation #57) : équipe ou match → date. */
+  readonly teamRemoved = new Map<string, Date>();
+  readonly matchRemoved = new Map<string, Date>();
   /** Lève une erreur au passage de cette opération (test d'atomicité). */
   failOn: keyof ImportTransaction | null = null;
   /** Appelé au début de chaque transaction (test d'imports simultanés). */
@@ -287,6 +292,110 @@ export class MemoryImportRepository extends ImportRepository {
         const before = team.name;
         team.name = name;
         undo.push(() => (team.name = before));
+      },
+      syncState: async (tournamentId): Promise<SyncedTournamentState> => {
+        guard("syncState");
+        const t = this.tournaments.get(tournamentId)!;
+        const stageIds = this.stagesOf(tournamentId);
+        return structuredClone({
+          tournament: {
+            id: t.id,
+            name: t.name,
+            gameId: t.gameId,
+            sourceSlug: t.sourceSlug,
+            startsAt: t.startsAt,
+            endsAt: t.endsAt,
+          },
+          stages: [...this.base.stages.values()]
+            .filter((st) => st.tournamentId === tournamentId)
+            .sort((a, b) => a.order - b.order)
+            .map((st) => ({
+              id: st.id,
+              externalId: this.stageExternal.get(st.id) ?? null,
+              order: st.order,
+              format: st.format,
+              settings: st.settings,
+            })),
+          teams: this.teamsOf(tournamentId).map((team) => ({
+            ...team,
+            externalId: this.teamExternal.get(team.id) ?? null,
+            sourceRemovedAt: this.teamRemoved.get(team.id) ?? null,
+          })),
+          matches: working.matches
+            .filter((m) => stageIds.has(m.stageId))
+            .sort((a, b) => a.round - b.round || a.number - b.number)
+            .map((m) => ({
+              id: m.id,
+              stageId: m.stageId,
+              externalId: this.matchExternal.get(m.id) ?? null,
+              round: m.round,
+              number: m.number,
+              bestOf: m.bestOf,
+              status: m.status,
+              scheduledAt: m.scheduledAt,
+              startedAt: m.startedAt,
+              slots: m.slots,
+              sourceRemovedAt: this.matchRemoved.get(m.id) ?? null,
+              predictions: working.predictions.filter((p) => p.matchId === m.id).length,
+              events: working.events.filter((e) => e.matchId === m.id).length,
+            })),
+        });
+      },
+      updateTournament: async (tournamentId, patch) => {
+        guard("updateTournament");
+        const row = this.tournaments.get(tournamentId)!;
+        const before = { ...row };
+        Object.assign(row, patch);
+        undo.push(() => Object.assign(row, before));
+      },
+      updateTeam: async (teamId, patch) => {
+        guard("updateTeam");
+        const team = this.base.teams.find((t) => t.id === teamId)!;
+        const before = { ...team };
+        const removedBefore = this.teamRemoved.get(teamId);
+        if (patch.name !== undefined) team.name = patch.name;
+        if (patch.seed !== undefined) team.seed = patch.seed;
+        if (patch.sourceRemovedAt !== undefined) {
+          if (patch.sourceRemovedAt) this.teamRemoved.set(teamId, patch.sourceRemovedAt);
+          else this.teamRemoved.delete(teamId);
+        }
+        undo.push(() => {
+          Object.assign(team, before);
+          if (removedBefore) this.teamRemoved.set(teamId, removedBefore);
+          else this.teamRemoved.delete(teamId);
+        });
+      },
+      updateStageSettings: async (stageId, settings) => {
+        guard("updateStageSettings");
+        const stage = this.base.stages.get(stageId)!;
+        const before = stage.settings;
+        stage.settings = structuredClone(settings) as Record<string, unknown>;
+        undo.push(() => (stage.settings = before));
+      },
+      updateImportedMatch: async (matchId, patch: ImportedMatchPatch) => {
+        guard("updateImportedMatch");
+        const match = working.matches.find((m) => m.id === matchId)!;
+        const { sourceRemovedAt, ...fields } = structuredClone(patch);
+        Object.assign(match, fields);
+        if (sourceRemovedAt !== undefined) {
+          const removedBefore = this.matchRemoved.get(matchId);
+          if (sourceRemovedAt) this.matchRemoved.set(matchId, sourceRemovedAt);
+          else this.matchRemoved.delete(matchId);
+          undo.push(() => {
+            if (removedBefore) this.matchRemoved.set(matchId, removedBefore);
+            else this.matchRemoved.delete(matchId);
+          });
+        }
+      },
+      deleteMatch: async (matchId) => {
+        guard("deleteMatch");
+        if (
+          working.predictions.some((p) => p.matchId === matchId) ||
+          working.events.some((e) => e.matchId === matchId)
+        ) {
+          throw new Error("Match importé non supprimable (pronostics ou résultats).");
+        }
+        working.matches = working.matches.filter((m) => m.id !== matchId);
       },
     };
   }

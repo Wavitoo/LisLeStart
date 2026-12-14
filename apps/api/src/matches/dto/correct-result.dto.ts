@@ -119,7 +119,7 @@ export class ResultEventDto {
   @ApiProperty() id!: string;
   @ApiProperty() matchId!: string;
   @ApiProperty({
-    enum: ["ENTERED", "DECLARED", "CONFIRMED", "CORRECTED", "IMPORTED", "SYNCED"],
+    enum: ["ENTERED", "DECLARED", "CONFIRMED", "CORRECTED", "IMPORTED", "SYNCED", "VOIDED"],
     description: "DECLARED n'est jamais appliqué tel quel (double confirmation, issue #44).",
   })
   type!: string;

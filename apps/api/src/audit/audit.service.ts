@@ -21,12 +21,20 @@ export const AUDIT_ACTIONS = [
   "tournament.purged",
   /** Pseudo d'un participant importé remplacé sur demande (#56) ; l'ancien nom n'est pas gardé. */
   "participant.anonymized",
+  /** Synchronisation d'un tournoi importé (#57) : changements d'état seulement, pas chaque passe. */
+  "sync.enabled",
+  "sync.disabled",
+  "sync.paused",
+  "sync.resumed",
+  "sync.token_rejected",
+  "sync.finished",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 export interface AuditEntryInput {
-  actorId: string;
+  /** null : action automatique (résolution de Pick'em, synchronisation start.gg). */
+  actorId: string | null;
   action: AuditAction;
   /** Ressource visée, sous la forme « type:id » (ex. « match:clx… »). */
   target: string;

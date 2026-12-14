@@ -7,6 +7,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import {
   PrismaMatchesTransaction,
+  toStoredSlots,
   type MatchesTransaction,
   type MatchStatusName,
   type StageFormatName,
@@ -79,6 +80,60 @@ export interface PurgeCounts {
   pickemQuestions: number;
 }
 
+/** État en base d'un tournoi importé, comparé par la synchronisation (#57) à la source. */
+export interface SyncedTournamentState {
+  tournament: {
+    id: string;
+    name: string;
+    gameId: string;
+    sourceSlug: string | null;
+    startsAt: Date;
+    endsAt: Date;
+  };
+  stages: {
+    id: string;
+    externalId: string | null;
+    order: number;
+    format: StageFormatName;
+    settings: Record<string, unknown>;
+  }[];
+  teams: {
+    id: string;
+    externalId: string | null;
+    name: string;
+    seed: number | null;
+    sourceRemovedAt: Date | null;
+  }[];
+  matches: {
+    id: string;
+    stageId: string;
+    externalId: string | null;
+    round: number;
+    number: number;
+    bestOf: number;
+    status: MatchStatusName;
+    scheduledAt: Date | null;
+    startedAt: Date | null;
+    slots: StoredSlot[];
+    sourceRemovedAt: Date | null;
+    /** Nombre de pronostics et d'événements de résultat (suppression jamais silencieuse). */
+    predictions: number;
+    events: number;
+  }[];
+}
+
+/** Champs d'un match importé que la synchronisation peut mettre à jour. */
+export interface ImportedMatchPatch {
+  round?: number;
+  number?: number;
+  bestOf?: number;
+  status?: MatchStatusName;
+  scheduledAt?: Date | null;
+  startedAt?: Date | null;
+  slots?: StoredSlot[];
+  sourceRemovedAt?: Date | null;
+}
+
 export interface ImportTransaction {
   /** Client de la transaction (journal d'audit). */
   readonly db: Prisma.TransactionClient;
@@ -107,6 +162,21 @@ export interface ImportTransaction {
   /** Équipes du tournoi, triées par tête de série puis identifiant. */
   teams(tournamentId: string): Promise<{ id: string; name: string; seed: number | null }[]>;
   renameTeam(teamId: string, name: string): Promise<void>;
+  // --- Synchronisation (#57) : mêmes tables, même transaction ---
+  /** État complet du tournoi importé, à comparer à la source. */
+  syncState(tournamentId: string): Promise<SyncedTournamentState>;
+  updateTournament(
+    id: string,
+    patch: { name?: string; sourceSlug?: string | null; startsAt?: Date; endsAt?: Date },
+  ): Promise<void>;
+  updateTeam(
+    id: string,
+    patch: { name?: string; seed?: number | null; sourceRemovedAt?: Date | null },
+  ): Promise<void>;
+  updateStageSettings(id: string, settings: Prisma.InputJsonValue): Promise<void>;
+  updateImportedMatch(id: string, patch: ImportedMatchPatch): Promise<void>;
+  /** Supprime un match SANS pronostic ni événement de résultat (vérifié par l'appelant). */
+  deleteMatch(id: string): Promise<void>;
 }
 
 /** Lecture d'un tournoi importé (route de lecture, attribution). */
@@ -330,6 +400,109 @@ export class PrismaImportTransaction implements ImportTransaction {
 
   async renameTeam(teamId: string, name: string): Promise<void> {
     await this.db.team.update({ where: { id: teamId }, data: { name } });
+  }
+
+  async syncState(tournamentId: string): Promise<SyncedTournamentState> {
+    const t = await this.db.tournament.findUniqueOrThrow({
+      where: { id: tournamentId },
+      select: {
+        id: true,
+        name: true,
+        gameId: true,
+        sourceSlug: true,
+        startsAt: true,
+        endsAt: true,
+        stages: {
+          orderBy: { order: "asc" },
+          select: { id: true, externalId: true, order: true, format: true, settings: true },
+        },
+        teams: {
+          orderBy: [{ seed: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+          select: { id: true, externalId: true, name: true, seed: true, sourceRemovedAt: true },
+        },
+      },
+    });
+    const matches = await this.db.match.findMany({
+      where: { stage: { tournamentId } },
+      orderBy: [{ stageId: "asc" }, { round: "asc" }, { number: "asc" }],
+      select: {
+        id: true,
+        stageId: true,
+        externalId: true,
+        round: true,
+        number: true,
+        bestOf: true,
+        status: true,
+        scheduledAt: true,
+        startedAt: true,
+        slots: true,
+        sourceRemovedAt: true,
+        _count: { select: { predictions: true, events: true } },
+      },
+    });
+    return {
+      tournament: {
+        id: t.id,
+        name: t.name,
+        gameId: t.gameId,
+        sourceSlug: t.sourceSlug,
+        startsAt: t.startsAt,
+        endsAt: t.endsAt,
+      },
+      stages: t.stages.map((st) => ({
+        id: st.id,
+        externalId: st.externalId,
+        order: st.order,
+        format: st.format.toLowerCase() as StageFormatName,
+        settings: isRecord(st.settings) ? st.settings : {},
+      })),
+      teams: t.teams,
+      matches: matches.map(({ _count, ...m }) => ({
+        ...m,
+        status: m.status.toLowerCase() as MatchStatusName,
+        slots: toStoredSlots(m.slots),
+        predictions: _count.predictions,
+        events: _count.events,
+      })),
+    };
+  }
+
+  async updateTournament(
+    id: string,
+    patch: { name?: string; sourceSlug?: string | null; startsAt?: Date; endsAt?: Date },
+  ): Promise<void> {
+    await this.db.tournament.update({ where: { id }, data: patch });
+  }
+
+  async updateTeam(
+    id: string,
+    patch: { name?: string; seed?: number | null; sourceRemovedAt?: Date | null },
+  ): Promise<void> {
+    await this.db.team.update({ where: { id }, data: patch });
+  }
+
+  async updateStageSettings(id: string, settings: Prisma.InputJsonValue): Promise<void> {
+    await this.db.stage.update({ where: { id }, data: { settings } });
+  }
+
+  async updateImportedMatch(id: string, patch: ImportedMatchPatch): Promise<void> {
+    const { status, slots, ...rest } = patch;
+    await this.db.match.update({
+      where: { id },
+      data: {
+        ...rest,
+        ...(status ? { status: status.toUpperCase() as Prisma.MatchUpdateInput["status"] } : {}),
+        ...(slots ? { slots: slots as unknown as Prisma.InputJsonValue } : {}),
+      },
+    });
+  }
+
+  async deleteMatch(id: string): Promise<void> {
+    // Garde-fou : jamais un match avec des pronostics ou des résultats
+    const { count } = await this.db.match.deleteMany({
+      where: { id, predictions: { none: {} }, events: { none: {} } },
+    });
+    if (count !== 1) throw new Error("Match importé non supprimable (pronostics ou résultats).");
   }
 }
 

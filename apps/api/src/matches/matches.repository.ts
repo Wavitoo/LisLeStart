@@ -115,9 +115,13 @@ export interface MatchUpdate {
 
 export interface NewResultEvent {
   matchId: string;
-  actorId: string;
-  /** IMPORTED : résultat lu à la source par un import (#56), toujours en ajout seul. */
-  type: "ENTERED" | "CORRECTED" | "IMPORTED";
+  /** null : action automatique (synchronisation d'une source, #57). */
+  actorId: string | null;
+  /**
+   * IMPORTED : résultat lu à la source par un import (#56) ; SYNCED : résultat lu ou corrigé par
+   * la synchronisation (#57) ; VOIDED : résultat retiré par la source (#57). Toujours en ajout seul.
+   */
+  type: "ENTERED" | "CORRECTED" | "IMPORTED" | "SYNCED" | "VOIDED";
   source: "INTERNAL" | "STARTGG" | "FILE_IMPORT";
   /** Fixée par l'application sous le verrou d'étape : voir `nextEventDate`. */
   createdAt: Date;
@@ -231,8 +235,11 @@ const matchInclude = {
   games: { orderBy: { number: "asc" } },
 } as const satisfies Prisma.MatchInclude;
 
-/** Sans `externalId` : la forme de l'API ne dépend pas de l'origine du match. */
-type MatchRow = Omit<Prisma.MatchGetPayload<{ include: typeof matchInclude }>, "externalId">;
+/** Sans les champs de la source : la forme de l'API ne dépend pas de l'origine du match. */
+type MatchRow = Omit<
+  Prisma.MatchGetPayload<{ include: typeof matchInclude }>,
+  "externalId" | "sourceRemovedAt"
+>;
 
 /** Ligne Prisma → forme de l'API. Exportée pour les tests. */
 export function toStoredMatch(row: MatchRow): StoredMatch {
