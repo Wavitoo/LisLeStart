@@ -1,0 +1,177 @@
+{
+  "data": {
+    "event": {
+      "id": 10,
+      "entrants": {
+        "pageInfo": {
+          "total": 8,
+          "totalPages": 1,
+          "page": 1,
+          "perPage": 16
+        },
+        "nodes": [
+          {
+            "id": 501,
+            "name": "Joueur 1",
+            "initialSeedNum": 1,
+            "seeds": [
+              {
+                "id": 601,
+                "seedNum": 1,
+                "phase": {
+                  "id": 100
+                }
+              }
+            ],
+            "participants": [
+              {
+                "id": 701,
+                "gamerTag": "Joueur 1"
+              }
+            ]
+          },
+          {
+            "id": 502,
+            "name": "Joueur 2",
+            "initialSeedNum": 2,
+            "seeds": [
+              {
+                "id": 602,
+                "seedNum": 2,
+                "phase": {
+                  "id": 100
+                }
+              }
+            ],
+            "participants": [
+              {
+                "id": 702,
+                "gamerTag": "Joueur 2"
+              }
+            ]
+          },
+          {
+            "id": 503,
+            "name": "Joueur 3",
+            "initialSeedNum": 3,
+            "seeds": [
+              {
+                "id": 603,
+                "seedNum": 3,
+                "phase": {
+                  "id": 100
+                }
+              }
+            ],
+            "participants": [
+              {
+                "id": 703,
+                "gamerTag": "Joueur 3"
+              }
+            ]
+          },
+          {
+            "id": 504,
+            "name": "Joueur 4",
+            "initialSeedNum": 4,
+            "seeds": [
+              {
+                "id": 604,
+                "seedNum": 4,
+                "phase": {
+                  "id": 100
+                }
+              }
+            ],
+            "participants": [
+              {
+                "id": 704,
+                "gamerTag": "Joueur 4"
+              }
+            ]
+          },
+          {
+            "id": 505,
+            "name": "Joueur 5",
+            "initialSeedNum": 5,
+            "seeds": [
+              {
+                "id": 605,
+                "seedNum": 5,
+                "phase": {
+                  "id": 100
+                }
+              }
+            ],
+            "participants": [
+              {
+                "id": 705,
+                "gamerTag": "Joueur 5"
+              }
+            ]
+          },
+          {
+            "id": 506,
+            "name": "Joueur 6",
+            "initialSeedNum": 6,
+            "seeds": [
+              {
+                "id": 606,
+                "seedNum": 6,
+                "phase": {
+                  "id": 100
+                }
+              }
+            ],
+            "participants": [
+              {
+                "id": 706,
+                "gamerTag": "Joueur 6"
+              }
+            ]
+          },
+          {
+            "id": 507,
+            "name": "Joueur 7",
+            "initialSeedNum": 7,
+            "seeds": [
+              {
+                "id": 607,
+                "seedNum": 7,
+                "phase": {
+                  "id": 100
+                }
+              }
+            ],
+            "participants": [
+              {
+                "id": 707,
+                "gamerTag": "Joueur 7"
+              }
+            ]
+          },
+          {
+            "id": 508,
+            "name": "Joueur 8",
+            "initialSeedNum": 8,
+            "seeds": [
+              {
+                "id": 608,
+                "seedNum": 8,
+                "phase": {
+                  "id": 100
+                }
+              }
+            ],
+            "participants": [
+              {
+                "id": 708,
+                "gamerTag": "Joueur 8"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

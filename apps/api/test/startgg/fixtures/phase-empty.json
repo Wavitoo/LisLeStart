@@ -1,0 +1,17 @@
+{
+  "data": {
+    "phase": {
+      "id": 101,
+      "name": "Phase vide",
+      "phaseGroups": {
+        "pageInfo": {
+          "total": 0,
+          "totalPages": 0,
+          "page": 1,
+          "perPage": 10
+        },
+        "nodes": []
+      }
+    }
+  }
+}

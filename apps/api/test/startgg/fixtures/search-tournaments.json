@@ -1,0 +1,36 @@
+{
+  "data": {
+    "tournaments": {
+      "pageInfo": {
+        "total": 2,
+        "totalPages": 1,
+        "page": 1,
+        "perPage": 10
+      },
+      "nodes": [
+        {
+          "id": 1,
+          "name": "Tournoi Exemple",
+          "slug": "tournament/tournoi-exemple",
+          "startAt": 1795856400,
+          "endAt": 1795888800,
+          "city": "Ville Exemple",
+          "countryCode": "FR",
+          "isOnline": false,
+          "numAttendees": 8
+        },
+        {
+          "id": 2,
+          "name": "Tournoi Exemple Minimal",
+          "slug": "tournament/tournoi-exemple-minimal",
+          "startAt": null,
+          "endAt": null,
+          "city": null,
+          "countryCode": null,
+          "isOnline": null,
+          "numAttendees": null
+        }
+      ]
+    }
+  }
+}

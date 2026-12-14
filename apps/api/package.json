@@ -12,7 +12,8 @@
     "db:migrate": "dotenv -e ../../.env -- prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "dotenv -e ../../.env -- tsx prisma/seed.ts",
-    "db:studio": "dotenv -e ../../.env -- prisma studio"
+    "db:studio": "dotenv -e ../../.env -- prisma studio",
+    "startgg:record": "tsx test/startgg/record-cli.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

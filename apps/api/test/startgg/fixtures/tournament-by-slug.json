@@ -1,0 +1,60 @@
+{
+  "data": {
+    "tournament": {
+      "id": 1,
+      "name": "Tournoi Exemple",
+      "slug": "tournament/tournoi-exemple",
+      "startAt": 1795856400,
+      "endAt": 1795888800,
+      "timezone": "Europe/Paris",
+      "isOnline": false,
+      "city": "Ville Exemple",
+      "countryCode": "FR",
+      "numAttendees": 8,
+      "events": [
+        {
+          "id": 10,
+          "name": "Simple 1c1",
+          "slug": "tournament/tournoi-exemple/event/simple-1c1",
+          "type": 1,
+          "numEntrants": 8,
+          "state": "COMPLETED",
+          "startAt": 1795856400,
+          "videogame": {
+            "id": 1,
+            "name": "Jeu Exemple",
+            "displayName": "Jeu Exemple"
+          }
+        },
+        {
+          "id": 11,
+          "name": "Équipes 2c2",
+          "slug": "tournament/tournoi-exemple/event/equipes-2c2",
+          "type": 5,
+          "numEntrants": 0,
+          "state": "CREATED",
+          "startAt": 1795888800,
+          "videogame": {
+            "id": 1,
+            "name": "Jeu Exemple",
+            "displayName": "Jeu Exemple"
+          }
+        },
+        {
+          "id": 12,
+          "name": "Cas limites",
+          "slug": "tournament/tournoi-exemple/event/cas-limites",
+          "type": 1,
+          "numEntrants": 2,
+          "state": "ACTIVE",
+          "startAt": 1795856400,
+          "videogame": {
+            "id": 1,
+            "name": "Jeu Exemple",
+            "displayName": "Jeu Exemple"
+          }
+        }
+      ]
+    }
+  }
+}

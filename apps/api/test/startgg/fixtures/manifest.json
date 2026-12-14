@@ -1,0 +1,291 @@
+{
+  "version": 1,
+  "documentation": "https://developer.start.gg/docs/intro",
+  "notice": "Réponses synthétiques : données entièrement fictives qui reproduisent la forme de l'API GraphQL publique de start.gg. Aucun jeton, aucune donnée personnelle réelle.",
+  "fixtures": [
+    {
+      "file": "error-graphql.json",
+      "operationName": "TournamentBySlug",
+      "variables": {
+        "slug": "tournament/simulation-erreur-graphql"
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "errors",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Erreur GraphQL : tableau errors, pas de data."
+    },
+    {
+      "file": "error-malformed.json",
+      "operationName": "TournamentBySlug",
+      "variables": {
+        "slug": "tournament/simulation-reponse-mal-formee"
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "malformed",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Réponse mal formée : JSON valide mais types inattendus."
+    },
+    {
+      "file": "error-rate-limit.json",
+      "operationName": "TournamentBySlug",
+      "variables": {
+        "slug": "tournament/simulation-limite-requetes"
+      },
+      "status": 429,
+      "headers": {
+        "retry-after": "60"
+      },
+      "kind": "http-error",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Limite de requêtes dépassée : statut 429 et délai de reprise (hypothèse sur la forme exacte du corps)."
+    },
+    {
+      "file": "error-unauthorized.json",
+      "operationName": "TournamentBySlug",
+      "variables": {
+        "slug": "tournament/simulation-jeton-refuse"
+      },
+      "status": 401,
+      "headers": {},
+      "kind": "http-error",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Jeton refusé : statut 401 (aucun jeton dans la fixture)."
+    },
+    {
+      "file": "event-entrants.json",
+      "operationName": "EventEntrants",
+      "variables": {
+        "eventId": 10,
+        "page": 1,
+        "perPage": 16
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Les 8 inscrits de l'événement 10 avec leurs seeds."
+    },
+    {
+      "file": "event-phases.json",
+      "operationName": "EventPhases",
+      "variables": {
+        "eventId": 10
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Phases de l'événement 10 : une double élimination."
+    },
+    {
+      "file": "event-sets-page-1.json",
+      "operationName": "EventSets",
+      "variables": {
+        "eventId": 10,
+        "page": 1,
+        "perPage": 8
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Sets de la double élimination à 8, page 1 sur 2."
+    },
+    {
+      "file": "event-sets-page-2.json",
+      "operationName": "EventSets",
+      "variables": {
+        "eventId": 10,
+        "page": 2,
+        "perPage": 8
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Sets de la double élimination à 8, page 2 sur 2."
+    },
+    {
+      "file": "event-standings-unavailable.json",
+      "operationName": "EventStandings",
+      "variables": {
+        "eventId": 20,
+        "page": 1,
+        "perPage": 16
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Classement pas encore disponible : liste vide."
+    },
+    {
+      "file": "event-standings.json",
+      "operationName": "EventStandings",
+      "variables": {
+        "eventId": 10,
+        "page": 1,
+        "perPage": 16
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Classement final de l'événement 10."
+    },
+    {
+      "file": "phase-empty.json",
+      "operationName": "PhaseGroups",
+      "variables": {
+        "phaseId": 101,
+        "page": 1,
+        "perPage": 10
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Phase sans aucun groupe."
+    },
+    {
+      "file": "phase-groups.json",
+      "operationName": "PhaseGroups",
+      "variables": {
+        "phaseId": 100,
+        "page": 1,
+        "perPage": 10
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Groupes de la phase 100 : un seul arbre."
+    },
+    {
+      "file": "search-tournaments.json",
+      "operationName": "SearchTournaments",
+      "variables": {
+        "name": "Exemple",
+        "page": 1,
+        "perPage": 10
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Recherche de tournois par nom : deux résultats."
+    },
+    {
+      "file": "set-dq.json",
+      "operationName": "SetById",
+      "variables": {
+        "setId": 2102
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Cas limite : disqualification (score -1, affichage « DQ »)."
+    },
+    {
+      "file": "set-no-games.json",
+      "operationName": "SetById",
+      "variables": {
+        "setId": 2103
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Cas limite : set terminé avec un score mais sans détail des manches."
+    },
+    {
+      "file": "set-unplayed.json",
+      "operationName": "SetById",
+      "variables": {
+        "setId": 2101
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Cas limite : set non joué, scores et vainqueur nuls."
+    },
+    {
+      "file": "tournament-by-slug.json",
+      "operationName": "TournamentBySlug",
+      "variables": {
+        "slug": "tournament/tournoi-exemple"
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Tournoi par identifiant public (slug) avec ses trois événements."
+    },
+    {
+      "file": "tournament-minimal.json",
+      "operationName": "TournamentBySlug",
+      "variables": {
+        "slug": "tournament/tournoi-exemple-minimal"
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Champs facultatifs absents : GraphQL les renvoie à null."
+    },
+    {
+      "file": "tournament-not-found.json",
+      "operationName": "TournamentBySlug",
+      "variables": {
+        "slug": "tournament/tournoi-inexistant"
+      },
+      "status": 200,
+      "headers": {},
+      "kind": "data",
+      "recordedAt": "2026-12-01T00:00:00.000Z",
+      "source": "synthétique",
+      "anonymized": true,
+      "description": "Tournoi introuvable : start.gg renvoie data.tournament à null."
+    }
+  ]
+}
