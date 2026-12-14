@@ -17,6 +17,8 @@ erDiagram
   MATCH ||--o{ RESULT_EVENT : "historise"
   MATCH ||--o{ PREDICTION : "reçoit"
   USER ||--o{ PREDICTION : "pronostique"
+  STAGE ||--o{ BRACKET_PREDICTION : "reçoit"
+  USER ||--o{ BRACKET_PREDICTION : "pronostique l'arbre"
   PICKEM_QUESTION ||--o{ PICKEM_ANSWER : "reçoit"
   USER ||--o{ PICKEM_ANSWER : "répond"
   USER |o--o{ RESULT_EVENT : "enregistre"
@@ -70,6 +72,9 @@ erDiagram
 | ResultEvent        | `actorId`                                                             | Auteur : l'administrateur qui a lancé l'import ; vide pour une synchro automatique (#57)                 |
 | Prediction         | `winner`                                                              | Vainqueur pronostiqué : identifiant du participant (joueur ou équipe)                                    |
 | Prediction         | `score`, `points`                                                     | Score « A-B » dans l'ordre des emplacements (optionnel) ; points vides tant que non résolu               |
+| Stage              | `predictionMode`                                                      | Enum `PredictionMode` : `MATCH` (défaut), `BRACKET`, `BOTH` ; figé au verrou de la phase (#53)           |
+| BracketPrediction  | `picks`                                                               | Choix de l'arbre complet : liste `{ matchId, winnerTeamId }` (identifiants `Match.id` et `Team.id`)      |
+| BracketPrediction  | `points`, `pointsBreakdown`                                           | État dérivé du recalcul : total (vide tant que rien n'est résolu) et détail par choix                    |
 | PickemQuestion     | `template`                                                            | Enum `PickemTemplate` : `MOST_PICKED`, `BEST_ON_STAT`, `TOTAL`, `RANKING`, `YES_NO`                      |
 | PickemQuestion     | `status`                                                              | Enum `PickemStatus` : `OPEN` (défaut), `LOCKED`, `RESOLVED`, `CANCELLED`                                 |
 | PickemQuestion     | `closesAt`, `answer`                                                  | Clôture des réponses ; réponse correcte, renseignée à la résolution                                      |
@@ -79,8 +84,8 @@ erDiagram
 
 ## Contraintes et index
 
-- **Unicité** : `Tournament` (source, externalId) pour que l'import soit idempotent ; `Stage` (tournoi, externalId), `Team` (tournoi, externalId) et `Match` (étape, externalId) pour retrouver chaque objet importé lors de la synchronisation (#57) ; `Stage` (tournoi, ordre) ; `Match` (étape, tour, numéro) ; `MatchGame` (match, numéro) ; `Prediction` (utilisateur, match) ; `PickemAnswer` (question, utilisateur) ; `StatDefinition` (jeu, clé) ; `TournamentTemplate` (nom).
-- **Index** sur les clés étrangères les plus utilisées : `Tournament.gameId`, `TournamentTemplate.gameId`, `Team.tournamentId`, `TeamMember.userId`, `Prediction.matchId`, `PickemQuestion.tournamentId`, `ResultEvent` (match, date) et (acteur), `AuditLog` (acteur), (cible) et (date).
+- **Unicité** : `Tournament` (source, externalId) pour que l'import soit idempotent ; `Stage` (tournoi, externalId), `Team` (tournoi, externalId) et `Match` (étape, externalId) pour retrouver chaque objet importé lors de la synchronisation (#57) ; `Stage` (tournoi, ordre) ; `Match` (étape, tour, numéro) ; `MatchGame` (match, numéro) ; `Prediction` (utilisateur, match) ; `BracketPrediction` (utilisateur, phase) ; `PickemAnswer` (question, utilisateur) ; `StatDefinition` (jeu, clé) ; `TournamentTemplate` (nom).
+- **Index** sur les clés étrangères les plus utilisées : `Tournament.gameId`, `TournamentTemplate.gameId`, `Team.tournamentId`, `TeamMember.userId`, `Prediction.matchId`, `BracketPrediction.stageId`, `PickemQuestion.tournamentId`, `ResultEvent` (match, date) et (acteur), `AuditLog` (acteur), (cible) et (date).
 - **Vérifications en base** (`CHECK`) : `Tournament` a `1 ≤ teamSizeMin ≤ teamSize` et `maxSubs ≥ 0`. Le plafond de 20 joueurs et `capacity ≥ 1` sont validés par l'API seulement, pour ne pas bloquer un import.
 - **Suppression** : les données d'un tournoi (étapes, équipes, matchs, manches, `ResultEvent`, pronostics, questions) sont supprimées en cascade avec lui, par la base. C'est ainsi que fonctionne la purge d'un tournoi importé ([guide des connecteurs](connectors/guide.md#vie-privée-et-conservation)) : exception documentée à l'ajout seul de `ResultEvent`, l'audit garde des comptes. Un modèle de tournoi est indépendant des tournois créés à partir de lui ; un jeu utilisé par un tournoi ou un modèle ne peut pas être supprimé. Un utilisateur ayant des pronostics, réponses ou appartenances d'équipe ne peut pas être supprimé.
 
@@ -203,6 +208,8 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 
 - `20261214120000_import_external_ids` (#56) : `Tournament.sourceSlug` et `externalId` sur `Stage`, `Team` et `Match`, toutes facultatives (NULL pour un tournoi interne), avec leurs contraintes d'unicité. Aucune donnée existante n'est modifiée.
 - `20261215120000_startgg_sync` (#57) : table `TournamentSync` et enum `SyncStatus` ; valeur `VOIDED` de `ResultEventType` ; `sourceRemovedAt` facultatif sur `Team` et `Match`. Aucune donnée existante n'est modifiée. Voir [connectors/sync.md](connectors/sync.md).
+
+- `20261216120000_bracket_predictions` (#53) : enum `PredictionMode`, colonne `Stage.predictionMode` (NOT NULL, défaut `MATCH` : les phases existantes gardent le comportement actuel), table `BracketPrediction` (unique utilisateur + phase, index sur la phase ; suppression en cascade avec la phase, restreinte côté utilisateur comme `Prediction`). Retour arrière manuel en tête du fichier SQL.
 
 - Créer : `pnpm --filter @lislestart/api db:migrate --name <nom>`.
 - Données de démo : `pnpm --filter @lislestart/api db:seed`.

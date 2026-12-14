@@ -2,10 +2,12 @@
 
 ## Pronostics
 
-| Mode            | Contenu                          | Verrouillage                                            |
-| --------------- | -------------------------------- | ------------------------------------------------------- |
-| Match par match | Vainqueur, score exact en option | Au plus tôt de `Match.startedAt` et `Match.scheduledAt` |
-| Arbre complet   | Tous les vainqueurs d'une phase  | Au début de la phase (premier match)                    |
+| Sorte de pronostic | Contenu                          | Verrouillage                                            |
+| ------------------ | -------------------------------- | ------------------------------------------------------- |
+| Match par match    | Vainqueur, score exact en option | Au plus tôt de `Match.startedAt` et `Match.scheduledAt` |
+| Arbre complet      | Tous les vainqueurs d'une phase  | Au début de la phase (verrou de phase, #54)             |
+
+L'administrateur choisit, phase par phase, laquelle est acceptée : voir « Mode de pronostic d'une phase (#53) ».
 
 Le verrouillage est vérifié par l'API sur l'horloge du serveur : un pronostic envoyé après le début est refusé, quel que soit l'affichage côté client.
 
@@ -156,9 +158,107 @@ La finale est jouée ; un pronostic juste sans score y vaut **15** (tour 2 : 10 
 
 Limite : seuls les matchs réécrits par un recalcul sont recomptés. Un pronostic ajouté directement en base sur un match déjà terminé (données de démonstration) n'est compté qu'au prochain changement de ce match.
 
+### Mode de pronostic d'une phase (#53)
+
+Chaque phase (`Stage.predictionMode`) a un mode, choisi par un administrateur **avant son début** :
+
+| Mode      | Pronostic match par match (#52)  | Pronostic d'arbre complet | Points de la phase                   |
+| --------- | -------------------------------- | ------------------------- | ------------------------------------ |
+| `MATCH`   | accepté (verrou de chaque match) | refusé (409 `MODE_MATCH`) | points de match                      |
+| `BRACKET` | refusé (409 `MODE_ARBRE`)        | accepté (verrou de phase) | points d'arbre                       |
+| `BOTH`    | accepté (verrou de chaque match) | accepté (verrou de phase) | points de match **+** points d'arbre |
+
+- `MATCH` est le **défaut** (valeur par défaut de la colonne) : sans action de l'administrateur, tout se comporte comme avant #53.
+- `GET /stages/:stageId/prediction-mode` (public) : mode, format, `bracketAvailable` et verrou de la phase. Le mode figure aussi dans les phases d'un tournoi et dans `GET /stages/:stageId/matches` (`predictionMode`).
+- `PUT /stages/:stageId/prediction-mode { "mode": "BOTH" }` (administrateur). Refus **409** :
+  - `PHASE_COMMENCEE` : la phase est verrouillée (`getPredictionLock`, portée phase) : le mode est **figé** ;
+  - `FORMAT_SANS_ARBRE` : `BRACKET` ou `BOTH` sur des poules, une ronde suisse ou un FFA ;
+  - `PHASE_NON_GENEREE` : `BRACKET` ou `BOTH` avant la génération des matchs (participants inconnus) ; c'est le cas des phases suivantes tant que les qualifications (#43) ne les remplissent pas ;
+  - `PRONOSTICS_EXISTANTS` : le nouveau mode exclut une source qui a déjà des pronostics sur la phase (passer en `BOTH` les garde). Aucun pronostic n'est jamais supprimé ni ignoré en silence.
+- Renvoyer le mode déjà en place ne change rien. Chaque changement est inscrit au journal d'audit : `stage.predictionMode.changed` (acteur, `stage:<id>`, ancien et nouveau mode), dans la même transaction.
+- **Tournoi importé** (lecture seule) : changement **autorisé**, car c'est un réglage de la plateforme, pas une donnée de la source.
+- Concurrence : le changement de mode verrouille la phase en écriture ; les pronostics (de match comme d'arbre) la verrouillent en lecture partagée. Un pronostic ne peut donc pas se glisser entre le comptage et le changement.
+
+### Pronostic d'arbre complet (#53)
+
+Avant le début d'une phase à élimination (simple ou double), l'utilisateur choisit **le vainqueur de chaque match**, de la première ronde à la finale. Un seul pronostic par utilisateur et par phase (`BracketPrediction`, unique sur utilisateur + phase).
+
+**Saisie de toute la phase** : `PUT /stages/:stageId/bracket-prediction { "picks": [{ "matchId", "winnerTeamId" }, …] }` remplace **d'un coup** tous mes choix (idempotent ; `createdAt` ne change jamais). Conditions, toutes vérifiées par le serveur dans une transaction qui relit la phase sous verrou :
+
+1. phase visible (tournoi sur invitation : 404) ;
+2. phase **strictement avant son verrou** (#54, portée phase, horloge du serveur : à l'instant exact, c'est fermé ; un match lancé ferme aussi la phase) : sinon 409 `PHASE_COMMENCEE` ;
+3. mode `BRACKET` ou `BOTH` : sinon 409 `MODE_MATCH` ;
+4. phase à élimination avec matchs générés : sinon 409 `FORMAT_SANS_ARBRE` ou `PHASE_NON_GENEREE` ;
+5. choix valides d'après la simulation (ci-dessous) : sinon **400** avec la liste `picks` des choix refusés, rien n'est enregistré.
+
+**Saisie partielle** : acceptée. La réponse donne `completeness` (`picked`, `expected`, `complete`, `missingMatchIds`) ; une case vide rapporte 0 point.
+
+`GET /stages/:stageId/bracket-prediction` : mes choix, l'arbre simulé (participants hypothétiques, tour effectif et valeur de chaque match), le champion pronostiqué, la complétude, les points d'arbre détaillés une fois les résultats connus, le résumé par source (`summary`) et les avertissements. `DELETE` le supprime, seulement avant le verrou (204, puis 409). Toutes les routes ne lisent et n'écrivent que le pronostic de l'utilisateur de la session : **aucune route de #53 ne montre le pronostic d'un autre**.
+
+#### Simulation et validation (moteur)
+
+`simulateBracketPicks` (`packages/engine/src/bracket-prediction.ts`, pur) rejoue mes choix **comme s'ils étaient des résultats** :
+
+- étape interne : l'arbre du moteur reconstruit depuis la base (`rebuild`), puis **`applyResults` / `applyDoubleResults`**, les mêmes fonctions que pour les vrais résultats. Les exempts avancent seuls, le perdant choisi d'un match des gagnants descend dans l'arbre des perdants, la grande finale et le reset suivent les règles du format ;
+- étape importée : la structure de la source n'est jamais régénérée ; la simulation suit les liens des emplacements (`from` = match d'origine, `fromResult` = son vainqueur ou son perdant). Un test vérifie qu'elle donne **exactement** le même arbre que le moteur sur les arbres internes.
+
+Validation : chaque choix est vérifié sur l'arbre simulé par les choix **précédents** (dans l'ordre de l'arbre, pas de la liste). Une erreur par choix, code et message en français :
+
+| Code                   | Cas                                                                                            |
+| ---------------------- | ---------------------------------------------------------------------------------------------- |
+| `unknown_match`        | match absent de la phase                                                                       |
+| `bye_match`            | choix sur un exempt (il ne se joue pas)                                                        |
+| `duplicate_pick`       | deuxième choix sur un même match                                                               |
+| `team_not_in_match`    | l'équipe ne joue pas ce match d'après mes choix (choix contradictoires), ou plus dans la phase |
+| `participants_unknown` | un emplacement attend le vainqueur d'un match que je n'ai pas (validement) choisi              |
+| `reset_not_reached`    | choix sur le reset alors qu'il n'a pas lieu d'après mes choix                                  |
+
+Un choix refusé ne propage rien : les choix qui en dépendent reçoivent `participants_unknown`.
+
+Exemple, élimination simple à 4 (demies t1–t4 et t2–t3) : `[t4 gagne demie 1, t2 gagne demie 2, t1 gagne la finale]` → la finale simulée est t4–t2, le troisième choix est refusé (`team_not_in_match`).
+
+Exemple, élimination double à 4 : si je fais gagner t4 contre t1 et t2 contre t3, le tour 1 des perdants simulé est t1–t3. **Reset** : attendu (et compté dans la complétude) seulement si le vainqueur que j'ai choisi pour la grande finale vient de l'arbre des perdants ; sinon il est `skipped` et un choix dessus est refusé (`reset_not_reached`).
+
+#### Règle de notation
+
+`scoreBracketPrediction` (moteur, pur) :
+
+- **un choix est juste si l'équipe choisie est le vainqueur réel de CE match**, quel que soit son adversaire réel. Si l'équipe a été éliminée avant, elle ne peut pas gagner ce match : 0 ;
+- un choix juste vaut les **points du tour** du barème de l'étape (#55, `predictionRoundPoints` sur `predictionRoundIndex`), sans bonus de score (un arbre ne contient que des vainqueurs). Même échelle que le pronostic match par match ;
+- statut par choix : `correct` (points du tour), `wrong` (0), `pending` (pas encore joué, ou résultat invalidé par une correction : 0), `void` (forfait, set retiré de la source, reset qui n'a pas lieu, exempt : 0) ;
+- total : somme des points, **`null` tant qu'aucun match choisi n'est résolu** (comme #55 : `null` ≠ 0). `max` : total si tous mes choix étaient justes.
+
+Exemple chiffré, 8 équipes, barème par défaut (10 au tour 1, 15 au tour 2, 20 en finale), favoris partout (t1 champion), arbre complet : maximum 4 × 10 + 2 × 15 + 20 = **90**. Résultats : t1, t5 (surprise contre t4), t2, t3 au tour 1 ; t1 bat t5 et t2 bat t3 en demies ; t2 bat t1 en finale.
+
+| Choix                   | Réel                     | Statut           | Points |
+| ----------------------- | ------------------------ | ---------------- | ------ |
+| Tour 1 : t1, t4, t2, t3 | t1, t5, t2, t3           | 3 justes, 1 faux | 30     |
+| Demie 1 : t1            | t1 (contre t5 et non t4) | juste            | 15     |
+| Demie 2 : t2            | t2                       | juste            | 15     |
+| Finale : t1             | t2                       | faux             | 0      |
+| **Total**               |                          |                  | **60** |
+
+#### Attribution des points
+
+Pas de route d'écriture des points : ils font partie de l'état dérivé, réécrit par l'**unique chemin** du recalcul (`StageRecomputeService.recompute`, ADR 0005), dans la **même transaction** que la saisie, la correction, l'import (#56) ou la synchronisation (#57). Après les points de match, `planBracketPoints` (`apps/api/src/matches/bracket-structure.ts`) recalcule tous les pronostics d'arbre de la phase depuis la **liste complète** des résultats appliqués et n'écrit que ceux qui changent (`points`, `pointsBreakdown`). Une correction recalcule, une invalidation remet le match à `pending` ; une erreur à mi-parcours annule tout.
+
+#### Cumul en mode « les deux »
+
+Les deux sources restent **indépendantes** : le pronostic de match garde son verrou par match, celui d'arbre le verrou de phase. Les points s'**additionnent**, avec le détail par source : `summary = { matchPoints, bracketPoints, total }`. Un même match bien vu rapporte donc des points dans chaque source : ce sont deux pronostics distincts, faits à des moments différents (avant la phase, puis avant le match).
+
+#### Tournois importés et synchronisés
+
+Pronostiquables en arbre comme un tournoi interne (simulation par les liens). Si la synchronisation change la structure (set retiré, inscrit remplacé, nouveau set), les choix devenus invalides sont **signalés** dans `warnings` (`match_removed`, `team_not_in_match`, `participants_unknown`…) à chaque lecture, **jamais supprimés** ; un choix sur un set retiré vaut `void` (0). Un nouveau set apparaît dans `missingMatchIds`. Un set retiré sans pronostic de match ni résultat est supprimé par la synchronisation même si un pronostic d'arbre le désignait : le choix devient `match_removed`.
+
+#### Limites et points à valider avec l'équipe
+
+- Formats sans arbre (poules, suisse, FFA) : pas de pronostic d'arbre ; pas de pronostic de classement final (hors périmètre).
+- Phases non générées : refus 409 tant que #43 (qualifications) ne remplit pas les phases suivantes.
+- Points à valider : règle « juste si l'équipe gagne ce match » ; cumul par addition en mode `BOTH` (double comptage assumé) ; forfait = 0 ; refus `PRONOSTICS_EXISTANTS` plutôt que pronostics ignorés.
+
 ### Saisie d'un arbre complet (web)
 
-L'onglet « Pronostiquer » de l'arbre d'un tournoi (élimination simple) propose un groupe de boutons radio par match, tour après tour. Au clavier, Tab passe au match suivant et les flèches choisissent le vainqueur. Chaque vainqueur choisi remplit le match du tour suivant. Si on change d'avis, les pronostics des tours suivants qui dépendaient de l'ancien choix sont effacés. Le lecteur d'écran annonce chaque choix, ce qui a été effacé et la progression (`aria-live="polite"`). La logique est dans `apps/web/lib/tournament/bracket-picks.ts`. L'envoi reste marqué « Bientôt » tant que l'endpoint de l'arbre de pronostics n'existe pas.
+L'onglet « Pronostiquer » de l'arbre d'un tournoi (élimination simple) propose un groupe de boutons radio par match, tour après tour. Au clavier, Tab passe au match suivant et les flèches choisissent le vainqueur. Chaque vainqueur choisi remplit le match du tour suivant. Si on change d'avis, les pronostics des tours suivants qui dépendaient de l'ancien choix sont effacés. Le lecteur d'écran annonce chaque choix, ce qui a été effacé et la progression (`aria-live="polite"`). La logique est dans `apps/web/lib/tournament/bracket-picks.ts`. L'endpoint est désormais disponible : `PUT /stages/:stageId/bracket-prediction` (contrat `{ matchId, winnerTeamId }`, voir ci-dessus).
 
 ## Répartition du public et pronostics des amis
 
