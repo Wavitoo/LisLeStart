@@ -9,6 +9,73 @@
 
 Le verrouillage est vérifié par l'API sur l'horloge du serveur : un pronostic envoyé après le début est refusé, quel que soit l'affichage côté client.
 
+### Pronostic match par match (#52)
+
+Tout utilisateur connecté (administrateur, joueur ou spectateur) pronostique un match en duel : le **vainqueur** (identifiant d'un des deux participants de `Match.slots`) et, s'il le veut, le **score exact**. Le pronostic est **modifiable jusqu'au début du match** ; il y a une seule ligne `Prediction` par utilisateur et par match.
+
+**Score** : une paire de manches **dans l'ordre des emplacements** (`[2, 1]` : l'emplacement 0 gagne 2 manches à 1 ; `[0, 2]` : l'emplacement 1 gagne 2-0), stockée `"2-1"` (voir « Ce que contient un pronostic » plus bas). Elle doit être possible pour le BO (`parsePredictedScore`) et donner la victoire au vainqueur choisi. Absente ou `null` : pas de score. En BO1, `[1, 0]` ou `[0, 1]` est accepté mais ne rapporte pas de bonus.
+
+**Règle de verrouillage** : une seule fonction, `predictionAvailability` (`packages/engine/src/predictions.ts`), utilisée par l'API pour accepter un pronostic et pour afficher l'état d'un match. Un match est **ouvert** si et seulement si :
+
+1. ses deux participants sont connus (un match dont l'adversaire est à déterminer est refusé : pronostiquer d'avance tout l'arbre, c'est le mode « arbre complet », #53) ;
+2. ce n'est pas un exempt ;
+3. son statut est `scheduled` ou `called` (pas en direct, en litige, terminé ni forfait) ;
+4. `Match.startedAt` est vide, ou **strictement après** l'heure du serveur. À l'instant exact de `startedAt`, c'est verrouillé.
+
+L'heure vient de l'horloge du serveur (`Clock`, injectable dans l'API, fixée dans les tests). Le client n'envoie aucune heure : un champ inconnu dans le corps est refusé (400) et les en-têtes ne sont pas lus. Le match est **relu sous un verrou partagé** (`SELECT … FOR SHARE`) dans la même transaction que l'écriture, et l'heure est lue **après** ce verrou : un pronostic ne peut pas se glisser après une saisie de résultat. Les pronostics d'un même match ne s'attendent pas entre eux (verrou partagé) ; l'écriture est un upsert sur la clé unique (utilisateur, match), rejoué une fois si deux premiers pronostics arrivent en même temps.
+
+**Limite actuelle, levée par #54** : `Match.startedAt` n'est renseigné aujourd'hui qu'à la saisie du résultat, et aucune route ne passe encore un match en direct. Tant qu'un administrateur ne lance pas le match, il reste donc pronostiquable jusqu'à la saisie de son résultat. #54 ajoutera le verrouillage automatique (heure planifiée `scheduledAt`, lancement du match, verrouillage d'une phase) et ses cas limites, dans cette même fonction.
+
+**Tournoi importé** (start.gg, fichier, `readOnly`) : ses résultats viennent de la source, mais il est **pronostiquable** comme un tournoi interne. **Tournoi sur invitation** (`isPublic` faux) : 404, comme un match inexistant, pour ne rien divulguer (même règle que la répartition du public et le temps réel). **Visibilité** : chaque route ne lit et n'écrit que les pronostics de l'utilisateur de la session ; ceux des autres ne sont visibles qu'après verrouillage, par la répartition du public et les pronostics des amis.
+
+| Route                               | Rôle                                                                        | Codes                   |
+| ----------------------------------- | --------------------------------------------------------------------------- | ----------------------- |
+| `PUT /matches/:id/prediction`       | Crée ou remplace mon pronostic                                              | 200, 400, 401, 404, 409 |
+| `GET /matches/:id/prediction`       | Mon pronostic, avec l'état du match (ouvert ou non, raison, verrouillage)   | 200, 401, 404           |
+| `GET /predictions/me?tournamentId=` | Mes pronostics, triés par date du match (début réel, sinon heure planifiée) | 200, 400, 401           |
+
+```http
+PUT /matches/clxmatch1/prediction
+{ "winnerId": "clxequipe1", "score": [2, 1] }
+
+200
+{
+  "matchId": "clxmatch1",
+  "winnerId": "clxequipe1",
+  "score": [2, 1],
+  "points": null,
+  "createdAt": "2026-12-14T17:02:11.000Z",
+  "updatedAt": "2026-12-14T17:40:05.000Z",
+  "lock": { "open": true, "reason": null, "locksAt": "2026-12-14T18:30:00.000Z" }
+}
+```
+
+| Code | Cas                                                                                                   | Message (exemple)                                                            |
+| ---- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| 400  | `winnerId` absent ou hors du match, score mal formé, impossible pour le BO ou qui fait gagner l'autre | `{ "field": "winnerId", "message": "Ce participant ne joue pas ce match." }` |
+| 401  | Pas de session                                                                                        | « Connecte-toi pour continuer. »                                             |
+| 404  | Match inconnu, tournoi sur invitation (ou, en `GET`, aucun pronostic de ma part)                      | « Match introuvable. »                                                       |
+| 409  | `lock.reason` : `started`, `status`, `participants_unknown`, `bye`                                    | « Pronostic fermé : le match a commencé. »                                   |
+
+Renvoyer le même corps ne change que `updatedAt` ; `createdAt` ne change jamais. Code : `apps/api/src/predictions/match-predictions.*.ts`. Tests : `apps/api/test/match-predictions.e2e.test.ts` (dépôt en mémoire, horloge fixée) et `predictions.postgres.test.ts` (vrai PostgreSQL, concurrence).
+
+### Attribution des points (recalcul)
+
+Les points ne sont pas écrits par une route à part : ils font partie de l'**état dérivé**, réécrit par l'unique chemin du recalcul (`StageRecomputeService.recompute`, [ADR 0005](adr/0005-recalcul-par-evenements.md)), dans la même transaction que la saisie ou la correction. Pour chaque match réécrit, `planPredictionPoints` (`apps/api/src/matches/prediction-points.ts`) calcule `Prediction.points` avec `scorePrediction` et le barème de l'étape (`Stage.settings.predictionScoring`, défaut sinon). Un match qui n'est plus résolu (résultat invalidé par une correction) remet ses points à `null` ; un pronostic jamais résolu garde `null`, jamais 0. Seuls les points qui changent sont écrits. Un barème invalide dans les réglages fait échouer la saisie (409) plutôt que d'appliquer le barème par défaut en silence.
+
+Exemple, 4 équipes, BO3, barème par défaut. Demi-finale A contre B, A gagne 2-1 :
+
+| Pronostic                 | Points          |
+| ------------------------- | --------------- |
+| A, score `[2, 1]`         | 10 + 5 = **15** |
+| A, sans score             | **10**          |
+| B, score `[1, 2]`         | **0**           |
+| Finale (pas encore jouée) | `null`          |
+
+La finale est jouée ; un pronostic juste sans score y vaut **15** (tour 2 : 10 + 5). Puis l'administrateur corrige la demie : B gagne 2-1. Le recalcul donne 0, 0 et **15** aux trois pronostics de la demie, et la finale, qui n'oppose plus les participants qui l'ont jouée, est invalidée : ses pronostics repassent à `null`.
+
+Limite : seuls les matchs réécrits par un recalcul sont recomptés. Un pronostic ajouté directement en base sur un match déjà terminé (données de démonstration) n'est compté qu'au prochain changement de ce match.
+
 ### Saisie d'un arbre complet (web)
 
 L'onglet « Pronostiquer » de l'arbre d'un tournoi (élimination simple) propose un groupe de boutons radio par match, tour après tour. Au clavier, Tab passe au match suivant et les flèches choisissent le vainqueur. Chaque vainqueur choisi remplit le match du tour suivant. Si on change d'avis, les pronostics des tours suivants qui dépendaient de l'ancien choix sont effacés. Le lecteur d'écran annonce chaque choix, ce qui a été effacé et la progression (`aria-live="polite"`). La logique est dans `apps/web/lib/tournament/bracket-picks.ts`. L'envoi reste marqué « Bientôt » tant que l'endpoint de l'arbre de pronostics n'existe pas.

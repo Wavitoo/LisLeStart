@@ -16,6 +16,7 @@ import {
   type StageSnapshot,
   type StoredResultEvent,
 } from "./matches.repository";
+import { planPredictionPoints } from "./prediction-points";
 
 /** Erreurs du moteur ou incohérences de base pendant le calcul de l'arbre. */
 export function engineCall<T>(compute: () => T): T {
@@ -79,11 +80,13 @@ export interface RecomputeOutcome {
   changed: Set<string>;
   /** Résultats remis à zéro. */
   invalidated: InvalidationImpact[];
+  /** Pronostics dont les points ont changé. */
+  rescoredPredictions: number;
 }
 
 /**
  * Recalcul d'une étape depuis l'historique : l'UNIQUE chemin d'écriture de l'état dérivé
- * (statuts, emplacements, scores, manches). Saisie, correction et recalcul manuel y passent ;
+ * (statuts, emplacements, scores, manches, points des pronostics). Saisie, correction et recalcul manuel y passent ;
  * les synchronisations et imports à venir aussi.
  */
 @Injectable()
@@ -148,11 +151,24 @@ export class StageRecomputeService {
 
     const saved = await tx.loadStage(stageId);
     if (!saved) throw new ConcurrentWriteError();
+    const savedResolution = resolveStageHistory(saved, format);
+    const changed = new Set(updates.map((u) => u.match.id));
+
+    // Points des pronostics des matchs réécrits : résolus, recalculés ou remis à null
+    const predictions = await tx.predictionsOf([...changed]);
+    const points = planPredictionPoints(saved, format, savedResolution, predictions);
+    let rescoredPredictions = 0;
+    for (const [value, ids] of points) {
+      await tx.setPredictionPoints(ids, value);
+      rescoredPredictions += ids.length;
+    }
+
     return {
       stage: saved,
-      resolution: resolveStageHistory(saved, format),
-      changed: new Set(updates.map((u) => u.match.id)),
+      resolution: savedResolution,
+      changed,
       invalidated,
+      rescoredPredictions,
     };
   }
 }
