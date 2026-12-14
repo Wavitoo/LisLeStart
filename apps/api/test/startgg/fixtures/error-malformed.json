@@ -1,0 +1,9 @@
+{
+  "data": {
+    "tournament": {
+      "id": "pas-un-entier",
+      "name": 42,
+      "events": "pas un tableau"
+    }
+  }
+}

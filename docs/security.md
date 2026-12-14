@@ -9,7 +9,7 @@ Synthèse dans [SECURITY.md](../SECURITY.md). Ce document détaille les choix et
 | A01 Contrôle d'accès       | Garde globale (toute route exige une session sauf `@Public()`), `@Roles()`, `assertOwnerOrAdmin` contre l'IDOR | Fait               |
 | A02 Cryptographie          | Argon2id (19 Mio, t=2, p=1), HTTPS en ligne, cookies `Secure` en production                                    | Fait               |
 | A03 Injection              | Prisma (requêtes paramétrées), validation des entrées, import CSV/JSON au schéma strict                        | À faire            |
-| A04 Conception             | Verrouillage serveur des pronostics, journal d'audit                                                           | Partiel (journal)  |
+| A04 Conception             | Verrouillage serveur des pronostics, journal d'audit                                                           | Fait               |
 | A05 Configuration          | En-têtes de sécurité, CORS restreint, pas de stack trace en production                                         | Partiel (web)      |
 | A06 Composants vulnérables | Dependabot, `pnpm audit` en CI                                                                                 | Fait               |
 | A07 Authentification       | Sessions Redis révocables, cookie `HttpOnly` `SameSite`, 5 tentatives/min, pas de fixation de session          | Fait               |
@@ -38,11 +38,17 @@ En ligne, le web et l'API sont sur deux sous-domaines de `onrender.com`, que les
 
 Socket.IO est en lecture seule pour le client : il ne peut que s'abonner à un tournoi ou à un match. Un tournoi privé est réservé aux administrateurs et répond comme un tournoi inexistant. Les identifiants sont validés et chaque connexion est limitée à 20 abonnements. La limitation de débit HTTP ne s'applique pas aux sockets. Détail dans [realtime.md](realtime.md).
 
+## Intégrité des pronostics
+
+Un pronostic n'est accepté que tant que le match est ouvert, et c'est l'**API** qui en décide, sur **l'horloge du serveur**. Le match se ferme au plus tôt de son début réel et de son début prévu, ou dès qu'il est en direct, en litige ou terminé. Une seule règle décide (`getPredictionLock`, moteur), dans la même transaction que l'écriture, avec le match relu sous verrou de ligne. Le lancement d'un match (`POST /matches/:id/start`, administrateur, journalisé « match.started ») prend un verrou exclusif sur ce match. Aucune heure venue du client n'est utilisée : en-têtes (`Date`, `X-Request-Time`, `X-Forwarded-*`), paramètres de requête et cookies sont ignorés, et un champ d'heure dans le corps est refusé (400). Un test (`prediction-writes.guard.test.ts`) échoue si du code de l'API écrit dans `Prediction` hors du service de pronostics (seule autre écriture permise : les points posés par le recalcul). Détail, raisons de refus et limites (décalage d'horloge entre instances) : [predictions.md](predictions.md#verrouillage-des-pronostics-54).
+
 ## Journal d'audit
 
-`AuditService.record()` (module global) enregistre l'auteur, l'action, la cible, l'état avant, l'état après et la date, de préférence dans la transaction de l'action décrite. Actions : `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`, `pickem.cancelled`. Lecture réservée aux administrateurs : `GET /audit` (filtres `target` et `action`, pagination par curseur).
+`AuditService.record()` (module global) enregistre l'auteur, l'action, la cible, l'état avant, l'état après et la date, de préférence dans la transaction de l'action décrite. Actions : `tournament.created`, `match.started`, `score.entered`, `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`, `pickem.cancelled`. Lecture réservée aux administrateurs : `GET /audit` (filtres `target` et `action`, pagination par curseur).
 
 Ajout seul, garanti à deux niveaux : le service n'expose ni modification ni suppression, et un trigger PostgreSQL (migration `audit_log_append_only`) refuse `UPDATE`, `DELETE` et `TRUNCATE` sur `AuditLog`, quel que soit le code qui les tente. Un compte qui a des entrées ne peut pas être supprimé (clé étrangère `RESTRICT`).
+
+L'historique des résultats (`ResultEvent`, ADR 0005) est lui aussi en ajout seul : une correction ajoute un événement `CORRECTED`, elle ne réécrit jamais l'ancien. Le client Prisma de l'application (extension `appendOnly`, `apps/api/src/prisma/prisma.service.ts`) refuse `update`, `updateMany`, `upsert`, `delete` et `deleteMany` sur `ResultEvent` et `AuditLog`, transactions comprises. Les suppressions en cascade faites par la base (suppression d'un tournoi) restent possibles. Actions journalisées pour les résultats : `score.entered`, `score.corrected` (avant, après, motif, auteur) et `result.invalidated` (un résultat en aval remis à zéro par une correction).
 
 ## Secrets
 

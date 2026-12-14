@@ -99,14 +99,15 @@ Matchs en cours et à venir des tournois en cours. Public : `myPrediction` vaut 
 
 ### `PUT /matches/:id/prediction` (connecté)
 
-Crée ou remplace le pronostic. Corps et réponse : `{ "winnerId": "clx…", "score": [2, 1] }`. `score` est facultatif (`null`), dans l'ordre des emplacements, et absent en BO1.
+**Implémenté par l'API (#52)**, détail dans [predictions.md](predictions.md#pronostic-match-par-match-52). Crée ou remplace le pronostic. Corps : `{ "winnerId": "clx…", "score": [2, 1] }` (`PredictionInput`) ; `score` est facultatif (`null`), dans l'ordre des emplacements. Réponse : `MyPrediction`, sur-ensemble de `PredictionInput` (avec `points`, `createdAt`, `updatedAt` et `lock` : ouvert ou non, raison, date de verrouillage). `GET /matches/:id/prediction` relit mon pronostic (404 si je n'en ai pas) ; `GET /predictions/me` les liste tous.
 
-| Code | Cas                                         | Message affiché                            |
-| ---- | ------------------------------------------- | ------------------------------------------ |
-| 200  | Pronostic enregistré                        | « Prono enregistré : Les Renards, 2 – 1. » |
-| 400  | Vainqueur absent du match, score incohérent | message du serveur                         |
-| 401  | Pas de session                              | « Connecte-toi pour pronostiquer. »        |
-| 409  | Match commencé (horloge du serveur)         | « Prono fermé : le match a commencé. »     |
+| Code | Cas                                                                                    | Message affiché                            |
+| ---- | -------------------------------------------------------------------------------------- | ------------------------------------------ |
+| 200  | Pronostic enregistré                                                                   | « Prono enregistré : Les Renards, 2 – 1. » |
+| 400  | Vainqueur absent du match, score impossible pour le BO ou incohérent avec le vainqueur | message du serveur                         |
+| 401  | Pas de session                                                                         | « Connecte-toi pour pronostiquer. »        |
+| 404  | Match inconnu ou tournoi sur invitation                                                | message du serveur                         |
+| 409  | Match commencé, en direct ou terminé, adversaire inconnu, exempt (horloge du serveur)  | message du serveur (dit pourquoi)          |
 
 ### `GET /tournaments/:id/bracket`
 

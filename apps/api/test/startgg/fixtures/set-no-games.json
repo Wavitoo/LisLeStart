@@ -1,0 +1,57 @@
+{
+  "data": {
+    "set": {
+      "id": 2103,
+      "round": 3,
+      "fullRoundText": "Round 3",
+      "state": 3,
+      "winnerId": 510,
+      "totalGames": 3,
+      "displayScore": "Joueur 9 0 - Joueur 10 2",
+      "phaseGroup": {
+        "id": 1002
+      },
+      "slots": [
+        {
+          "id": "2103-0",
+          "slotIndex": 0,
+          "prereqType": "seed",
+          "prereqId": "609",
+          "prereqPlacement": null,
+          "entrant": {
+            "id": 509,
+            "name": "Joueur 9"
+          },
+          "standing": {
+            "placement": 2,
+            "stats": {
+              "score": {
+                "value": 0
+              }
+            }
+          }
+        },
+        {
+          "id": "2103-1",
+          "slotIndex": 1,
+          "prereqType": "seed",
+          "prereqId": "610",
+          "prereqPlacement": null,
+          "entrant": {
+            "id": 510,
+            "name": "Joueur 10"
+          },
+          "standing": {
+            "placement": 1,
+            "stats": {
+              "score": {
+                "value": 2
+              }
+            }
+          }
+        }
+      ],
+      "games": null
+    }
+  }
+}

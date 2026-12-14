@@ -266,6 +266,8 @@ export interface TestApp {
 export async function createTestApp(
   controllers: Type[] = [],
   config: Partial<AppConfig> = {},
+  /** Autres fournisseurs à remplacer, par exemple un dépôt en mémoire. */
+  overrides: Array<[token: unknown, value: unknown]> = [],
 ): Promise<TestApp> {
   const users = new MemoryUsersRepository();
   const sessions = new MemorySessionStore();
@@ -274,7 +276,7 @@ export async function createTestApp(
   const badges = new MemoryBadgesRepository();
   const predictions = new MemoryPredictionsRepository();
   const groups = new MemoryGroupsRepository();
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule], controllers })
+  const builder = Test.createTestingModule({ imports: [AppModule], controllers })
     .overrideProvider(APP_CONFIG)
     .useValue({ ...testConfig, ...config })
     .overrideProvider(PrismaService)
@@ -290,8 +292,9 @@ export async function createTestApp(
     .overrideProvider(PredictionsRepository)
     .useValue(predictions)
     .overrideProvider(GroupsRepository)
-    .useValue(groups)
-    .compile();
+    .useValue(groups);
+  for (const [token, value] of overrides) builder.overrideProvider(token).useValue(value);
+  const moduleRef = await builder.compile();
 
   const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
   await configureApp(app);

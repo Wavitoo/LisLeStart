@@ -1,0 +1,24 @@
+{
+  "data": {
+    "phase": {
+      "id": 100,
+      "name": "Tableau final",
+      "phaseGroups": {
+        "pageInfo": {
+          "total": 1,
+          "totalPages": 1,
+          "page": 1,
+          "perPage": 10
+        },
+        "nodes": [
+          {
+            "id": 1000,
+            "displayIdentifier": "1",
+            "bracketType": "DOUBLE_ELIMINATION",
+            "state": 3
+          }
+        ]
+      }
+    }
+  }
+}
