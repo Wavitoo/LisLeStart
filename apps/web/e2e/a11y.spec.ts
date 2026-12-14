@@ -9,6 +9,7 @@ const dynamicExamples: Record<string, string> = {
   "/tournois/[id]": "/tournois/coupe-hiver", // tournoi de l'API simulée
   "/groupes/[id]": "/groupes/lan-du-jeudi", // sans session : redirige vers la connexion (connecté : groups.spec.ts)
   "/tournois/[id]/direct": "/tournois/coupe-hiver/direct",
+  "/admin/tournois/[id]": "/admin/tournois/coupe-hiver", // sans session : « Accès réservé »
 };
 
 // Routes découvertes depuis app/**/page.tsx : groupes « (x) » retirés, dossiers « _x » et « @x » ignorés.
