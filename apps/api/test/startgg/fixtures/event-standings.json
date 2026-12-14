@@ -1,0 +1,73 @@
+{
+  "data": {
+    "event": {
+      "id": 10,
+      "standings": {
+        "pageInfo": {
+          "total": 8,
+          "totalPages": 1,
+          "page": 1,
+          "perPage": 16
+        },
+        "nodes": [
+          {
+            "placement": 1,
+            "entrant": {
+              "id": 501,
+              "name": "Joueur 1"
+            }
+          },
+          {
+            "placement": 2,
+            "entrant": {
+              "id": 502,
+              "name": "Joueur 2"
+            }
+          },
+          {
+            "placement": 3,
+            "entrant": {
+              "id": 503,
+              "name": "Joueur 3"
+            }
+          },
+          {
+            "placement": 4,
+            "entrant": {
+              "id": 506,
+              "name": "Joueur 6"
+            }
+          },
+          {
+            "placement": 5,
+            "entrant": {
+              "id": 504,
+              "name": "Joueur 4"
+            }
+          },
+          {
+            "placement": 5,
+            "entrant": {
+              "id": 505,
+              "name": "Joueur 5"
+            }
+          },
+          {
+            "placement": 7,
+            "entrant": {
+              "id": 507,
+              "name": "Joueur 7"
+            }
+          },
+          {
+            "placement": 7,
+            "entrant": {
+              "id": 508,
+              "name": "Joueur 8"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

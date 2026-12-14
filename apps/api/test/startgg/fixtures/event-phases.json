@@ -1,0 +1,19 @@
+{
+  "data": {
+    "event": {
+      "id": 10,
+      "name": "Simple 1c1",
+      "phases": [
+        {
+          "id": 100,
+          "name": "Tableau final",
+          "phaseOrder": 1,
+          "bracketType": "DOUBLE_ELIMINATION",
+          "numSeeds": 8,
+          "groupCount": 1,
+          "state": "COMPLETED"
+        }
+      ]
+    }
+  }
+}

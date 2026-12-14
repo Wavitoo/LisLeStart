@@ -1,0 +1,28 @@
+{
+  "data": {
+    "tournament": {
+      "id": 2,
+      "name": "Tournoi Exemple Minimal",
+      "slug": "tournament/tournoi-exemple-minimal",
+      "startAt": null,
+      "endAt": null,
+      "timezone": null,
+      "isOnline": null,
+      "city": null,
+      "countryCode": null,
+      "numAttendees": null,
+      "events": [
+        {
+          "id": 20,
+          "name": "Simple",
+          "slug": "tournament/tournoi-exemple-minimal/event/simple",
+          "type": null,
+          "numEntrants": null,
+          "state": null,
+          "startAt": null,
+          "videogame": null
+        }
+      ]
+    }
+  }
+}
