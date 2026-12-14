@@ -1,0 +1,1149 @@
+{
+  "data": {
+    "event": {
+      "id": 10,
+      "sets": {
+        "pageInfo": {
+          "total": 14,
+          "totalPages": 2,
+          "page": 1,
+          "perPage": 8
+        },
+        "nodes": [
+          {
+            "id": 2001,
+            "round": 1,
+            "fullRoundText": "Winners Quarter-Final",
+            "state": 3,
+            "winnerId": 501,
+            "totalGames": 3,
+            "displayScore": "Joueur 1 2 - Joueur 8 0",
+            "phaseGroup": {
+              "id": 1000
+            },
+            "slots": [
+              {
+                "id": "2001-0",
+                "slotIndex": 0,
+                "prereqType": "seed",
+                "prereqId": "601",
+                "prereqPlacement": null,
+                "entrant": {
+                  "id": 501,
+                  "name": "Joueur 1"
+                },
+                "standing": {
+                  "placement": 1,
+                  "stats": {
+                    "score": {
+                      "value": 2
+                    }
+                  }
+                }
+              },
+              {
+                "id": "2001-1",
+                "slotIndex": 1,
+                "prereqType": "seed",
+                "prereqId": "608",
+                "prereqPlacement": null,
+                "entrant": {
+                  "id": 508,
+                  "name": "Joueur 8"
+                },
+                "standing": {
+                  "placement": 2,
+                  "stats": {
+                    "score": {
+                      "value": 0
+                    }
+                  }
+                }
+              }
+            ],
+            "games": [
+              {
+                "id": 3001,
+                "orderNum": 1,
+                "winnerId": 501,
+                "entrant1Score": 2,
+                "entrant2Score": 0,
+                "stage": {
+                  "id": 1,
+                  "name": "Carte Nord"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 501
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 4,
+                    "entrant": {
+                      "id": 508
+                    },
+                    "character": {
+                      "id": 4,
+                      "name": "Personnage Delta"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3002,
+                "orderNum": 2,
+                "winnerId": 501,
+                "entrant1Score": 2,
+                "entrant2Score": 1,
+                "stage": {
+                  "id": 2,
+                  "name": "Carte Sud"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 501
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 4,
+                    "entrant": {
+                      "id": 508
+                    },
+                    "character": {
+                      "id": 4,
+                      "name": "Personnage Delta"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": 2002,
+            "round": 1,
+            "fullRoundText": "Winners Quarter-Final",
+            "state": 3,
+            "winnerId": 505,
+            "totalGames": 3,
+            "displayScore": "Joueur 4 1 - Joueur 5 2",
+            "phaseGroup": {
+              "id": 1000
+            },
+            "slots": [
+              {
+                "id": "2002-0",
+                "slotIndex": 0,
+                "prereqType": "seed",
+                "prereqId": "604",
+                "prereqPlacement": null,
+                "entrant": {
+                  "id": 504,
+                  "name": "Joueur 4"
+                },
+                "standing": {
+                  "placement": 2,
+                  "stats": {
+                    "score": {
+                      "value": 1
+                    }
+                  }
+                }
+              },
+              {
+                "id": "2002-1",
+                "slotIndex": 1,
+                "prereqType": "seed",
+                "prereqId": "605",
+                "prereqPlacement": null,
+                "entrant": {
+                  "id": 505,
+                  "name": "Joueur 5"
+                },
+                "standing": {
+                  "placement": 1,
+                  "stats": {
+                    "score": {
+                      "value": 2
+                    }
+                  }
+                }
+              }
+            ],
+            "games": [
+              {
+                "id": 3003,
+                "orderNum": 1,
+                "winnerId": 505,
+                "entrant1Score": 0,
+                "entrant2Score": 2,
+                "stage": {
+                  "id": 2,
+                  "name": "Carte Sud"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 4,
+                    "entrant": {
+                      "id": 504
+                    },
+                    "character": {
+                      "id": 4,
+                      "name": "Personnage Delta"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 505
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3004,
+                "orderNum": 2,
+                "winnerId": 504,
+                "entrant1Score": 2,
+                "entrant2Score": 1,
+                "stage": {
+                  "id": 3,
+                  "name": "Carte Est"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 4,
+                    "entrant": {
+                      "id": 504
+                    },
+                    "character": {
+                      "id": 4,
+                      "name": "Personnage Delta"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 505
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3005,
+                "orderNum": 3,
+                "winnerId": 505,
+                "entrant1Score": 0,
+                "entrant2Score": 2,
+                "stage": {
+                  "id": 1,
+                  "name": "Carte Nord"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 4,
+                    "entrant": {
+                      "id": 504
+                    },
+                    "character": {
+                      "id": 4,
+                      "name": "Personnage Delta"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 505
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": 2003,
+            "round": 1,
+            "fullRoundText": "Winners Quarter-Final",
+            "state": 3,
+            "winnerId": 502,
+            "totalGames": 3,
+            "displayScore": "Joueur 2 2 - Joueur 7 0",
+            "phaseGroup": {
+              "id": 1000
+            },
+            "slots": [
+              {
+                "id": "2003-0",
+                "slotIndex": 0,
+                "prereqType": "seed",
+                "prereqId": "602",
+                "prereqPlacement": null,
+                "entrant": {
+                  "id": 502,
+                  "name": "Joueur 2"
+                },
+                "standing": {
+                  "placement": 1,
+                  "stats": {
+                    "score": {
+                      "value": 2
+                    }
+                  }
+                }
+              },
+              {
+                "id": "2003-1",
+                "slotIndex": 1,
+                "prereqType": "seed",
+                "prereqId": "607",
+                "prereqPlacement": null,
+                "entrant": {
+                  "id": 507,
+                  "name": "Joueur 7"
+                },
+                "standing": {
+                  "placement": 2,
+                  "stats": {
+                    "score": {
+                      "value": 0
+                    }
+                  }
+                }
+              }
+            ],
+            "games": [
+              {
+                "id": 3006,
+                "orderNum": 1,
+                "winnerId": 502,
+                "entrant1Score": 2,
+                "entrant2Score": 0,
+                "stage": {
+                  "id": 3,
+                  "name": "Carte Est"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 2,
+                    "entrant": {
+                      "id": 502
+                    },
+                    "character": {
+                      "id": 2,
+                      "name": "Personnage Bravo"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 507
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3007,
+                "orderNum": 2,
+                "winnerId": 502,
+                "entrant1Score": 2,
+                "entrant2Score": 1,
+                "stage": {
+                  "id": 1,
+                  "name": "Carte Nord"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 2,
+                    "entrant": {
+                      "id": 502
+                    },
+                    "character": {
+                      "id": 2,
+                      "name": "Personnage Bravo"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 507
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": 2004,
+            "round": 1,
+            "fullRoundText": "Winners Quarter-Final",
+            "state": 3,
+            "winnerId": 503,
+            "totalGames": 3,
+            "displayScore": "Joueur 3 2 - Joueur 6 1",
+            "phaseGroup": {
+              "id": 1000
+            },
+            "slots": [
+              {
+                "id": "2004-0",
+                "slotIndex": 0,
+                "prereqType": "seed",
+                "prereqId": "603",
+                "prereqPlacement": null,
+                "entrant": {
+                  "id": 503,
+                  "name": "Joueur 3"
+                },
+                "standing": {
+                  "placement": 1,
+                  "stats": {
+                    "score": {
+                      "value": 2
+                    }
+                  }
+                }
+              },
+              {
+                "id": "2004-1",
+                "slotIndex": 1,
+                "prereqType": "seed",
+                "prereqId": "606",
+                "prereqPlacement": null,
+                "entrant": {
+                  "id": 506,
+                  "name": "Joueur 6"
+                },
+                "standing": {
+                  "placement": 2,
+                  "stats": {
+                    "score": {
+                      "value": 1
+                    }
+                  }
+                }
+              }
+            ],
+            "games": [
+              {
+                "id": 3008,
+                "orderNum": 1,
+                "winnerId": 503,
+                "entrant1Score": 2,
+                "entrant2Score": 0,
+                "stage": {
+                  "id": 1,
+                  "name": "Carte Nord"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 503
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 2,
+                    "entrant": {
+                      "id": 506
+                    },
+                    "character": {
+                      "id": 2,
+                      "name": "Personnage Bravo"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3009,
+                "orderNum": 2,
+                "winnerId": 506,
+                "entrant1Score": 1,
+                "entrant2Score": 2,
+                "stage": {
+                  "id": 2,
+                  "name": "Carte Sud"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 503
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 2,
+                    "entrant": {
+                      "id": 506
+                    },
+                    "character": {
+                      "id": 2,
+                      "name": "Personnage Bravo"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3010,
+                "orderNum": 3,
+                "winnerId": 503,
+                "entrant1Score": 2,
+                "entrant2Score": 0,
+                "stage": {
+                  "id": 3,
+                  "name": "Carte Est"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 503
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 2,
+                    "entrant": {
+                      "id": 506
+                    },
+                    "character": {
+                      "id": 2,
+                      "name": "Personnage Bravo"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": 2005,
+            "round": 2,
+            "fullRoundText": "Winners Semi-Final",
+            "state": 3,
+            "winnerId": 501,
+            "totalGames": 3,
+            "displayScore": "Joueur 1 2 - Joueur 5 1",
+            "phaseGroup": {
+              "id": 1000
+            },
+            "slots": [
+              {
+                "id": "2005-0",
+                "slotIndex": 0,
+                "prereqType": "set",
+                "prereqId": "2001",
+                "prereqPlacement": 1,
+                "entrant": {
+                  "id": 501,
+                  "name": "Joueur 1"
+                },
+                "standing": {
+                  "placement": 1,
+                  "stats": {
+                    "score": {
+                      "value": 2
+                    }
+                  }
+                }
+              },
+              {
+                "id": "2005-1",
+                "slotIndex": 1,
+                "prereqType": "set",
+                "prereqId": "2002",
+                "prereqPlacement": 1,
+                "entrant": {
+                  "id": 505,
+                  "name": "Joueur 5"
+                },
+                "standing": {
+                  "placement": 2,
+                  "stats": {
+                    "score": {
+                      "value": 1
+                    }
+                  }
+                }
+              }
+            ],
+            "games": [
+              {
+                "id": 3011,
+                "orderNum": 1,
+                "winnerId": 501,
+                "entrant1Score": 2,
+                "entrant2Score": 0,
+                "stage": {
+                  "id": 2,
+                  "name": "Carte Sud"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 501
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 505
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3012,
+                "orderNum": 2,
+                "winnerId": 505,
+                "entrant1Score": 1,
+                "entrant2Score": 2,
+                "stage": {
+                  "id": 3,
+                  "name": "Carte Est"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 501
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 505
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3013,
+                "orderNum": 3,
+                "winnerId": 501,
+                "entrant1Score": 2,
+                "entrant2Score": 0,
+                "stage": {
+                  "id": 1,
+                  "name": "Carte Nord"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 501
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 505
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": 2006,
+            "round": 2,
+            "fullRoundText": "Winners Semi-Final",
+            "state": 3,
+            "winnerId": 503,
+            "totalGames": 3,
+            "displayScore": "Joueur 2 1 - Joueur 3 2",
+            "phaseGroup": {
+              "id": 1000
+            },
+            "slots": [
+              {
+                "id": "2006-0",
+                "slotIndex": 0,
+                "prereqType": "set",
+                "prereqId": "2003",
+                "prereqPlacement": 1,
+                "entrant": {
+                  "id": 502,
+                  "name": "Joueur 2"
+                },
+                "standing": {
+                  "placement": 2,
+                  "stats": {
+                    "score": {
+                      "value": 1
+                    }
+                  }
+                }
+              },
+              {
+                "id": "2006-1",
+                "slotIndex": 1,
+                "prereqType": "set",
+                "prereqId": "2004",
+                "prereqPlacement": 1,
+                "entrant": {
+                  "id": 503,
+                  "name": "Joueur 3"
+                },
+                "standing": {
+                  "placement": 1,
+                  "stats": {
+                    "score": {
+                      "value": 2
+                    }
+                  }
+                }
+              }
+            ],
+            "games": [
+              {
+                "id": 3014,
+                "orderNum": 1,
+                "winnerId": 503,
+                "entrant1Score": 0,
+                "entrant2Score": 2,
+                "stage": {
+                  "id": 3,
+                  "name": "Carte Est"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 2,
+                    "entrant": {
+                      "id": 502
+                    },
+                    "character": {
+                      "id": 2,
+                      "name": "Personnage Bravo"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 503
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3015,
+                "orderNum": 2,
+                "winnerId": 502,
+                "entrant1Score": 2,
+                "entrant2Score": 1,
+                "stage": {
+                  "id": 1,
+                  "name": "Carte Nord"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 2,
+                    "entrant": {
+                      "id": 502
+                    },
+                    "character": {
+                      "id": 2,
+                      "name": "Personnage Bravo"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 503
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3016,
+                "orderNum": 3,
+                "winnerId": 503,
+                "entrant1Score": 0,
+                "entrant2Score": 2,
+                "stage": {
+                  "id": 2,
+                  "name": "Carte Sud"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 2,
+                    "entrant": {
+                      "id": 502
+                    },
+                    "character": {
+                      "id": 2,
+                      "name": "Personnage Bravo"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 503
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": 2007,
+            "round": 3,
+            "fullRoundText": "Winners Final",
+            "state": 3,
+            "winnerId": 501,
+            "totalGames": 3,
+            "displayScore": "Joueur 1 2 - Joueur 3 0",
+            "phaseGroup": {
+              "id": 1000
+            },
+            "slots": [
+              {
+                "id": "2007-0",
+                "slotIndex": 0,
+                "prereqType": "set",
+                "prereqId": "2005",
+                "prereqPlacement": 1,
+                "entrant": {
+                  "id": 501,
+                  "name": "Joueur 1"
+                },
+                "standing": {
+                  "placement": 1,
+                  "stats": {
+                    "score": {
+                      "value": 2
+                    }
+                  }
+                }
+              },
+              {
+                "id": "2007-1",
+                "slotIndex": 1,
+                "prereqType": "set",
+                "prereqId": "2006",
+                "prereqPlacement": 1,
+                "entrant": {
+                  "id": 503,
+                  "name": "Joueur 3"
+                },
+                "standing": {
+                  "placement": 2,
+                  "stats": {
+                    "score": {
+                      "value": 0
+                    }
+                  }
+                }
+              }
+            ],
+            "games": [
+              {
+                "id": 3017,
+                "orderNum": 1,
+                "winnerId": 501,
+                "entrant1Score": 2,
+                "entrant2Score": 0,
+                "stage": {
+                  "id": 1,
+                  "name": "Carte Nord"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 501
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 503
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3018,
+                "orderNum": 2,
+                "winnerId": 501,
+                "entrant1Score": 2,
+                "entrant2Score": 1,
+                "stage": {
+                  "id": 2,
+                  "name": "Carte Sud"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 1,
+                    "entrant": {
+                      "id": 501
+                    },
+                    "character": {
+                      "id": 1,
+                      "name": "Personnage Alpha"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 3,
+                    "entrant": {
+                      "id": 503
+                    },
+                    "character": {
+                      "id": 3,
+                      "name": "Personnage Charlie"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": 2008,
+            "round": -1,
+            "fullRoundText": "Losers Round 1",
+            "state": 3,
+            "winnerId": 504,
+            "totalGames": 3,
+            "displayScore": "Joueur 8 0 - Joueur 4 2",
+            "phaseGroup": {
+              "id": 1000
+            },
+            "slots": [
+              {
+                "id": "2008-0",
+                "slotIndex": 0,
+                "prereqType": "set",
+                "prereqId": "2001",
+                "prereqPlacement": 2,
+                "entrant": {
+                  "id": 508,
+                  "name": "Joueur 8"
+                },
+                "standing": {
+                  "placement": 2,
+                  "stats": {
+                    "score": {
+                      "value": 0
+                    }
+                  }
+                }
+              },
+              {
+                "id": "2008-1",
+                "slotIndex": 1,
+                "prereqType": "set",
+                "prereqId": "2002",
+                "prereqPlacement": 2,
+                "entrant": {
+                  "id": 504,
+                  "name": "Joueur 4"
+                },
+                "standing": {
+                  "placement": 1,
+                  "stats": {
+                    "score": {
+                      "value": 2
+                    }
+                  }
+                }
+              }
+            ],
+            "games": [
+              {
+                "id": 3019,
+                "orderNum": 1,
+                "winnerId": 504,
+                "entrant1Score": 0,
+                "entrant2Score": 2,
+                "stage": {
+                  "id": 2,
+                  "name": "Carte Sud"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 4,
+                    "entrant": {
+                      "id": 508
+                    },
+                    "character": {
+                      "id": 4,
+                      "name": "Personnage Delta"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 4,
+                    "entrant": {
+                      "id": 504
+                    },
+                    "character": {
+                      "id": 4,
+                      "name": "Personnage Delta"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": 3020,
+                "orderNum": 2,
+                "winnerId": 504,
+                "entrant1Score": 1,
+                "entrant2Score": 2,
+                "stage": {
+                  "id": 3,
+                  "name": "Carte Est"
+                },
+                "selections": [
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 4,
+                    "entrant": {
+                      "id": 508
+                    },
+                    "character": {
+                      "id": 4,
+                      "name": "Personnage Delta"
+                    }
+                  },
+                  {
+                    "selectionType": "CHARACTER",
+                    "selectionValue": 4,
+                    "entrant": {
+                      "id": 504
+                    },
+                    "character": {
+                      "id": 4,
+                      "name": "Personnage Delta"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

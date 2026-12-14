@@ -1,0 +1,57 @@
+{
+  "data": {
+    "set": {
+      "id": 2102,
+      "round": 2,
+      "fullRoundText": "Round 2",
+      "state": 3,
+      "winnerId": 509,
+      "totalGames": 3,
+      "displayScore": "DQ",
+      "phaseGroup": {
+        "id": 1002
+      },
+      "slots": [
+        {
+          "id": "2102-0",
+          "slotIndex": 0,
+          "prereqType": "seed",
+          "prereqId": "609",
+          "prereqPlacement": null,
+          "entrant": {
+            "id": 509,
+            "name": "Joueur 9"
+          },
+          "standing": {
+            "placement": 1,
+            "stats": {
+              "score": {
+                "value": 0
+              }
+            }
+          }
+        },
+        {
+          "id": "2102-1",
+          "slotIndex": 1,
+          "prereqType": "seed",
+          "prereqId": "610",
+          "prereqPlacement": null,
+          "entrant": {
+            "id": 510,
+            "name": "Joueur 10"
+          },
+          "standing": {
+            "placement": 2,
+            "stats": {
+              "score": {
+                "value": -1
+              }
+            }
+          }
+        }
+      ],
+      "games": null
+    }
+  }
+}

@@ -2,9 +2,15 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
-/** Actions sensibles journalisées (cahier des charges : scores, litiges, Pick'em). */
+/** Actions sensibles journalisées (cahier des charges : scores, litiges, Pick'em ; tournois). */
 export const AUDIT_ACTIONS = [
+  "tournament.created",
+  "score.entered",
+  /** Match lancé par un administrateur : les pronostics sont fermés à partir de ce début. */
+  "match.started",
   "score.corrected",
+  /** Résultat remis à zéro par le recalcul (correction en amont) ; son événement est conservé. */
+  "result.invalidated",
   "dispute.decided",
   "pickem.created",
   "pickem.resolved",

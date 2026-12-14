@@ -189,6 +189,98 @@ export interface PredictionFeedResponse {
   matches: PredictionMatch[];
 }
 
+/** Pourquoi un match n'accepte pas (ou plus) de pronostic. */
+export type PredictionClosedReason = "participants_unknown" | "bye" | "status" | "started";
+
+/**
+ * Raison détaillée de l'état de verrouillage (`getPredictionLock` du moteur) :
+ * - `OUVERT` : pronostic accepté ;
+ * - `DEBUT_REEL` : `Match.startedAt` atteint ; `HEURE_PREVUE_ATTEINTE` : `Match.scheduledAt` atteint ;
+ * - `MATCH_EN_DIRECT`, `MATCH_EN_LITIGE`, `MATCH_TERMINE`, `MATCH_ANNULE_OU_FORFAIT` : statut ;
+ * - `PARTICIPANTS_INCONNUS` : un emplacement est vide ; `EXEMPT` : match qui ne se joue pas ;
+ * - `PHASE_COMMENCEE` : phase verrouillée (un de ses matchs a commencé ou sa date est atteinte).
+ */
+export type PredictionLockReason =
+  | "OUVERT"
+  | "DEBUT_REEL"
+  | "HEURE_PREVUE_ATTEINTE"
+  | "MATCH_TERMINE"
+  | "MATCH_ANNULE_OU_FORFAIT"
+  | "MATCH_EN_LITIGE"
+  | "MATCH_EN_DIRECT"
+  | "PARTICIPANTS_INCONNUS"
+  | "EXEMPT"
+  | "PHASE_COMMENCEE";
+
+/** Ouverture d'un match aux pronostics, décidée par le serveur sur son horloge. */
+export interface PredictionLock {
+  open: boolean;
+  /** Raison résumée (contrat de #52) ; null quand le match est ouvert. */
+  reason: PredictionClosedReason | null;
+  /** Début réel connu (ISO 8601, `Match.startedAt`) ; null s'il n'a pas encore commencé. */
+  locksAt: string | null;
+  /** Raison détaillée ; `OUVERT` quand le match est ouvert. */
+  code: PredictionLockReason;
+  /**
+   * Instant du verrouillage (ISO 8601) : le plus tôt de `startedAt` et `scheduledAt` ; null si
+   * aucune date n'est connue. Verrouillé dès que l'heure du serveur l'atteint.
+   */
+  lockAt: string | null;
+}
+
+/** Réponse de `GET /stages/:stageId/prediction-lock` : verrouillage d'une phase entière. */
+export interface StagePredictionLock {
+  stageId: string;
+  open: boolean;
+  /** `OUVERT` ou `PHASE_COMMENCEE`. */
+  reason: PredictionLockReason;
+  /** Début de la phase : le plus tôt des débuts réels et prévus de ses matchs (hors exempts). */
+  lockAt: string | null;
+  /** Heure du serveur (ISO 8601) au moment de la réponse. */
+  serverTime: string;
+}
+
+/** Réponse de `POST /matches/:id/start` : match lancé par un administrateur. */
+export interface MatchStartedResponse {
+  matchId: string;
+  status: MatchStatus;
+  /** Début réel (ISO 8601, horloge du serveur) : les pronostics sont fermés à partir d'ici. */
+  startedAt: string;
+}
+
+/**
+ * Mon pronostic sur un match en duel : réponse de `PUT` et `GET /matches/:id/prediction`.
+ * Sur-ensemble de `PredictionInput`.
+ */
+export interface MyPrediction extends PredictionInput {
+  matchId: string;
+  /** Points obtenus ; null tant que le match n'est pas résolu (jamais 0 par défaut). */
+  points: number | null;
+  createdAt: string;
+  updatedAt: string;
+  lock: PredictionLock;
+}
+
+/** Un de mes pronostics, avec le contexte du match (`GET /predictions/me`). */
+export interface MyPredictionEntry extends MyPrediction {
+  tournamentId: string;
+  stageId: string;
+  round: number;
+  number: number;
+  bestOf: number;
+  status: MatchStatus;
+  /** Participants par emplacement (null : à déterminer). */
+  participantIds: (string | null)[];
+  /** Date du match : début réel, sinon heure planifiée (ISO 8601). */
+  matchDate: string | null;
+}
+
+/** Réponse de `GET /predictions/me` : mes pronostics, triés par date du match. */
+export interface MyPredictionsResponse {
+  serverTime: string;
+  predictions: MyPredictionEntry[];
+}
+
 /** Cycle de vie d'une question Pick'em. */
 export type PickemStatus = "open" | "locked" | "resolved" | "cancelled";
 
@@ -262,6 +354,49 @@ export interface Badge {
   name: string;
   description: string;
   earnedAt: string;
+}
+
+/** Badge obtenu ou non, avec sa progression écrite (`GET /me/profile`). */
+export interface BadgeProgress extends Omit<Badge, "earnedAt"> {
+  /** null tant que le badge n'est pas obtenu. */
+  earnedAt: string | null;
+  /** Tournoi concerné (Meilleur pronostiqueur), sinon null. */
+  tournamentName: string | null;
+  progress: number;
+  target: number;
+}
+
+/** Statistiques de pronostiqueur, sur les pronostics résolus. */
+export interface PredictorStats {
+  points: number;
+  resolved: number;
+  correct: number;
+  bestStreak: number;
+  currentStreak: number;
+}
+
+/** Réponse de `GET /me/profile` : titre affiché, statistiques et tous les badges. */
+export interface UserProfile {
+  /** Badge obtenu choisi comme titre (`PUT /me/title`), null sans titre. */
+  title: BadgeProgress | null;
+  stats: PredictorStats;
+  badges: BadgeProgress[];
+  // TODO(backend): renvoyer rank et recentPredictions dans GET /me/profile (simulés côté web pour
+  // l'instant, voir apps/web/lib/api/profile-api.ts), puis les rendre obligatoires.
+  /** À venir côté API (classement général) : absent tant que l'API ne le fournit pas. */
+  rank?: { position: number; total: number } | null;
+  /** À venir côté API : derniers pronostics résolus, du plus récent au plus ancien. */
+  recentPredictions?: RecentPrediction[];
+}
+
+/** Pronostic résolu affiché sur le profil (« Derniers pronostics »). */
+export interface RecentPrediction {
+  matchId: string;
+  /** « Pixel Fury – Échec et Mat ». */
+  matchName: string;
+  /** Choix de l'utilisateur, score compris : « Pixel Fury 2 – 0 ». */
+  pick: string;
+  correct: boolean;
 }
 
 /** Emplacement d'un match de l'arbre. */
@@ -481,8 +616,11 @@ export interface StageStandings {
 export interface Participant {
   id: string;
   name: string;
-  /** Tête de série : 1 = la meilleure. */
-  seed: number;
+  /**
+   * Tête de série manuelle : 1 = la meilleure ; null sans seed manuel (le moteur
+   * place alors le participant après les têtes de série, dans l'ordre d'entrée).
+   */
+  seed: number | null;
 }
 
 /*
