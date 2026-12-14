@@ -28,44 +28,54 @@ erDiagram
 
 ## Dictionnaire des champs
 
-| Entité             | Champ                     | Sens                                                                                                   |
-| ------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------ |
-| User               | `role`                    | Enum `Role` : `ADMIN`, `PLAYER`, `SPECTATOR`                                                           |
-| StatDefinition     | `kind`, `choices`         | Enum `StatKind` : `CHOICE`, `NUMBER`, `PLAYER` ; `choices` liste les valeurs possibles                 |
-| Tournament         | `source`                  | Enum `Source` : `INTERNAL`, `FILE_IMPORT` ou `STARTGG`                                                 |
-| Tournament         | `externalId`              | Identifiant à la source de l'**événement** importé (start.gg : `Event.id`) ; un import = un événement  |
-| Tournament         | `sourceSlug`              | Chemin public à la source (`tournament/x/event/y`) : sert à calculer le lien vers la source            |
-| Tournament         | `location`                | Enum `LocationType` : `ONLINE`, `ONSITE`, `MIXED`                                                      |
-| Tournament         | `teamSizeMin`, `teamSize` | Titulaires minimum et taille maximale d'une équipe ; 1 et 1 en solo (`teamSizeMin ≤ teamSize`)         |
-| Tournament         | `maxSubs`, `capacity`     | Remplaçants maximum (0 en solo), nombre de places (équipes ou joueurs)                                 |
-| Tournament         | `description`, `rules`    | Présentation et règlement (texte libre, optionnels)                                                    |
-| Tournament         | `readOnly`                | Vrai pour un import : les résultats viennent de la source                                              |
-| TournamentTemplate | `name`                    | Nom du modèle, unique                                                                                  |
-| TournamentTemplate | `config`                  | Réglages d'un tournoi sans nom ni dates (lieu, visibilité, équipes, places, textes, étapes)            |
-| Stage              | `format`                  | Enum `StageFormat` : élimination simple ou double, poules, suisse, FFA                                 |
-| Stage              | `settings`                | BO par tour, barème de points, règles de départage, seeding ; import : `imported`, groupes, classement |
-| Stage              | `externalId`              | Identifiant de la phase à la source (import seulement)                                                 |
-| Team               | `checkedIn`               | Équipe présente au check-in                                                                            |
-| Team               | `externalId`              | Identifiant de l'inscrit à la source ; une équipe importée n'a **aucun** `TeamMember`                  |
-| TeamMember         | `isCaptain`, `isSub`      | Capitaine ; remplaçant                                                                                 |
-| Match              | `status`                  | Enum `MatchStatus` : `SCHEDULED`, `CALLED`, `LIVE`, `DISPUTED`, `DONE`, `FORFEIT`                      |
-| Match              | `scheduledAt`             | Début prévu : verrouille les pronostics s'il est atteint avant le début réel                           |
-| Match              | `startedAt`               | Début réel (`POST /matches/:id/start`), sur l'horloge du serveur : verrouille les pronostics           |
-| Match              | `slots`                   | Participants par emplacement (2 en duel, N en FFA)                                                     |
-| Match              | `externalId`              | Identifiant du match (set) à la source (import seulement)                                              |
-| MatchGame          | `result`, `stats`         | Résultat de la manche et statistiques relevées (JSON)                                                  |
-| ResultEvent        | `type`                    | Enum `ResultEventType` : `ENTERED`, `DECLARED`, `CONFIRMED`, `CORRECTED`, `IMPORTED`, `SYNCED`         |
-| ResultEvent        | `source`                  | Origine du résultat (enum `Source`)                                                                    |
-| ResultEvent        | `payload`                 | Résultat brut ; l'état courant est recalculé à partir de ces événements                                |
-| ResultEvent        | `actorId`                 | Auteur : l'administrateur qui a lancé l'import ; vide pour une synchro automatique (#57)               |
-| Prediction         | `winner`                  | Vainqueur pronostiqué : identifiant du participant (joueur ou équipe)                                  |
-| Prediction         | `score`, `points`         | Score « A-B » dans l'ordre des emplacements (optionnel) ; points vides tant que non résolu             |
-| PickemQuestion     | `template`                | Enum `PickemTemplate` : `MOST_PICKED`, `BEST_ON_STAT`, `TOTAL`, `RANKING`, `YES_NO`                    |
-| PickemQuestion     | `status`                  | Enum `PickemStatus` : `OPEN` (défaut), `LOCKED`, `RESOLVED`, `CANCELLED`                               |
-| PickemQuestion     | `closesAt`, `answer`      | Clôture des réponses ; réponse correcte, renseignée à la résolution                                    |
-| AuditLog           | `action`                  | `score.entered`, `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`…            |
-| AuditLog           | `actorId`                 | Auteur de l'action ; vide pour une action automatique (synchro start.gg)                               |
-| AuditLog           | `before`, `after`         | État avant et après la modification                                                                    |
+| Entité             | Champ                                                                 | Sens                                                                                                     |
+| ------------------ | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| User               | `role`                                                                | Enum `Role` : `ADMIN`, `PLAYER`, `SPECTATOR`                                                             |
+| StatDefinition     | `kind`, `choices`                                                     | Enum `StatKind` : `CHOICE`, `NUMBER`, `PLAYER` ; `choices` liste les valeurs possibles                   |
+| Tournament         | `source`                                                              | Enum `Source` : `INTERNAL`, `FILE_IMPORT` ou `STARTGG`                                                   |
+| Tournament         | `externalId`                                                          | Identifiant à la source de l'**événement** importé (start.gg : `Event.id`) ; un import = un événement    |
+| Tournament         | `sourceSlug`                                                          | Chemin public à la source (`tournament/x/event/y`) : sert à calculer le lien vers la source              |
+| Tournament         | `location`                                                            | Enum `LocationType` : `ONLINE`, `ONSITE`, `MIXED`                                                        |
+| Tournament         | `teamSizeMin`, `teamSize`                                             | Titulaires minimum et taille maximale d'une équipe ; 1 et 1 en solo (`teamSizeMin ≤ teamSize`)           |
+| Tournament         | `maxSubs`, `capacity`                                                 | Remplaçants maximum (0 en solo), nombre de places (équipes ou joueurs)                                   |
+| Tournament         | `description`, `rules`                                                | Présentation et règlement (texte libre, optionnels)                                                      |
+| Tournament         | `readOnly`                                                            | Vrai pour un import : les résultats viennent de la source                                                |
+| TournamentTemplate | `name`                                                                | Nom du modèle, unique                                                                                    |
+| TournamentTemplate | `config`                                                              | Réglages d'un tournoi sans nom ni dates (lieu, visibilité, équipes, places, textes, étapes)              |
+| Stage              | `format`                                                              | Enum `StageFormat` : élimination simple ou double, poules, suisse, FFA                                   |
+| Stage              | `settings`                                                            | BO par tour, barème de points, règles de départage, seeding ; import : `imported`, groupes, classement   |
+| Stage              | `externalId`                                                          | Identifiant de la phase à la source (import seulement)                                                   |
+| Team               | `checkedIn`                                                           | Équipe présente au check-in                                                                              |
+| Team               | `externalId`                                                          | Identifiant de l'inscrit à la source ; une équipe importée n'a **aucun** `TeamMember`                    |
+| Team               | `sourceRemovedAt`                                                     | Inscrit retiré à la source (synchronisation #57) : renommé « Participant retiré n »                      |
+| TeamMember         | `isCaptain`, `isSub`                                                  | Capitaine ; remplaçant                                                                                   |
+| Match              | `status`                                                              | Enum `MatchStatus` : `SCHEDULED`, `CALLED`, `LIVE`, `DISPUTED`, `DONE`, `FORFEIT`                        |
+| Match              | `scheduledAt`                                                         | Début prévu : verrouille les pronostics s'il est atteint avant le début réel                             |
+| Match              | `startedAt`                                                           | Début réel (`POST /matches/:id/start`), sur l'horloge du serveur : verrouille les pronostics             |
+| Match              | `slots`                                                               | Participants par emplacement (2 en duel, N en FFA)                                                       |
+| Match              | `externalId`                                                          | Identifiant du match (set) à la source (import seulement)                                                |
+| Match              | `sourceRemovedAt`                                                     | Set supprimé à la source mais conservé (pronostics ou historique) : fermé aux pronostics, sans résultat  |
+| TournamentSync     | `tournamentId`                                                        | Clé et clé étrangère (suppression en cascade avec le tournoi) : une ligne par tournoi synchronisé        |
+| TournamentSync     | `status`                                                              | Enum `SyncStatus` : `INACTIVE`, `RUNNING`, `WAITING_RETRY`, `PAUSED`, `TOKEN_REJECTED`, `FINISHED`       |
+| TournamentSync     | `enabled`, `forceWindow`                                              | Activée par l'admin ; fenêtre ignorée (dates de la source fausses)                                       |
+| TournamentSync     | `intervalSeconds`, `baseIntervalSeconds`, `nextRunAt`                 | Intervalle courant (adaptatif) et de base ; prochaine passe                                              |
+| TournamentSync     | `lastAttemptAt`, `lastSuccessAt`, `lastFullPassAt`, `lastManualRunAt` | Dates des passes                                                                                         |
+| TournamentSync     | `consecutiveFailures`, `circuitOpenedAt`, `lastErrorCode`             | Échecs, disjoncteur, dernier code (liste fermée, jamais un message de la source)                         |
+| TournamentSync     | `cursorUpdatedAfter`                                                  | Curseur des passes légères (sets modifiés depuis)                                                        |
+| TournamentSync     | compteurs, `warnings`                                                 | Requêtes, cache, âge de la copie périmée ; derniers avertissements (sans pseudo)                         |
+| MatchGame          | `result`, `stats`                                                     | Résultat de la manche et statistiques relevées (JSON)                                                    |
+| ResultEvent        | `type`                                                                | Enum `ResultEventType` : `ENTERED`, `DECLARED`, `CONFIRMED`, `CORRECTED`, `IMPORTED`, `SYNCED`, `VOIDED` |
+| ResultEvent        | `source`                                                              | Origine du résultat (enum `Source`)                                                                      |
+| ResultEvent        | `payload`                                                             | Résultat brut ; l'état courant est recalculé à partir de ces événements                                  |
+| ResultEvent        | `actorId`                                                             | Auteur : l'administrateur qui a lancé l'import ; vide pour une synchro automatique (#57)                 |
+| Prediction         | `winner`                                                              | Vainqueur pronostiqué : identifiant du participant (joueur ou équipe)                                    |
+| Prediction         | `score`, `points`                                                     | Score « A-B » dans l'ordre des emplacements (optionnel) ; points vides tant que non résolu               |
+| PickemQuestion     | `template`                                                            | Enum `PickemTemplate` : `MOST_PICKED`, `BEST_ON_STAT`, `TOTAL`, `RANKING`, `YES_NO`                      |
+| PickemQuestion     | `status`                                                              | Enum `PickemStatus` : `OPEN` (défaut), `LOCKED`, `RESOLVED`, `CANCELLED`                                 |
+| PickemQuestion     | `closesAt`, `answer`                                                  | Clôture des réponses ; réponse correcte, renseignée à la résolution                                      |
+| AuditLog           | `action`                                                              | `score.entered`, `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`…              |
+| AuditLog           | `actorId`                                                             | Auteur de l'action ; vide pour une action automatique (synchro start.gg)                                 |
+| AuditLog           | `before`, `after`                                                     | État avant et après la modification                                                                      |
 
 ## Contraintes et index
 
@@ -192,6 +202,7 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 ## Migrations
 
 - `20261214120000_import_external_ids` (#56) : `Tournament.sourceSlug` et `externalId` sur `Stage`, `Team` et `Match`, toutes facultatives (NULL pour un tournoi interne), avec leurs contraintes d'unicité. Aucune donnée existante n'est modifiée.
+- `20261215120000_startgg_sync` (#57) : table `TournamentSync` et enum `SyncStatus` ; valeur `VOIDED` de `ResultEventType` ; `sourceRemovedAt` facultatif sur `Team` et `Match`. Aucune donnée existante n'est modifiée. Voir [connectors/sync.md](connectors/sync.md).
 
 - Créer : `pnpm --filter @lislestart/api db:migrate --name <nom>`.
 - Données de démo : `pnpm --filter @lislestart/api db:seed`.
