@@ -13,14 +13,19 @@ import {
   type PredictionMatchResult,
   type PredictionScoringSettings,
 } from "@lislestart/engine";
-import { matchKey, type EliminationFormat, type StageResolution } from "./bracket";
-import type { StageSnapshot, StoredMatch, StoredMatchPrediction } from "./matches.repository";
+import { matchKey, type StageResolution } from "./bracket";
+import type {
+  StageFormatName,
+  StageSnapshot,
+  StoredMatch,
+  StoredMatchPrediction,
+} from "./matches.repository";
 
 /** Pronostics à réécrire, regroupés par nouvelle valeur de points (peu de requêtes). */
 export type PointsPlan = Map<number | null, string[]>;
 
 /** Nombre de tours du bracket des gagnants (k pour 2^k places). */
-function winnersRoundCount(format: EliminationFormat, resolution: StageResolution): number {
+function winnersRoundCount(format: StageFormatName, resolution: StageResolution): number {
   let k = 1;
   for (const m of resolution.resolved.matches.values()) {
     if (format === "single_elimination" || m.bracket === "winners") k = Math.max(k, m.round);
@@ -66,7 +71,7 @@ export function stageScoring(settings: Record<string, unknown>): PredictionScori
  */
 export function planPredictionPoints(
   stage: StageSnapshot,
-  format: EliminationFormat,
+  format: StageFormatName,
   resolution: StageResolution,
   predictions: readonly StoredMatchPrediction[],
 ): PointsPlan {

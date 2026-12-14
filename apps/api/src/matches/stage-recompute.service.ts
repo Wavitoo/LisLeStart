@@ -4,15 +4,18 @@ import { AuditService } from "../audit/audit.service";
 import {
   BracketMismatchError,
   invalidations,
+  isEliminationFormat,
   planStage,
   resolveFromEvents,
   type EliminationFormat,
   type InvalidationImpact,
   type StageResolution,
 } from "./bracket";
+import { isImportedStage, planImportedStage, resolveImportedStage } from "./imported-bracket";
 import {
   ConcurrentWriteError,
   type MatchesTransaction,
+  type StageFormatName,
   type StageSnapshot,
   type StoredResultEvent,
 } from "./matches.repository";
@@ -56,6 +59,18 @@ export function resolveStageHistory(
 }
 
 /**
+ * État de l'étape quelle que soit son origine : étape interne, l'arbre du moteur ; étape
+ * importée, la structure de la source (`imported-bracket.ts`, jamais régénérée). Pur.
+ */
+export function resolveAnyStage(stage: StageSnapshot, format: StageFormatName): StageResolution {
+  if (isImportedStage(stage)) return engineCall(() => resolveImportedStage(stage));
+  if (!isEliminationFormat(format)) {
+    throw new ConflictException("Format d'étape pas encore pris en charge par le recalcul.");
+  }
+  return resolveStageHistory(stage, format);
+}
+
+/**
  * Date du prochain événement de l'étape, à prendre sous le verrou : jamais avant le dernier
  * événement enregistré, pour que l'ordre chronologique suive l'ordre de passage sous le verrou
  * (le `now()` de PostgreSQL est l'heure du début de la transaction, avant l'attente du verrou).
@@ -87,7 +102,7 @@ export interface RecomputeOutcome {
 /**
  * Recalcul d'une étape depuis l'historique : l'UNIQUE chemin d'écriture de l'état dérivé
  * (statuts, emplacements, scores, manches, points des pronostics). Saisie, correction et recalcul manuel y passent ;
- * les synchronisations et imports à venir aussi.
+ * l'import start.gg aussi (#56), et la synchronisation à venir (#57).
  */
 @Injectable()
 export class StageRecomputeService {
@@ -102,14 +117,18 @@ export class StageRecomputeService {
   async recompute(
     tx: MatchesTransaction,
     stageId: string,
-    format: EliminationFormat,
+    format: StageFormatName,
     cause: RecomputeCause,
     startedAt?: { matchId: string; at: Date },
   ): Promise<RecomputeOutcome> {
     const stage = await tx.loadStage(stageId);
     if (!stage) throw new ConcurrentWriteError();
-    const resolution = resolveStageHistory(stage, format);
-    const updates = planStage(stage.matches, resolution);
+    // Étape importée : structure de la source, même historique, même écriture (ADR 0005)
+    const imported = isImportedStage(stage);
+    const resolution = resolveAnyStage(stage, format);
+    const updates = imported
+      ? planImportedStage(stage.matches, resolution)
+      : planStage(stage.matches, resolution);
     const invalidated = invalidations(stage.matches, resolution);
 
     for (const { match, status, slots, games } of updates) {
@@ -151,7 +170,7 @@ export class StageRecomputeService {
 
     const saved = await tx.loadStage(stageId);
     if (!saved) throw new ConcurrentWriteError();
-    const savedResolution = resolveStageHistory(saved, format);
+    const savedResolution = resolveAnyStage(saved, format);
     const changed = new Set(updates.map((u) => u.match.id));
 
     // Points des pronostics des matchs réécrits : résolus, recalculés ou remis à null

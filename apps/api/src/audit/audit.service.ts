@@ -15,6 +15,12 @@ export const AUDIT_ACTIONS = [
   "pickem.created",
   "pickem.resolved",
   "pickem.cancelled",
+  /** Import d'un événement depuis une source externe (#56) : comptes seulement, aucun pseudo. */
+  "tournament.imported",
+  /** Purge d'un tournoi importé (#56, conservation des données) : comptes seulement. */
+  "tournament.purged",
+  /** Pseudo d'un participant importé remplacé sur demande (#56) ; l'ancien nom n'est pas gardé. */
+  "participant.anonymized",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

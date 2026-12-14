@@ -328,7 +328,7 @@ function canonical(value: unknown): unknown {
   }
   return value;
 }
-const sameJson = (a: unknown, b: unknown) =>
+export const sameJson = (a: unknown, b: unknown) =>
   JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 export interface PlannedUpdate {

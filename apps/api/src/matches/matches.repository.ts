@@ -66,6 +66,8 @@ export interface StageSnapshot {
     gameId: string;
     source: "internal" | "file_import" | "startgg";
     readOnly: boolean;
+    /** Chemin public de l'événement à la source (tournoi importé), pour le lien d'origine. */
+    sourceSlug?: string | null;
   };
   /** Triés par tour puis numéro. */
   matches: StoredMatch[];
@@ -114,8 +116,9 @@ export interface MatchUpdate {
 export interface NewResultEvent {
   matchId: string;
   actorId: string;
-  type: "ENTERED" | "CORRECTED";
-  source: "INTERNAL";
+  /** IMPORTED : résultat lu à la source par un import (#56), toujours en ajout seul. */
+  type: "ENTERED" | "CORRECTED" | "IMPORTED";
+  source: "INTERNAL" | "STARTGG" | "FILE_IMPORT";
   /** Fixée par l'application sous le verrou d'étape : voir `nextEventDate`. */
   createdAt: Date;
   payload: Prisma.InputJsonValue;
@@ -228,7 +231,8 @@ const matchInclude = {
   games: { orderBy: { number: "asc" } },
 } as const satisfies Prisma.MatchInclude;
 
-type MatchRow = Prisma.MatchGetPayload<{ include: typeof matchInclude }>;
+/** Sans `externalId` : la forme de l'API ne dépend pas de l'origine du match. */
+type MatchRow = Omit<Prisma.MatchGetPayload<{ include: typeof matchInclude }>, "externalId">;
 
 /** Ligne Prisma → forme de l'API. Exportée pour les tests. */
 export function toStoredMatch(row: MatchRow): StoredMatch {
@@ -252,7 +256,9 @@ async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null>
   const stage = await db.stage.findUnique({
     where: { id: stageId },
     include: {
-      tournament: { select: { id: true, gameId: true, source: true, readOnly: true } },
+      tournament: {
+        select: { id: true, gameId: true, source: true, readOnly: true, sourceSlug: true },
+      },
       matches: { include: matchInclude, orderBy: [{ round: "asc" }, { number: "asc" }] },
     },
   });
@@ -272,6 +278,7 @@ async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null>
       gameId: stage.tournament.gameId,
       source: stage.tournament.source.toLowerCase() as StageSnapshot["tournament"]["source"],
       readOnly: stage.tournament.readOnly,
+      sourceSlug: stage.tournament.sourceSlug,
     },
     matches: stage.matches.map(toStoredMatch),
     events: events.map((e) => ({ ...e, payload: e.payload as unknown })),
