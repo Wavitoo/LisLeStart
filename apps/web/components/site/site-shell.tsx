@@ -4,7 +4,7 @@ import { AppShell, type NavSection } from "./app-shell";
 
 /*
  * Barre latérale publique (maquette web v2) : seules les pages livrées y figurent. Mes pronostics,
- * Groupes, Classements et Dashboard viendront avec leurs pages.
+ * Classements et Dashboard viendront avec leurs pages.
  */
 const BROWSE: NavSection = {
   title: "Parcourir",
@@ -16,7 +16,10 @@ const BROWSE: NavSection = {
 /** Pages liées au compte : affichées seulement une fois connecté. */
 const COMMUNITY: NavSection = {
   title: "Communauté",
-  items: [{ href: "/profil", label: "Badges et titres", icon: "medal" }],
+  items: [
+    { href: "/groupes", label: "Groupes", icon: "users" },
+    { href: "/profil", label: "Badges et titres", icon: "medal" },
+  ],
 };
 const ADMIN: NavSection = {
   title: "Organisation",

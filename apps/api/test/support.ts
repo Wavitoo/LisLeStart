@@ -1,4 +1,5 @@
 import type { Type } from "@nestjs/common";
+import type { FriendGroup } from "@lislestart/shared";
 import { FastifyAdapter, type NestFastifyApplication } from "@nestjs/platform-fastify";
 import { Test } from "@nestjs/testing";
 import { AppModule } from "../src/app.module";
@@ -19,6 +20,7 @@ import {
   type StoredFriendPrediction,
   type StoredMatch,
 } from "../src/predictions/predictions.repository";
+import { GroupsRepository, type MemberPoints } from "../src/groups/groups.repository";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { RealtimeAccess, type TournamentVisibility } from "../src/realtime/realtime.access";
 
@@ -190,6 +192,58 @@ export class MemoryPredictionsRepository extends PredictionsRepository {
   }
 }
 
+/** Groupes d'amis en mémoire ; les points de chaque utilisateur se fixent dans `points`. */
+export class MemoryGroupsRepository extends GroupsRepository {
+  readonly groups: { id: string; name: string; inviteCode: string; members: string[] }[] = [];
+  readonly names = new Map<string, string>();
+  readonly points = new Map<string, number>();
+
+  private view(g: MemoryGroupsRepository["groups"][number]): FriendGroup {
+    return { id: g.id, name: g.name, inviteCode: g.inviteCode, memberCount: g.members.length };
+  }
+
+  async create(ownerId: string, name: string, inviteCode: string) {
+    const group = { id: `group-${this.groups.length + 1}`, name, inviteCode, members: [ownerId] };
+    this.groups.push(group);
+    return this.view(group);
+  }
+
+  async findByCode(inviteCode: string) {
+    const g = this.groups.find((g) => g.inviteCode === inviteCode);
+    return g ? this.view(g) : null;
+  }
+
+  async findById(id: string) {
+    const g = this.groups.find((g) => g.id === id);
+    return g ? this.view(g) : null;
+  }
+
+  async addMember(groupId: string, userId: string) {
+    const g = this.groups.find((g) => g.id === groupId);
+    if (g && !g.members.includes(userId)) g.members.push(userId);
+  }
+
+  async isMember(groupId: string, userId: string) {
+    return this.groups.some((g) => g.id === groupId && g.members.includes(userId));
+  }
+
+  async groupsOf(userId: string) {
+    return this.groups
+      .filter((g) => g.members.includes(userId))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((g) => this.view(g));
+  }
+
+  async memberPoints(groupId: string): Promise<MemberPoints[]> {
+    const members = this.groups.find((g) => g.id === groupId)?.members ?? [];
+    return members.map((userId) => ({
+      userId,
+      displayName: this.names.get(userId) ?? userId,
+      points: this.points.get(userId) ?? 0,
+    }));
+  }
+}
+
 export const testConfig: AppConfig = {
   sessionSecret: "secret-de-test-uniquement-pas-un-vrai-secret",
   redisUrl: "redis://test.invalid:6379",
@@ -205,6 +259,7 @@ export interface TestApp {
   realtime: MemoryRealtimeAccess;
   badges: MemoryBadgesRepository;
   predictions: MemoryPredictionsRepository;
+  groups: MemoryGroupsRepository;
 }
 
 /** API complète (gardes, validation, cookies, Socket.IO) sans Redis ni PostgreSQL. */
@@ -220,6 +275,7 @@ export async function createTestApp(
   const realtime = new MemoryRealtimeAccess();
   const badges = new MemoryBadgesRepository();
   const predictions = new MemoryPredictionsRepository();
+  const groups = new MemoryGroupsRepository();
   const builder = Test.createTestingModule({ imports: [AppModule], controllers })
     .overrideProvider(APP_CONFIG)
     .useValue({ ...testConfig, ...config })
@@ -234,7 +290,9 @@ export async function createTestApp(
     .overrideProvider(BadgesRepository)
     .useValue(badges)
     .overrideProvider(PredictionsRepository)
-    .useValue(predictions);
+    .useValue(predictions)
+    .overrideProvider(GroupsRepository)
+    .useValue(groups);
   for (const [token, value] of overrides) builder.overrideProvider(token).useValue(value);
   const moduleRef = await builder.compile();
 
@@ -242,7 +300,7 @@ export async function createTestApp(
   await configureApp(app);
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
-  return { app, users, sessions, prisma, realtime, badges, predictions };
+  return { app, users, sessions, prisma, realtime, badges, predictions, groups };
 }
 
 /** Valeur du cookie de session posé par une réponse. */

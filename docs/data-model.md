@@ -195,4 +195,4 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 
 - Inscriptions (statut, check-in, champs personnalisés) : sprint 1.
 - Litiges : sprint 2.
-- Classements, création et invitation dans les groupes d'amis : sprint 4 (les tables `FriendGroup` et `FriendGroupMember` existent déjà, pour les pronostics des amis). Les badges sont calculés, sans table.
+- Classements général et par tournoi : sprint 4. Les groupes d'amis (`FriendGroup`, `FriendGroupMember`) se créent et se rejoignent par code d'invitation, avec leur classement privé (voir [web.md](web.md)). Les badges sont calculés, sans table.

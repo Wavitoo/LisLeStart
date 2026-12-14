@@ -8,6 +8,7 @@ import { BadgesModule } from "./badges/badges.module";
 import { ClockModule } from "./common/clock";
 import { APP_CONFIG, loadConfig } from "./config";
 import { GamesModule } from "./games/games.module";
+import { GroupsModule } from "./groups/groups.module";
 import { HealthController } from "./health/health.controller";
 import { MatchesModule } from "./matches/matches.module";
 import { PredictionsModule } from "./predictions/predictions.module";
@@ -43,6 +44,7 @@ class ConfigModule {}
     GamesModule,
     BadgesModule,
     PredictionsModule,
+    GroupsModule,
     TournamentsModule,
     MatchesModule,
   ],
