@@ -118,11 +118,19 @@ function isGame(value: unknown): value is ResultEventGame {
 }
 
 /** Raison pour laquelle le payload est incomplet, ou null s'il est valide. */
-function payloadProblem(payload: unknown): string | null {
+/**
+ * Types dont le résultat vient d'une source externe (import, synchronisation) : la source peut
+ * donner le vainqueur et le score sans détailler les manches (forfait, disqualification, set
+ * saisi sans manches). Pour eux seuls, `games` peut être vide.
+ */
+export const SOURCE_RESULT_EVENT_TYPES: readonly ResultEventType[] = ["IMPORTED", "SYNCED"];
+
+function payloadProblem(payload: unknown, type: ResultEventType): string | null {
   if (!isRecord(payload)) return "le payload n'est pas un objet";
   if (!isId(payload.winnerId)) return "« winnerId » manque";
   if (!isPair(payload.gamesWon, isCount)) return "« gamesWon » doit être deux entiers positifs";
-  if (!Array.isArray(payload.games) || payload.games.length === 0) {
+  if (!Array.isArray(payload.games)) return "« games » doit être une liste de manches";
+  if (payload.games.length === 0 && !SOURCE_RESULT_EVENT_TYPES.includes(type)) {
     return "« games » doit contenir au moins une manche";
   }
   if (!payload.games.every(isGame)) return "une manche est mal formée (scores, winnerSlot, stats)";
@@ -164,7 +172,7 @@ function validate(event: ResultEventInput, matchIds: ReadonlySet<string> | null)
     throw new ResultEventError("invalid_date", `${at} : date invalide.`, event.id);
   }
   if (event.type === "DECLARED") return; // forme vérifiée par la double confirmation (#44)
-  const problem = payloadProblem(event.payload);
+  const problem = payloadProblem(event.payload, event.type);
   if (problem) {
     throw new ResultEventError(
       "invalid_payload",

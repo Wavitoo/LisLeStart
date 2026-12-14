@@ -128,6 +128,16 @@ Un second appel renvoie 409 et ne modifie pas `startedAt`.
 
 Code : `packages/engine/src/prediction-lock.ts`, `apps/api/src/predictions/match-predictions.service.ts`, `apps/api/src/matches/match-start.*.ts`. Tests : `packages/engine/src/prediction-lock.test.ts`, `apps/api/test/prediction-lock.e2e.test.ts`, `prediction-lock.postgres.test.ts`, `prediction-writes.guard.test.ts`.
 
+### Matchs importés (#56)
+
+Un tournoi importé depuis start.gg est en **lecture seule**, mais on peut pronostiquer dessus ([guide des connecteurs](connectors/guide.md#comportement-dun-tournoi-importé)).
+
+- Même règle de verrouillage : `getPredictionLock` sur `startedAt` et `scheduledAt`, comparés à l'horloge du serveur. `scheduledAt` vient de l'heure prévue à la source (`Set.startAt`), `startedAt` de son heure de début réelle.
+- Un match **en cours, terminé ou forfait** à la source sans heure de début reçoit `startedAt` = l'heure du serveur à l'import : il est fermé aux pronostics. On ne peut donc jamais pronostiquer un résultat déjà connu.
+- Un match qui n'a pas commencé reste ouvert jusqu'à son heure prévue ou son début.
+- Les résultats importés deviennent des `ResultEvent` `IMPORTED`, et les points sont attribués par le **même recalcul** que pour une saisie interne. Pour ces événements seulement (`IMPORTED`, `SYNCED`), la liste des manches peut être vide : start.gg donne parfois le score sans détailler les manches.
+- **#57** ajoutera les nouveaux résultats et les corrections de la source comme événements `SYNCED`. Le recalcul mettra alors à jour les points, comme après une correction. Il devra aussi répercuter les suppressions de la source : un set supprimé invalide ses pronostics (points `null`).
+
 ### Attribution des points (recalcul)
 
 Les points ne sont pas écrits par une route à part : ils font partie de l'**état dérivé**, réécrit par l'unique chemin du recalcul (`StageRecomputeService.recompute`, [ADR 0005](adr/0005-recalcul-par-evenements.md)), dans la même transaction que la saisie ou la correction. Pour chaque match réécrit, `planPredictionPoints` (`apps/api/src/matches/prediction-points.ts`) calcule `Prediction.points` avec `scorePrediction` et le barème de l'étape (`Stage.settings.predictionScoring`, défaut sinon). Un match qui n'est plus résolu (résultat invalidé par une correction) remet ses points à `null` ; un pronostic jamais résolu garde `null`, jamais 0. Seuls les points qui changent sont écrits. Un barème invalide dans les réglages fait échouer la saisie (409) plutôt que d'appliquer le barème par défaut en silence.

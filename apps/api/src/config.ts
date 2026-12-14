@@ -53,3 +53,46 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 }
 
 export const APP_CONFIG = Symbol("APP_CONFIG");
+
+/**
+ * Jeton d'API d'un connecteur. La valeur est dans un champ privé : elle n'apparaît ni dans
+ * `JSON.stringify`, ni dans `console.log`, ni dans un message d'erreur. Seul le transport HTTP
+ * l'appelle avec `reveal()`, pour l'en-tête Authorization.
+ */
+export class SecretToken {
+  readonly #value: string;
+
+  constructor(value: string) {
+    this.#value = value;
+  }
+
+  reveal(): string {
+    return this.#value;
+  }
+
+  toString(): string {
+    return "[jeton masqué]";
+  }
+
+  toJSON(): string {
+    return "[jeton masqué]";
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")](): string {
+    return "[jeton masqué]";
+  }
+}
+
+/** Configuration du connecteur start.gg (issue #56), lue une seule fois au démarrage. */
+export interface StartggConfig {
+  /** null : jeton absent, le connecteur répond 503 et le reste de l'API fonctionne. */
+  token: SecretToken | null;
+}
+
+/** STARTGG_API_TOKEN : facultatif. Jamais journalisé ; un seul jeton pour tout le produit. */
+export function loadStartggConfig(env: NodeJS.ProcessEnv = process.env): StartggConfig {
+  const raw = env.STARTGG_API_TOKEN?.trim() ?? "";
+  return { token: raw === "" ? null : new SecretToken(raw) };
+}
+
+export const STARTGG_CONFIG = Symbol("STARTGG_CONFIG");

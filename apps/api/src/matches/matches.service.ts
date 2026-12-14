@@ -1,8 +1,10 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   computeMatchOutcome,
@@ -14,6 +16,8 @@ import {
 import type { AuthUser } from "@lislestart/shared";
 import type { FieldError } from "../app.setup";
 import { AuditService } from "../audit/audit.service";
+import { ConnectorRegistry } from "../connectors/connector.registry";
+import { sourceAttribution, type AttributionFields } from "../connectors/source-attribution";
 import {
   generateMatches,
   invalidations,
@@ -25,11 +29,13 @@ import {
   type InvalidationImpact,
   type ResolvedStage,
 } from "./bracket";
+import { isImportedStage, resolveImportedStage } from "./imported-bracket";
 import {
   ConcurrentWriteError,
   MatchesRepository,
   type MatchesTransaction,
   type ResultEventRecord,
+  type StageFormatName,
   type StageSnapshot,
   type StoredGame,
   type StoredMatch,
@@ -44,8 +50,11 @@ import {
   toJson,
 } from "./stage-recompute.service";
 
-/** Match tel que renvoyé par l'API : la ligne en base, enrichie de l'état calculé par le moteur. */
-export interface MatchView extends Omit<StoredMatch, "games"> {
+/**
+ * Match tel que renvoyé par l'API : la ligne en base, enrichie de l'état calculé par le moteur.
+ * Match importé : `source`, `sourceUrl` et `attribution` en plus (mention d'origine, #56).
+ */
+export interface MatchView extends Omit<StoredMatch, "games">, AttributionFields {
   bracket: "winners" | "losers" | "grand_final" | null;
   bracketRound: number;
   state: EngineState;
@@ -53,9 +62,10 @@ export interface MatchView extends Omit<StoredMatch, "games"> {
   games: StoredGame[];
 }
 
-export interface StageMatchesView {
+export interface StageMatchesView extends AttributionFields {
   stageId: string;
-  format: EliminationFormat;
+  /** Élimination ; une étape importée peut aussi être en poules ou en ronde suisse. */
+  format: StageFormatName;
   championId: string | null;
   matches: MatchView[];
 }
@@ -150,6 +160,10 @@ export class MatchesService {
     private readonly matches: MatchesRepository,
     private readonly audit: AuditService,
     private readonly recomputer: StageRecomputeService,
+    /** Absent dans les tests unitaires qui construisent le service à la main. */
+    @Optional()
+    @Inject(ConnectorRegistry)
+    private readonly connectors: ConnectorRegistry | null = null,
   ) {}
 
   async listStage(stageId: string): Promise<StageMatchesView> {
@@ -163,6 +177,10 @@ export class MatchesService {
     const stage = stageId ? await this.matches.findStage(stageId) : null;
     const match = stage?.matches.find((m) => m.id === matchId);
     if (!stage || !match) throw matchNotFound();
+    if (isImportedStage(stage)) {
+      const resolved = engineCall(() => resolveImportedStage(stage)).resolved;
+      return { ...toView(match, resolved), ...this.attribution(stage) };
+    }
     if (!isEliminationFormat(stage.format)) {
       return {
         ...match,
@@ -536,6 +554,18 @@ export class MatchesService {
   }
 
   private stageView(stage: StageSnapshot): StageMatchesView {
+    if (isImportedStage(stage)) {
+      // Étape importée : structure de la source (jamais régénérée), tous formats importés
+      const attribution = this.attribution(stage);
+      const resolved = engineCall(() => resolveImportedStage(stage)).resolved;
+      return {
+        stageId: stage.id,
+        format: stage.format,
+        championId: resolved.championId,
+        matches: stage.matches.map((m) => toView(m, resolved)),
+        ...attribution,
+      };
+    }
     const format = assertFormat(stage);
     if (stage.matches.length === 0) {
       return { stageId: stage.id, format, championId: null, matches: [] };
@@ -547,6 +577,11 @@ export class MatchesService {
       championId: resolved.championId,
       matches: stage.matches.map((m) => toView(m, resolved)),
     };
+  }
+
+  /** Mention d'origine d'une étape importée ; vide pour une étape interne. */
+  private attribution(stage: StageSnapshot): AttributionFields {
+    return sourceAttribution(stage.tournament.source, stage.tournament.sourceSlug, this.connectors);
   }
 }
 

@@ -20,5 +20,7 @@ import { StageRecomputeService } from "./stage-recompute.service";
     { provide: MatchStartRepository, useClass: PrismaMatchStartRepository },
     { provide: MatchesRepository, useClass: PrismaMatchesRepository },
   ],
+  // L'import de tournois (#56) passe par le même recalcul : l'unique chemin d'écriture
+  exports: [StageRecomputeService],
 })
 export class MatchesModule {}

@@ -1,4 +1,5 @@
 import { ApiProperty } from "@nestjs/swagger";
+import { AttributionDto } from "../../connectors/dto/connectors.dto";
 import { MATCH_STATUSES } from "../matches.repository";
 
 class MatchRefDto {
@@ -32,7 +33,8 @@ export class MatchGameDto {
   stats!: Record<string, string | number>;
 }
 
-export class MatchDto {
+/** Match ; importé : `source`, `sourceUrl` et `attribution` en plus (mention d'origine). */
+export class MatchDto extends AttributionDto {
   @ApiProperty() id!: string;
   @ApiProperty() stageId!: string;
   @ApiProperty({ description: "Unique sur l'étape (voir docs/tournament-formats.md)." })
@@ -67,9 +69,14 @@ export class MatchDto {
   @ApiProperty({ type: [MatchGameDto] }) games!: MatchGameDto[];
 }
 
-export class StageMatchesDto {
+/** Étape ; importée : `source`, `sourceUrl` et `attribution` en plus (mention d'origine). */
+export class StageMatchesDto extends AttributionDto {
   @ApiProperty() stageId!: string;
-  @ApiProperty({ enum: ["single_elimination", "double_elimination"] }) format!: string;
+  @ApiProperty({
+    enum: ["single_elimination", "double_elimination", "round_robin", "swiss"],
+    description: "Poules et ronde suisse : étapes importées seulement (structure de la source).",
+  })
+  format!: string;
   @ApiProperty({ type: String, nullable: true }) championId!: string | null;
   @ApiProperty({ type: [MatchDto], description: "Triés par tour puis numéro." })
   matches!: MatchDto[];

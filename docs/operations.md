@@ -50,9 +50,9 @@ Tant qu'ils sont absents, le job `deploy` affiche un avertissement sans échouer
 
 Secrets du dépôt (Settings › Secrets and variables › Actions) :
 
-| Secret              | Usage                             |
-| ------------------- | --------------------------------- |
-| `STARTGG_API_TOKEN` | Synchronisation start.gg en ligne |
+| Secret              | Usage                                                                  |
+| ------------------- | ---------------------------------------------------------------------- |
+| `STARTGG_API_TOKEN` | Recherche et import start.gg (sans lui : 503 sur ces routes seulement) |
 
 L'environnement `production` peut exiger une approbation manuelle avant déploiement (Settings › Environments › production › Required reviewers).
 

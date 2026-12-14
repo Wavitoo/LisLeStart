@@ -6,6 +6,7 @@ import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
 import { BadgesModule } from "./badges/badges.module";
 import { ClockModule } from "./common/clock";
+import { ConnectorRegistryModule, ConnectorsModule } from "./connectors/connectors.module";
 import { APP_CONFIG, loadConfig } from "./config";
 import { GamesModule } from "./games/games.module";
 import { GroupsModule } from "./groups/groups.module";
@@ -47,6 +48,8 @@ class ConfigModule {}
     GroupsModule,
     TournamentsModule,
     MatchesModule,
+    ConnectorRegistryModule,
+    ConnectorsModule,
   ],
   controllers: [HealthController],
   providers: [

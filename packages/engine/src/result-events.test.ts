@@ -108,6 +108,16 @@ describe("replayResultEvents", () => {
     expect(events).toEqual(before);
   });
 
+  it("résultat lu à la source (IMPORTED, SYNCED) : la liste des manches peut être vide", () => {
+    for (const type of ["IMPORTED", "SYNCED"] as const) {
+      const imported = { ...event("m1", type, 0, "a"), payload: { ...payload("a"), games: [] } };
+      expect(winners([imported])).toEqual({ m1: "a" });
+    }
+    // Une saisie interne garde la règle : au moins une manche
+    const entered = { ...event("m1", "ENTERED", 0, "a"), payload: { ...payload("a"), games: [] } };
+    expect(() => replayResultEvents([entered])).toThrow(/au moins une manche/);
+  });
+
   it("accepte un payload sans participants (événements antérieurs à #49)", () => {
     const legacy = { ...event("m1", "ENTERED", 0), payload: { ...payload("a") } };
     delete (legacy.payload as { participants?: unknown }).participants;

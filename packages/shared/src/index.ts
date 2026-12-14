@@ -16,6 +16,18 @@ export type StageFormat =
 /** Origine d'un tournoi ou d'un résultat. */
 export type Source = "internal" | "file_import" | "startgg";
 
+/**
+ * Mention d'origine d'un contenu importé (tournoi, phase, match, classement), ajoutée aux
+ * réponses de lecture pour que chaque écran l'affiche avec un lien vers la source (issue #56).
+ */
+export interface SourceAttribution {
+  source: Exclude<Source, "internal">;
+  /** Page publique de l'événement à la source ; null si elle n'est pas connue. */
+  sourceUrl: string | null;
+  /** Mention en français, par exemple « Données provenant de start.gg ». */
+  attribution: string;
+}
+
 /** Modèles de questions Pick'em. */
 export type PickemTemplate = "most_picked" | "best_on_stat" | "total" | "ranking" | "yes_no";
 

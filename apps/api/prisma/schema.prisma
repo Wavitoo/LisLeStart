@@ -119,7 +119,9 @@ model Tournament {
   gameId      String
   game        Game             @relation(fields: [gameId], references: [id])
   source      Source           @default(INTERNAL)
-  externalId  String? // identifiant start.gg pour un tournoi importé
+  externalId  String? // identifiant stable de l'événement à la source (start.gg : id numérique)
+  /// Chemin public de l'événement à la source (start.gg : « tournament/x/event/y »), pour le lien
+  sourceSlug  String?
   startsAt    DateTime
   endsAt      DateTime
   location    LocationType // ONLINE | ONSITE | MIXED
@@ -160,9 +162,12 @@ model Stage {
   order        Int
   format       StageFormat
   settings     Json // BO par tour, barème de points, départage, seeding
+  /// Identifiant de la phase à la source (tournoi importé) ; null pour une étape interne
+  externalId   String?
   matches      Match[]
 
   @@unique([tournamentId, order])
+  @@unique([tournamentId, externalId])
 }
 
 model Team {
@@ -172,8 +177,11 @@ model Team {
   name         String
   seed         Int?
   checkedIn    Boolean      @default(false)
+  /// Identifiant de l'inscrit à la source (tournoi importé) ; null pour une équipe interne
+  externalId   String?
   members      TeamMember[]
 
+  @@unique([tournamentId, externalId])
   @@index([tournamentId])
 }
 
@@ -200,11 +208,14 @@ model Match {
   scheduledAt DateTime?
   startedAt   DateTime? // verrouillage des pronostics sur cette date (horloge serveur)
   slots       Json // participants par emplacement (2 en duel, N en FFA)
+  /// Identifiant du set à la source (tournoi importé) ; null pour un match interne
+  externalId  String?
   games       MatchGame[]
   predictions Prediction[]
   events      ResultEvent[]
 
   @@unique([stageId, round, number])
+  @@unique([stageId, externalId])
 }
 
 /// Une manche d'un match, avec ses statistiques
