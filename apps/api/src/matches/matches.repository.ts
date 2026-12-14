@@ -121,6 +121,16 @@ export interface NewResultEvent {
   payload: Prisma.InputJsonValue;
 }
 
+/** Un pronostic match par match, tel que le recalcul en a besoin pour attribuer les points. */
+export interface StoredMatchPrediction {
+  id: string;
+  matchId: string;
+  winner: string;
+  /** « A-B » dans l'ordre des emplacements. */
+  score: string | null;
+  points: number | null;
+}
+
 /** Levée quand une écriture concurrente a déjà créé les matchs ou modifié un match. */
 export class ConcurrentWriteError extends Error {}
 
@@ -150,6 +160,10 @@ export interface MatchesTransaction {
   updateMatch(id: string, expectedStatus: MatchStatusName, update: MatchUpdate): Promise<boolean>;
   /** Ajout seul : renvoie l'identifiant de l'événement créé. */
   createResultEvent(event: NewResultEvent): Promise<string>;
+  /** Pronostics des matchs donnés (attribution des points par le recalcul). */
+  predictionsOf(matchIds: string[]): Promise<StoredMatchPrediction[]>;
+  /** Fixe les points de ces pronostics (null : match non résolu). */
+  setPredictionPoints(ids: string[], points: number | null): Promise<void>;
 }
 
 /** Accès aux matchs ; remplacé par un faux en mémoire dans les tests de bout en bout. */
@@ -276,6 +290,9 @@ const eventSelect = {
 
 const slotsJson = (slots: StoredSlot[]) => slots as unknown as Prisma.InputJsonValue;
 
+/** Pronostics mis à jour par requête lors de l'attribution des points. */
+const POINTS_BATCH = 5_000;
+
 /** Transaction Prisma interactive. Exportée pour les tests du dépôt. */
 export class PrismaMatchesTransaction implements MatchesTransaction {
   constructor(readonly db: Db) {}
@@ -365,6 +382,24 @@ export class PrismaMatchesTransaction implements MatchesTransaction {
   async createResultEvent(event: NewResultEvent): Promise<string> {
     const { id } = await this.db.resultEvent.create({ data: event, select: { id: true } });
     return id;
+  }
+
+  predictionsOf(matchIds: string[]): Promise<StoredMatchPrediction[]> {
+    if (matchIds.length === 0) return Promise.resolve([]);
+    return this.db.prediction.findMany({
+      where: { matchId: { in: matchIds } },
+      select: { id: true, matchId: true, winner: true, score: true, points: true },
+    });
+  }
+
+  async setPredictionPoints(ids: string[], points: number | null): Promise<void> {
+    // Par paquets : PostgreSQL limite le nombre de paramètres d'une requête
+    for (let i = 0; i < ids.length; i += POINTS_BATCH) {
+      await this.db.prediction.updateMany({
+        where: { id: { in: ids.slice(i, i + POINTS_BATCH) } },
+        data: { points },
+      });
+    }
   }
 }
 

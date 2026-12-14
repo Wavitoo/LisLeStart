@@ -14,6 +14,7 @@ import {
   type StageTeam,
   type StoredGame,
   type StoredMatch,
+  type StoredMatchPrediction,
   type StoredResultEvent,
 } from "../src/matches/matches.repository";
 import type { MemoryPrisma } from "./support";
@@ -23,6 +24,8 @@ interface MemoryTournament {
   gameId: string;
   source: StageSnapshot["tournament"]["source"];
   readOnly: boolean;
+  /** Public par défaut. */
+  isPublic?: boolean;
 }
 
 interface MemoryStage {
@@ -35,10 +38,18 @@ interface MemoryStage {
 
 export type MemoryResultEvent = StoredResultEvent;
 
+/** Une ligne `Prediction`. */
+export interface MemoryPrediction extends StoredMatchPrediction {
+  userId: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** Données modifiables par une transaction : copiées au début, gardées seulement si tout réussit. */
-interface Mutable {
+export interface Mutable {
   matches: StoredMatch[];
   events: MemoryResultEvent[];
+  predictions: MemoryPrediction[];
 }
 
 const byRound = (a: StoredMatch, b: StoredMatch) => a.round - b.round || a.number - b.number;
@@ -55,7 +66,7 @@ export class MemoryMatchesRepository extends MatchesRepository {
   readonly teams: (StageTeam & { tournamentId: string })[] = [];
   readonly members: { teamId: string; userId: string }[] = [];
   readonly statistics = new Map<string, StatDefinitionInput[]>();
-  state: Mutable = { matches: [], events: [] };
+  state: Mutable = { matches: [], events: [], predictions: [] };
   private next = 0;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -95,17 +106,35 @@ export class MemoryMatchesRepository extends MatchesRepository {
   }
 
   transaction<T>(fn: (tx: MatchesTransaction) => Promise<T>): Promise<T> {
-    const run = async () => {
-      const working: Mutable = structuredClone(this.state);
+    return this.serialize(async (working) => {
       const audit: Parameters<MemoryPrisma["auditLog"]["create"]>[0][] = [];
       const result = await fn(this.tx(working, audit));
+      return { result, commit: () => this.flushAudit(audit) };
+    });
+  }
+
+  /**
+   * Transaction générique sur une copie de l'état, gardée seulement si `fn` réussit. Toutes les
+   * transactions (saisies et pronostics) passent l'une après l'autre : plus strict que les
+   * verrous de PostgreSQL, testés à part dans les tests `*.postgres.test.ts`.
+   */
+  serialize<T>(
+    fn: (working: Mutable) => Promise<{ result: T; commit?: () => Promise<void> }>,
+  ): Promise<T> {
+    const run = async () => {
+      const working: Mutable = structuredClone(this.state);
+      const { result, commit } = await fn(working);
       this.state = working; // COMMIT
-      for (const entry of audit) await this.auditSink?.auditLog.create(entry);
+      await commit?.();
       return result;
     };
     const result = this.queue.then(run, run);
     this.queue = result.catch(() => undefined);
     return result;
+  }
+
+  private async flushAudit(audit: Parameters<MemoryPrisma["auditLog"]["create"]>[0][]) {
+    for (const entry of audit) await this.auditSink?.auditLog.create(entry);
   }
 
   private snapshot(state: Mutable, stageId: string): StageSnapshot | null {
@@ -177,6 +206,19 @@ export class MemoryMatchesRepository extends MatchesRepository {
         const id = this.id("event");
         state.events.push({ ...structuredClone(event), id });
         return id;
+      },
+      predictionsOf: async (matchIds: string[]) =>
+        state.predictions
+          .filter((p) => matchIds.includes(p.matchId))
+          .map(({ id, matchId, winner, score, points }) => ({
+            id,
+            matchId,
+            winner,
+            score,
+            points,
+          })),
+      setPredictionPoints: async (ids: string[], points: number | null) => {
+        for (const p of state.predictions) if (ids.includes(p.id)) p.points = points;
       },
     };
   }

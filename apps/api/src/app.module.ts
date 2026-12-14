@@ -5,6 +5,7 @@ import { AccessGuard } from "./auth/access";
 import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
 import { BadgesModule } from "./badges/badges.module";
+import { ClockModule } from "./common/clock";
 import { APP_CONFIG, loadConfig } from "./config";
 import { GamesModule } from "./games/games.module";
 import { HealthController } from "./health/health.controller";
@@ -32,6 +33,7 @@ class ConfigModule {}
 @Module({
   imports: [
     ConfigModule,
+    ClockModule,
     // Limite générale par IP ; les routes sensibles (connexion, inscription) ont la leur
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
     PrismaModule,
