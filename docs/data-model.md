@@ -46,7 +46,8 @@ erDiagram
 | Team               | `checkedIn`               | Équipe présente au check-in                                                                    |
 | TeamMember         | `isCaptain`, `isSub`      | Capitaine ; remplaçant                                                                         |
 | Match              | `status`                  | Enum `MatchStatus` : `SCHEDULED`, `CALLED`, `LIVE`, `DISPUTED`, `DONE`, `FORFEIT`              |
-| Match              | `startedAt`               | Début réel, sur l'horloge du serveur : verrouille les pronostics                               |
+| Match              | `scheduledAt`             | Début prévu : verrouille les pronostics s'il est atteint avant le début réel                   |
+| Match              | `startedAt`               | Début réel (`POST /matches/:id/start`), sur l'horloge du serveur : verrouille les pronostics   |
 | Match              | `slots`                   | Participants par emplacement (2 en duel, N en FFA)                                             |
 | MatchGame          | `result`, `stats`         | Résultat de la manche et statistiques relevées (JSON)                                          |
 | ResultEvent        | `type`                    | Enum `ResultEventType` : `ENTERED`, `DECLARED`, `CONFIRMED`, `CORRECTED`, `IMPORTED`, `SYNCED` |
@@ -181,7 +182,7 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 ## Décisions de conception
 
 - Les résultats sont stockés comme `ResultEvent` ; l'état est recalculé depuis cet historique (ADR 0005).
-- Le verrouillage des pronostics s'appuie sur `Match.startedAt`, comparé à l'horloge du serveur.
+- Le verrouillage des pronostics s'appuie sur le plus tôt de `Match.startedAt` et `Match.scheduledAt`, comparé à l'horloge du serveur (`getPredictionLock`, voir [predictions.md](predictions.md#verrouillage-des-pronostics-54)).
 - `AuditLog` est en ajout seul, garanti par un trigger PostgreSQL (`UPDATE`, `DELETE` et `TRUNCATE` refusés) ; supprimer un utilisateur qui a des entrées est refusé (`ON DELETE RESTRICT`). `ResultEvent` est en ajout seul côté application.
 
 ## Migrations

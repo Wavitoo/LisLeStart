@@ -46,12 +46,23 @@ export {
   isPredictionLocked,
   predictionAvailability,
   sharePercents,
+  toClosedReason,
   type AvailabilitySlot,
   type LockableMatch,
   type PredictableMatch,
   type PredictionAvailability,
   type PredictionClosedReason,
 } from "./predictions.js";
+export {
+  getPredictionLock,
+  PredictionLockError,
+  type PredictionLockErrorCode,
+  type PredictionLockInput,
+  type PredictionLockMatch,
+  type PredictionLockReason,
+  type PredictionLockSlot,
+  type PredictionLockState,
+} from "./prediction-lock.js";
 export {
   computeMatchOutcome,
   gamesToWin,

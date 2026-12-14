@@ -1,5 +1,9 @@
 import { Module } from "@nestjs/common";
-import { MatchPredictionController, MyPredictionsController } from "./match-predictions.controller";
+import {
+  MatchPredictionController,
+  MyPredictionsController,
+  StagePredictionLockController,
+} from "./match-predictions.controller";
 import {
   MatchPredictionsRepository,
   PrismaMatchPredictionsRepository,
@@ -10,7 +14,12 @@ import { PredictionsRepository, PrismaPredictionsRepository } from "./prediction
 import { PredictionsService } from "./predictions.service";
 
 @Module({
-  controllers: [PredictionsController, MatchPredictionController, MyPredictionsController],
+  controllers: [
+    PredictionsController,
+    MatchPredictionController,
+    MyPredictionsController,
+    StagePredictionLockController,
+  ],
   providers: [
     PredictionsService,
     { provide: PredictionsRepository, useClass: PrismaPredictionsRepository },

@@ -1,18 +1,23 @@
 import { Module } from "@nestjs/common";
+import { MatchStartController } from "./match-start.controller";
+import { MatchStartRepository, PrismaMatchStartRepository } from "./match-start.repository";
+import { MatchStartService } from "./match-start.service";
 import { MatchesController, StageMatchesController } from "./matches.controller";
 import { MatchesRepository, PrismaMatchesRepository } from "./matches.repository";
 import { MatchesService } from "./matches.service";
 import { StageRecomputeService } from "./stage-recompute.service";
 
 /**
- * Génération des matchs d'une étape, saisie et correction des résultats, historique et recalcul
- * (AuditService vient du module global).
+ * Génération des matchs d'une étape, lancement d'un match, saisie et correction des résultats,
+ * historique et recalcul (AuditService et Clock viennent des modules globaux).
  */
 @Module({
-  controllers: [StageMatchesController, MatchesController],
+  controllers: [StageMatchesController, MatchesController, MatchStartController],
   providers: [
     MatchesService,
     StageRecomputeService,
+    MatchStartService,
+    { provide: MatchStartRepository, useClass: PrismaMatchStartRepository },
     { provide: MatchesRepository, useClass: PrismaMatchesRepository },
   ],
 })

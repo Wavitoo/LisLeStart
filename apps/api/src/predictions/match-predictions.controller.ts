@@ -7,7 +7,12 @@ import {
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
-import type { AuthUser, MyPrediction, MyPredictionsResponse } from "@lislestart/shared";
+import type {
+  AuthUser,
+  MyPrediction,
+  MyPredictionsResponse,
+  StagePredictionLock,
+} from "@lislestart/shared";
 import { CurrentUser, SESSION_COOKIE } from "../auth/access";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import {
@@ -15,6 +20,7 @@ import {
   MyPredictionsDto,
   PredictionErrorDto,
   PredictionInputDto,
+  StagePredictionLockDto,
 } from "./dto/my-prediction.dto";
 import { MatchPredictionsService } from "./match-predictions.service";
 import {
@@ -38,7 +44,13 @@ const prediction = {
   points: null,
   createdAt: "2026-12-14T17:02:11.000Z",
   updatedAt: "2026-12-14T17:40:05.000Z",
-  lock: { open: true, reason: null, locksAt: "2026-12-14T18:30:00.000Z" },
+  lock: {
+    open: true,
+    reason: null,
+    locksAt: null,
+    code: "OUVERT",
+    lockAt: "2026-12-14T18:30:00.000Z",
+  },
 };
 
 /**
@@ -60,8 +72,11 @@ export class MatchPredictionController {
       "Un seul pronostic par utilisateur et par match : renvoyer le même corps ne change que " +
       "updatedAt, createdAt ne change jamais. Ouvert seulement si les deux participants sont " +
       "connus, si ce n'est pas un exempt, si le statut est scheduled ou called et si l'heure du " +
-      "serveur est strictement avant Match.startedAt (à l'instant exact : fermé). Le match est " +
-      "relu sous verrou dans la même transaction que l'écriture. Aucune heure du client n'est lue.",
+      "serveur est strictement avant le plus tôt de Match.startedAt et Match.scheduledAt (à " +
+      "l'instant exact : fermé). Le match est relu sous verrou de ligne dans la même transaction " +
+      "que l'écriture. Aucune heure du client n'est lue : un champ inconnu du corps (now, " +
+      "submittedAt…) est refusé, les en-têtes (Date, X-Request-Time…), paramètres de requête et " +
+      "cookies sont ignorés.",
   })
   @ApiBody({
     type: PredictionInputDto,
@@ -106,9 +121,16 @@ export class MatchPredictionController {
     status: 409,
     type: PredictionErrorDto,
     description:
-      "Match fermé aux pronostics : commencé (heure du serveur ≥ startedAt), en direct, en " +
-      "litige, terminé ou forfait, adversaire encore inconnu, ou exempt. Le message dit pourquoi.",
-    example: { statusCode: 409, message: "Pronostic fermé : le match a commencé." },
+      "Match fermé aux pronostics : commencé (heure du serveur ≥ le plus tôt de startedAt et " +
+      "scheduledAt), en direct, en litige, terminé ou forfait, adversaire encore inconnu, ou " +
+      "exempt. Le message dit pourquoi, code donne la raison détaillée. La ligne en base reste " +
+      "inchangée.",
+    example: {
+      statusCode: 409,
+      message: "Pronostic fermé : le match a commencé.",
+      code: "DEBUT_REEL",
+      lockAt: "2026-12-14T18:00:00.000Z",
+    },
   })
   save(
     @Param("id") id: string,
@@ -163,7 +185,13 @@ export class MyPredictionsController {
         {
           ...prediction,
           points: 20,
-          lock: { open: false, reason: "status", locksAt: "2026-12-14T16:00:00.000Z" },
+          lock: {
+            open: false,
+            reason: "status",
+            locksAt: "2026-12-14T16:00:00.000Z",
+            code: "MATCH_TERMINE",
+            lockAt: "2026-12-14T16:00:00.000Z",
+          },
           tournamentId: "clxtournoi1",
           stageId: "clxetape1",
           round: 2,
@@ -186,5 +214,62 @@ export class MyPredictionsController {
     @CurrentUser() user: AuthUser,
   ): Promise<MyPredictionsResponse> {
     return this.predictions.mine(user.id, query.tournamentId);
+  }
+}
+
+/**
+ * Verrouillage d'une phase entière (début au plus tôt de ses matchs), pour le pronostic d'arbre
+ * complet (#53). Calculé à chaque requête sur l'horloge du serveur.
+ */
+@ApiTags("pronostics")
+@ApiCookieAuth(SESSION_COOKIE)
+@ApiResponse(unauthorized)
+@Controller("stages")
+export class StagePredictionLockController {
+  constructor(private readonly predictions: MatchPredictionsService) {}
+
+  @Get(":stageId/prediction-lock")
+  @ApiOperation({
+    summary: "État de verrouillage des pronostics d'une phase",
+    description:
+      "La phase commence au plus tôt des startedAt et scheduledAt de ses matchs (exempts " +
+      "exclus) : fermée à cet instant (compris) sur l'horloge du serveur, ou dès qu'un de ses " +
+      "matchs est en direct, en litige, terminé ou forfait. Sans date ni match commencé : " +
+      "ouverte. Aucune heure du client n'est lue (paramètres de requête et en-têtes ignorés).",
+  })
+  @ApiResponse({
+    status: 200,
+    type: StagePredictionLockDto,
+    examples: {
+      ouverte: {
+        summary: "Phase pas encore commencée",
+        value: {
+          stageId: "clxetape1",
+          open: true,
+          reason: "OUVERT",
+          lockAt: "2026-12-14T18:30:00.000Z",
+          serverTime: "2026-12-14T18:00:00.000Z",
+        },
+      },
+      fermee: {
+        summary: "Phase commencée",
+        value: {
+          stageId: "clxetape1",
+          open: false,
+          reason: "PHASE_COMMENCEE",
+          lockAt: "2026-12-14T18:30:00.000Z",
+          serverTime: "2026-12-14T18:45:00.000Z",
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 404,
+    type: PredictionErrorDto,
+    description: "Phase introuvable, ou tournoi sur invitation.",
+    example: { statusCode: 404, message: "Phase introuvable." },
+  })
+  stageLock(@Param("stageId") stageId: string): Promise<StagePredictionLock> {
+    return this.predictions.stageLock(stageId);
   }
 }

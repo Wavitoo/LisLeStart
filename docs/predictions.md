@@ -2,10 +2,10 @@
 
 ## Pronostics
 
-| Mode            | Contenu                          | Verrouillage                          |
-| --------------- | -------------------------------- | ------------------------------------- |
-| Match par match | Vainqueur, score exact en option | Au début du match (`Match.startedAt`) |
-| Arbre complet   | Tous les vainqueurs d'une phase  | Au début de la phase                  |
+| Mode            | Contenu                          | Verrouillage                                            |
+| --------------- | -------------------------------- | ------------------------------------------------------- |
+| Match par match | Vainqueur, score exact en option | Au plus tôt de `Match.startedAt` et `Match.scheduledAt` |
+| Arbre complet   | Tous les vainqueurs d'une phase  | Au début de la phase (premier match)                    |
 
 Le verrouillage est vérifié par l'API sur l'horloge du serveur : un pronostic envoyé après le début est refusé, quel que soit l'affichage côté client.
 
@@ -15,24 +15,17 @@ Tout utilisateur connecté (administrateur, joueur ou spectateur) pronostique un
 
 **Score** : une paire de manches **dans l'ordre des emplacements** (`[2, 1]` : l'emplacement 0 gagne 2 manches à 1 ; `[0, 2]` : l'emplacement 1 gagne 2-0), stockée `"2-1"` (voir « Ce que contient un pronostic » plus bas). Elle doit être possible pour le BO (`parsePredictedScore`) et donner la victoire au vainqueur choisi. Absente ou `null` : pas de score. En BO1, `[1, 0]` ou `[0, 1]` est accepté mais ne rapporte pas de bonus.
 
-**Règle de verrouillage** : une seule fonction, `predictionAvailability` (`packages/engine/src/predictions.ts`), utilisée par l'API pour accepter un pronostic et pour afficher l'état d'un match. Un match est **ouvert** si et seulement si :
-
-1. ses deux participants sont connus (un match dont l'adversaire est à déterminer est refusé : pronostiquer d'avance tout l'arbre, c'est le mode « arbre complet », #53) ;
-2. ce n'est pas un exempt ;
-3. son statut est `scheduled` ou `called` (pas en direct, en litige, terminé ni forfait) ;
-4. `Match.startedAt` est vide, ou **strictement après** l'heure du serveur. À l'instant exact de `startedAt`, c'est verrouillé.
-
-L'heure vient de l'horloge du serveur (`Clock`, injectable dans l'API, fixée dans les tests). Le client n'envoie aucune heure : un champ inconnu dans le corps est refusé (400) et les en-têtes ne sont pas lus. Le match est **relu sous un verrou partagé** (`SELECT … FOR SHARE`) dans la même transaction que l'écriture, et l'heure est lue **après** ce verrou : un pronostic ne peut pas se glisser après une saisie de résultat. Les pronostics d'un même match ne s'attendent pas entre eux (verrou partagé) ; l'écriture est un upsert sur la clé unique (utilisateur, match), rejoué une fois si deux premiers pronostics arrivent en même temps.
-
-**Limite actuelle, levée par #54** : `Match.startedAt` n'est renseigné aujourd'hui qu'à la saisie du résultat, et aucune route ne passe encore un match en direct. Tant qu'un administrateur ne lance pas le match, il reste donc pronostiquable jusqu'à la saisie de son résultat. #54 ajoutera le verrouillage automatique (heure planifiée `scheduledAt`, lancement du match, verrouillage d'une phase) et ses cas limites, dans cette même fonction.
+**Règle de verrouillage** : voir « Verrouillage des pronostics (#54) » plus bas. En bref, un match est **ouvert** si ses deux participants sont connus, si ce n'est pas un exempt, si son statut est `scheduled` ou `called`, et si l'heure du serveur est **strictement avant** le plus tôt de `startedAt` et `scheduledAt`.
 
 **Tournoi importé** (start.gg, fichier, `readOnly`) : ses résultats viennent de la source, mais il est **pronostiquable** comme un tournoi interne. **Tournoi sur invitation** (`isPublic` faux) : 404, comme un match inexistant, pour ne rien divulguer (même règle que la répartition du public et le temps réel). **Visibilité** : chaque route ne lit et n'écrit que les pronostics de l'utilisateur de la session ; ceux des autres ne sont visibles qu'après verrouillage, par la répartition du public et les pronostics des amis.
 
-| Route                               | Rôle                                                                        | Codes                   |
-| ----------------------------------- | --------------------------------------------------------------------------- | ----------------------- |
-| `PUT /matches/:id/prediction`       | Crée ou remplace mon pronostic                                              | 200, 400, 401, 404, 409 |
-| `GET /matches/:id/prediction`       | Mon pronostic, avec l'état du match (ouvert ou non, raison, verrouillage)   | 200, 401, 404           |
-| `GET /predictions/me?tournamentId=` | Mes pronostics, triés par date du match (début réel, sinon heure planifiée) | 200, 400, 401           |
+| Route                                  | Rôle                                                                        | Codes                        |
+| -------------------------------------- | --------------------------------------------------------------------------- | ---------------------------- |
+| `PUT /matches/:id/prediction`          | Crée ou remplace mon pronostic                                              | 200, 400, 401, 404, 409      |
+| `GET /matches/:id/prediction`          | Mon pronostic, avec l'état du match (ouvert ou non, raison, verrouillage)   | 200, 401, 404                |
+| `GET /predictions/me?tournamentId=`    | Mes pronostics, triés par date du match (début réel, sinon heure planifiée) | 200, 400, 401                |
+| `GET /stages/:stageId/prediction-lock` | État de verrouillage d'une phase (#54)                                      | 200, 401, 404                |
+| `POST /matches/:id/start`              | Lance un match (administrateur, #54)                                        | 200, 400, 401, 403, 404, 409 |
 
 ```http
 PUT /matches/clxmatch1/prediction
@@ -46,7 +39,13 @@ PUT /matches/clxmatch1/prediction
   "points": null,
   "createdAt": "2026-12-14T17:02:11.000Z",
   "updatedAt": "2026-12-14T17:40:05.000Z",
-  "lock": { "open": true, "reason": null, "locksAt": "2026-12-14T18:30:00.000Z" }
+  "lock": {
+    "open": true,
+    "reason": null,
+    "locksAt": null,
+    "code": "OUVERT",
+    "lockAt": "2026-12-14T18:30:00.000Z"
+  }
 }
 ```
 
@@ -55,9 +54,79 @@ PUT /matches/clxmatch1/prediction
 | 400  | `winnerId` absent ou hors du match, score mal formé, impossible pour le BO ou qui fait gagner l'autre | `{ "field": "winnerId", "message": "Ce participant ne joue pas ce match." }` |
 | 401  | Pas de session                                                                                        | « Connecte-toi pour continuer. »                                             |
 | 404  | Match inconnu, tournoi sur invitation (ou, en `GET`, aucun pronostic de ma part)                      | « Match introuvable. »                                                       |
-| 409  | `lock.reason` : `started`, `status`, `participants_unknown`, `bye`                                    | « Pronostic fermé : le match a commencé. »                                   |
+| 409  | Fermé : `code` donne la raison détaillée (table plus bas), `lockAt` l'instant du verrouillage         | « Pronostic fermé : le match a commencé. »                                   |
 
 Renvoyer le même corps ne change que `updatedAt` ; `createdAt` ne change jamais. Code : `apps/api/src/predictions/match-predictions.*.ts`. Tests : `apps/api/test/match-predictions.e2e.test.ts` (dépôt en mémoire, horloge fixée) et `predictions.postgres.test.ts` (vrai PostgreSQL, concurrence).
+
+### Verrouillage des pronostics (#54)
+
+**Une seule règle.** `getPredictionLock` (`packages/engine/src/prediction-lock.ts`) est une fonction pure : elle reçoit le match (ou les matchs d'une phase) et l'heure du serveur `now`, et elle renvoie `{ open, reason, lockAt }`. Dans l'API, `lockOf()` (`match-predictions.service.ts`) est le **seul endroit** qui l'appelle pour un pronostic. Il sert à accepter une écriture et à afficher l'état d'un match. Les anciennes fonctions `predictionAvailability` et `isPredictionLocked` sont devenues de simples adaptateurs de cette règle.
+
+**Match.** Le pronostic se verrouille au **plus tôt** de `startedAt` (début réel) et de `scheduledAt` (début prévu), en ne gardant que les dates renseignées. Exemple : un match prévu à 18 h 00 et lancé en avance à 17 h 55 ferme à 17 h 55 ; un match prévu à 18 h 00 mais en retard ferme quand même à 18 h 00. À l'instant exact c'est **fermé** (`now >= lockAt`) ; une milliseconde avant c'est ouvert. Les raisons sont testées dans cet ordre :
+
+1. exempt ;
+2. participant inconnu ;
+3. statut : un match en direct, en litige, terminé ou forfait est fermé, même s'il n'a aucune date ;
+4. date atteinte.
+
+**Phase** (`GET /stages/:stageId/prediction-lock`, utilisé par l'arbre complet, #53). La phase commence au plus tôt de **toutes** les dates de ses matchs. Elle est fermée à cet instant, ou dès qu'un de ses matchs n'est plus planifié (en direct ou après), même sans date. Sans date et sans match commencé, elle est ouverte. Les **exempts sont ignorés**, leur date comme leur statut : un exempt est marqué « terminé » dès la génération de l'arbre, et sinon toute phase avec un exempt serait fermée d'avance.
+
+| `code` (détaillé)         | `reason` (#52)         | Cas                                                | Message du 409                                                     |
+| ------------------------- | ---------------------- | -------------------------------------------------- | ------------------------------------------------------------------ |
+| `OUVERT`                  | `null`                 | Pronostic accepté                                  | —                                                                  |
+| `DEBUT_REEL`              | `started`              | `startedAt` atteint (et c'est la date la plus tôt) | « Pronostic fermé : le match a commencé. »                         |
+| `HEURE_PREVUE_ATTEINTE`   | `started`              | `scheduledAt` atteint (match en retard compris)    | « Pronostic fermé : l'heure prévue du début du match est passée. » |
+| `MATCH_EN_DIRECT`         | `status`               | Statut `live`                                      | « Pronostic fermé : le match est en cours, en litige ou terminé. » |
+| `MATCH_EN_LITIGE`         | `status`               | Statut `disputed`                                  | idem                                                               |
+| `MATCH_TERMINE`           | `status`               | Statut `done`                                      | idem                                                               |
+| `MATCH_ANNULE_OU_FORFAIT` | `status`               | Statut `forfeit`                                   | idem                                                               |
+| `PARTICIPANTS_INCONNUS`   | `participants_unknown` | Un emplacement est vide                            | « Pronostic impossible : l'adversaire n'est pas encore connu… »    |
+| `EXEMPT`                  | `bye`                  | Le match ne se joue pas                            | « Pronostic impossible : ce match est un exempt… »                 |
+| `PHASE_COMMENCEE`         | —                      | Phase fermée (route de phase seulement)            | —                                                                  |
+
+L'objet `lock` des routes de #52 contient `open`, `reason` et `locksAt` (contrat de #52, inchangé : `locksAt` est le début réel `startedAt`), plus `code` (raison détaillée) et `lockAt` (instant du verrouillage, le plus tôt des deux dates). Le corps du 409 contient `message`, `code` et `lockAt`. Une entrée invalide (date invalide, portée inconnue) lève `PredictionLockError`, avec un message en français : c'est un bogue de l'appelant, jamais une décision « fermé ».
+
+**Horloge du serveur.** L'heure vient de `Clock` (`apps/api/src/common/clock.ts`), injectée : l'heure système en production, une heure fixée à la milliseconde dans les tests. La logique métier n'appelle jamais `new Date()` ni `Date.now()`, et le moteur ne lit aucune horloge. La règle ne compare que des instants (`getTime()`) : elle ne dépend ni du fuseau horaire du processus ni de l'heure d'été. C'est testé avec `TZ` à UTC, Europe/Paris et Pacific/Auckland, et autour des changements d'heure du 28/03/2027 et du 31/10/2027.
+
+**Aucune confiance dans le client.** L'heure ne vient **jamais** de la requête. Sont ignorés pour toute décision de temps :
+
+- les en-têtes `Date`, `X-Request-Time` et `X-Forwarded-*` ;
+- les paramètres de requête (`?time=`, `?now=`) ;
+- les cookies.
+
+Le corps de `PUT /matches/:id/prediction` et de `POST /matches/:id/start` est strict : un champ inconnu (`now`, `submittedAt`, `clientTime`, `timestamp`, `startedAt`…) est **refusé** (400, « Champ inconnu. ») et rien n'est écrit. Aucune de ces valeurs, passée, future ou invalide, n'ouvre un pronostic fermé ni ne ferme un pronostic ouvert. L'heure affichée par le client sert seulement à l'affichage. Les réponses renvoient `serverTime` pour que le client corrige un éventuel décalage.
+
+**Atomicité : transaction et verrou de ligne.**
+
+- **Pronostic** : une seule transaction relit le match sous verrou partagé (`SELECT … FOR SHARE`), puis lit l'heure du serveur **après** l'obtention du verrou, applique la règle et écrit (upsert). Les pronostics d'un même match ne s'attendent pas entre eux.
+- **Lancement** : `POST /matches/:id/start` verrouille l'étape puis le match en exclusif (`FOR UPDATE`), dans le même ordre que la saisie d'un résultat, ce qui évite tout interblocage. Il attend donc la fin des pronostics en cours, et les pronostics suivants attendent sa validation, puis relisent un match « en direct » et sont refusés.
+- **Invariant garanti** : aucun pronostic n'a un `updatedAt` postérieur ou égal au `startedAt` du match. Pour couvrir le cas où les deux tombent dans la même milliseconde, `startedAt` vaut `max(heure du serveur, dernier updatedAt du match + 1 ms)`.
+
+**Garde-fou structurel.** Le test `apps/api/test/prediction-writes.guard.test.ts` lit le code de l'API et échoue s'il trouve une écriture dans `Prediction` hors des deux chemins permis :
+
+- l'upsert du service de pronostics, sous la règle ;
+- la mise à jour des **points** par le recalcul.
+
+Il détecte les appels Prisma (`create`, `update`, `upsert`, `delete`…, accès par crochets compris) et le SQL brut, et il compte les appels exactement, si bien qu'un futur endpoint ne peut pas contourner le verrouillage sans le faire échouer. Un test plutôt qu'une règle ESLint : il tourne dans `pnpm test`, avec un auto-test qui prouve qu'un faux `prediction.update` est bien détecté.
+
+**Lancement d'un match.** `POST /matches/:id/start` est réservé aux administrateurs, avec un corps vide. La route passe le statut à `live`, renseigne `startedAt` avec l'horloge du serveur et écrit une entrée « match.started » au journal d'audit (acteur, avant, après), le tout dans une seule transaction. Réponses :
+
+- **409** si le match est déjà commencé, en litige ou terminé, s'il attend un participant, si c'est un exempt, ou s'il appartient à un tournoi importé en lecture seule ;
+- **404** si le match est inconnu ;
+- **401 / 403** sans session ou sans les droits.
+
+Un second appel renvoie 409 et ne modifie pas `startedAt`.
+
+**Pas de tâche planifiée.** Le verrouillage est **calculé à chaque requête** à partir de l'état du match et de l'heure du serveur. Aucun job (BullMQ ou autre) ne « ferme » les pronostics à l'heure dite. Il n'y a donc aucun état à rattraper après un redémarrage ou une panne de Redis, et un changement de `scheduledAt` prend effet immédiatement.
+
+**Limites connues.**
+
+- **Décalage d'horloge entre instances.** Chaque instance de l'API lit sa propre horloge système, synchronisée par NTP (écart habituel : quelques millisecondes). Avec plusieurs instances, deux requêtes à la même milliseconde peuvent être jugées un peu différemment aux bornes. Le lancement d'un match reste protégé par le verrou de ligne. Lire l'heure de PostgreSQL (`clock_timestamp()`) dans la transaction supprimerait ce décalage, mais il faudrait une horloge asynchrone et un aller-retour SQL de plus à chaque écriture, et les tests ne pourraient plus fixer l'heure. Ce n'est pas retenu tant que l'API tourne sur une seule instance (Render, ADR 0004).
+- La saisie d'un résultat (#35) date encore `startedAt` avec l'heure système directement, et non avec `Clock` : c'est la même horloge en production.
+- La répartition du public et les pronostics des amis jugent encore « verrouillé » sur `startedAt` et le statut seulement : un match fermé par `scheduledAt` n'y apparaît qu'à son lancement. Rien n'est révélé trop tôt.
+- Le test de concurrence sur un vrai PostgreSQL (`prediction-lock.postgres.test.ts`) est sauté sans `TEST_DATABASE_URL` : la CI n'a pas de service PostgreSQL.
+
+Code : `packages/engine/src/prediction-lock.ts`, `apps/api/src/predictions/match-predictions.service.ts`, `apps/api/src/matches/match-start.*.ts`. Tests : `packages/engine/src/prediction-lock.test.ts`, `apps/api/test/prediction-lock.e2e.test.ts`, `prediction-lock.postgres.test.ts`, `prediction-writes.guard.test.ts`.
 
 ### Attribution des points (recalcul)
 
@@ -82,7 +151,7 @@ L'onglet « Pronostiquer » de l'arbre d'un tournoi (élimination simple) propos
 
 ## Répartition du public et pronostics des amis
 
-Visibles **seulement après le verrouillage** du match, pour ne pas influencer les pronostics. La règle est appliquée par l'API (`isPredictionLocked` dans `packages/engine`, même règle que le mobile) : un match encore ouvert n'apparaît tout simplement pas dans les réponses.
+Visibles **seulement après le verrouillage** du match, pour ne pas influencer les pronostics. La règle est appliquée par l'API (`isPredictionLocked` dans `packages/engine`, adaptateur de `getPredictionLock` sur `startedAt` et le statut) : un match encore ouvert n'apparaît tout simplement pas dans les réponses.
 
 - `GET /tournaments/:id/predictions/crowd` (public) : pour chaque match verrouillé, le nombre de pronostics, la part de chaque participant (« 72 % voient Les Hiboux gagner ») et la répartition des scores exacts. Les pourcentages sont des entiers dont la somme fait 100 (`sharePercents`, méthode du plus fort reste). Les comptes sont agrégés par PostgreSQL (`groupBy`), ce qui tient avec des milliers de spectateurs sur un même match.
 - `GET /tournaments/:id/predictions/friends` (connecté) : mon pronostic et ceux des membres de mes groupes d'amis (`FriendGroup`), avec les noms de mes groupes.

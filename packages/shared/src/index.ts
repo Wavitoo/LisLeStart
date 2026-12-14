@@ -192,13 +192,60 @@ export interface PredictionFeedResponse {
 /** Pourquoi un match n'accepte pas (ou plus) de pronostic. */
 export type PredictionClosedReason = "participants_unknown" | "bye" | "status" | "started";
 
+/**
+ * Raison détaillée de l'état de verrouillage (`getPredictionLock` du moteur) :
+ * - `OUVERT` : pronostic accepté ;
+ * - `DEBUT_REEL` : `Match.startedAt` atteint ; `HEURE_PREVUE_ATTEINTE` : `Match.scheduledAt` atteint ;
+ * - `MATCH_EN_DIRECT`, `MATCH_EN_LITIGE`, `MATCH_TERMINE`, `MATCH_ANNULE_OU_FORFAIT` : statut ;
+ * - `PARTICIPANTS_INCONNUS` : un emplacement est vide ; `EXEMPT` : match qui ne se joue pas ;
+ * - `PHASE_COMMENCEE` : phase verrouillée (un de ses matchs a commencé ou sa date est atteinte).
+ */
+export type PredictionLockReason =
+  | "OUVERT"
+  | "DEBUT_REEL"
+  | "HEURE_PREVUE_ATTEINTE"
+  | "MATCH_TERMINE"
+  | "MATCH_ANNULE_OU_FORFAIT"
+  | "MATCH_EN_LITIGE"
+  | "MATCH_EN_DIRECT"
+  | "PARTICIPANTS_INCONNUS"
+  | "EXEMPT"
+  | "PHASE_COMMENCEE";
+
 /** Ouverture d'un match aux pronostics, décidée par le serveur sur son horloge. */
 export interface PredictionLock {
   open: boolean;
-  /** null quand le match est ouvert. */
+  /** Raison résumée (contrat de #52) ; null quand le match est ouvert. */
   reason: PredictionClosedReason | null;
-  /** Date de verrouillage connue (ISO 8601, `Match.startedAt`) ; null si pas encore fixée. */
+  /** Début réel connu (ISO 8601, `Match.startedAt`) ; null s'il n'a pas encore commencé. */
   locksAt: string | null;
+  /** Raison détaillée ; `OUVERT` quand le match est ouvert. */
+  code: PredictionLockReason;
+  /**
+   * Instant du verrouillage (ISO 8601) : le plus tôt de `startedAt` et `scheduledAt` ; null si
+   * aucune date n'est connue. Verrouillé dès que l'heure du serveur l'atteint.
+   */
+  lockAt: string | null;
+}
+
+/** Réponse de `GET /stages/:stageId/prediction-lock` : verrouillage d'une phase entière. */
+export interface StagePredictionLock {
+  stageId: string;
+  open: boolean;
+  /** `OUVERT` ou `PHASE_COMMENCEE`. */
+  reason: PredictionLockReason;
+  /** Début de la phase : le plus tôt des débuts réels et prévus de ses matchs (hors exempts). */
+  lockAt: string | null;
+  /** Heure du serveur (ISO 8601) au moment de la réponse. */
+  serverTime: string;
+}
+
+/** Réponse de `POST /matches/:id/start` : match lancé par un administrateur. */
+export interface MatchStartedResponse {
+  matchId: string;
+  status: MatchStatus;
+  /** Début réel (ISO 8601, horloge du serveur) : les pronostics sont fermés à partir d'ici. */
+  startedAt: string;
 }
 
 /**

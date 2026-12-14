@@ -56,6 +56,12 @@ export interface PredictionTransaction {
   upsert(write: PredictionWrite): Promise<StoredPrediction>;
 }
 
+/** Une phase vue par le verrouillage : visibilité du tournoi et matchs (exempts compris). */
+export interface PredictionTargetStage {
+  isPublic: boolean;
+  matches: Pick<PredictionTargetMatch, "status" | "scheduledAt" | "startedAt" | "slots">[];
+}
+
 /** Pronostic de l'utilisateur, avec son match. */
 export interface PredictionWithMatch {
   prediction: StoredPrediction;
@@ -65,6 +71,8 @@ export interface PredictionWithMatch {
 /** Accès aux pronostics de l'utilisateur ; remplacé par un faux en mémoire dans les tests. */
 export abstract class MatchPredictionsRepository {
   abstract match(matchId: string): Promise<PredictionTargetMatch | null>;
+  /** Une phase et ses matchs ; null si inconnue. */
+  abstract stage(stageId: string): Promise<PredictionTargetStage | null>;
   abstract prediction(userId: string, matchId: string): Promise<StoredPrediction | null>;
   /** Tous les pronostics de l'utilisateur, éventuellement d'un seul tournoi (non triés). */
   abstract mine(userId: string, tournamentId?: string): Promise<PredictionWithMatch[]>;
@@ -134,6 +142,26 @@ export class PrismaMatchPredictionsRepository extends MatchPredictionsRepository
 
   match(matchId: string): Promise<PredictionTargetMatch | null> {
     return findMatch(this.prisma, matchId);
+  }
+
+  async stage(stageId: string): Promise<PredictionTargetStage | null> {
+    const row = await this.prisma.stage.findUnique({
+      where: { id: stageId },
+      select: {
+        tournament: { select: { isPublic: true } },
+        matches: { select: { status: true, scheduledAt: true, startedAt: true, slots: true } },
+      },
+    });
+    if (!row) return null;
+    return {
+      isPublic: row.tournament.isPublic,
+      matches: row.matches.map((m) => ({
+        status: m.status.toLowerCase() as MatchStatusName,
+        scheduledAt: m.scheduledAt,
+        startedAt: m.startedAt,
+        slots: toStoredSlots(m.slots),
+      })),
+    };
   }
 
   prediction(userId: string, matchId: string): Promise<StoredPrediction | null> {
