@@ -11,6 +11,7 @@ export const RESULT_EVENT_TYPES = [
   "CORRECTED",
   "IMPORTED",
   "SYNCED",
+  "VOIDED",
 ] as const;
 export type ResultEventType = (typeof RESULT_EVENT_TYPES)[number];
 
@@ -125,6 +126,13 @@ function isGame(value: unknown): value is ResultEventGame {
  */
 export const SOURCE_RESULT_EVENT_TYPES: readonly ResultEventType[] = ["IMPORTED", "SYNCED"];
 
+/**
+ * Résultat retiré par la source (synchronisation start.gg, #57) : le set n'est plus terminé à la
+ * source. Ajouté à l'historique comme les autres (rien n'est effacé) ; s'il est le plus récent,
+ * le match n'a plus de résultat en vigueur. Seule la synchronisation l'écrit.
+ */
+export const VOIDING_RESULT_EVENT_TYPES: readonly ResultEventType[] = ["VOIDED"];
+
 function payloadProblem(payload: unknown, type: ResultEventType): string | null {
   if (!isRecord(payload)) return "le payload n'est pas un objet";
   if (!isId(payload.winnerId)) return "« winnerId » manque";
@@ -172,6 +180,20 @@ function validate(event: ResultEventInput, matchIds: ReadonlySet<string> | null)
     throw new ResultEventError("invalid_date", `${at} : date invalide.`, event.id);
   }
   if (event.type === "DECLARED") return; // forme vérifiée par la double confirmation (#44)
+  if (event.type === "VOIDED") {
+    // Aucun résultat : un objet, avec au plus un motif
+    if (
+      !isRecord(event.payload) ||
+      (event.payload.reason !== undefined && typeof event.payload.reason !== "string")
+    ) {
+      throw new ResultEventError(
+        "invalid_payload",
+        `${at} : retrait de résultat mal formé (objet attendu, « reason » facultatif).`,
+        event.id,
+      );
+    }
+    return;
+  }
   const problem = payloadProblem(event.payload, event.type);
   if (problem) {
     throw new ResultEventError(
@@ -194,8 +216,9 @@ export function compareResultEvents(
 
 /**
  * Résultat en vigueur de chaque match : le plus récent de ses événements effectifs
- * (ENTERED, CONFIRMED, CORRECTED, IMPORTED, SYNCED). Les DECLARED sont ignorés, les effectifs
- * plus anciens sont « remplacés ». @throws ResultEventError si un événement est invalide.
+ * (ENTERED, CONFIRMED, CORRECTED, IMPORTED, SYNCED), sauf si un VOIDED plus récent l'a retiré.
+ * Les DECLARED sont ignorés, les effectifs plus anciens sont « remplacés ».
+ * @throws ResultEventError si un événement est invalide.
  */
 export function replayResultEvents(
   events: readonly ResultEventInput[],
@@ -205,16 +228,26 @@ export function replayResultEvents(
   for (const event of events) validate(event, matchIds);
 
   const sorted = structuredClone([...events]).sort(compareResultEvents);
-  const latest = new Map<string, ValidResultEvent>();
+  // Dernier événement qui décide du match : un effectif, ou un retrait (VOIDED)
+  const deciding = new Map<string, ResultEventInput>();
   for (const event of sorted) {
+    if (
+      EFFECTIVE_RESULT_EVENT_TYPES.includes(event.type) ||
+      VOIDING_RESULT_EVENT_TYPES.includes(event.type)
+    ) {
+      deciding.set(event.matchId, event);
+    }
+  }
+  const latest = new Map<string, ValidResultEvent>();
+  for (const [matchId, event] of deciding) {
     if (EFFECTIVE_RESULT_EVENT_TYPES.includes(event.type)) {
-      latest.set(event.matchId, event as ValidResultEvent);
+      latest.set(matchId, event as ValidResultEvent);
     }
   }
 
   const ignored: IgnoredResultEvent[] = [];
   for (const event of sorted) {
-    const current = latest.get(event.matchId);
+    const current = deciding.get(event.matchId);
     if (event.type === "DECLARED") {
       ignored.push({
         eventId: event.id,
