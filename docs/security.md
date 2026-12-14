@@ -15,7 +15,7 @@ Synthèse dans [SECURITY.md](../SECURITY.md). Ce document détaille les choix et
 | A07 Authentification       | Sessions Redis révocables, cookie `HttpOnly` `SameSite`, 5 tentatives/min, pas de fixation de session          | Fait               |
 | A08 Intégrité              | Lockfile, CI obligatoire avant merge, secrets dans GitHub                                                      | Fait               |
 | A09 Journalisation         | Journal d'audit en ajout seul, logs sans données sensibles                                                     | Fait (trigger SQL) |
-| A10 SSRF                   | Connecteurs limités à des URL autorisées (start.gg)                                                            | À faire            |
+| A10 SSRF                   | Connecteurs limités à des URL autorisées (start.gg)                                                            | Fait (#56)         |
 
 ## Authentification et sessions
 
@@ -53,7 +53,7 @@ L'historique des résultats (`ResultEvent`, ADR 0005) est lui aussi en ajout seu
 ## Secrets
 
 - Jamais dans le dépôt ni dans l'historique : `.env` ignoré, Gitleaks en pre-commit et en CI.
-- Jeton start.gg : variable `STARTGG_API_TOKEN`, secret GitHub en CI (les tests utilisent des mocks).
+- Jeton start.gg : variable `STARTGG_API_TOKEN` uniquement, fournie par les secrets de l'hébergeur. Il n'est jamais journalisé ni renvoyé (`SecretToken`), et la CI n'en a pas besoin : les tests utilisent des mocks hors ligne. L'URL collée par un administrateur n'est jamais appelée : seul le chemin est extrait, et l'hôte doit être `start.gg` ou `www.start.gg`. Les requêtes partent toujours vers l'adresse fixe de l'API, sans suivre de redirection. Voir le [guide des connecteurs](connectors/guide.md#gestion-du-jeton).
 
 ## Dépendances : correctifs et exceptions
 
