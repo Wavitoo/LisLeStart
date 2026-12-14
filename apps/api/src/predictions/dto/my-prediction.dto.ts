@@ -5,6 +5,25 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 const CLOSED_REASONS = ["participants_unknown", "bye", "status", "started"];
 
+/** Raisons détaillées (`PredictionLockReason` de @lislestart/shared). */
+export const LOCK_REASONS = [
+  "OUVERT",
+  "DEBUT_REEL",
+  "HEURE_PREVUE_ATTEINTE",
+  "MATCH_TERMINE",
+  "MATCH_ANNULE_OU_FORFAIT",
+  "MATCH_EN_LITIGE",
+  "MATCH_EN_DIRECT",
+  "PARTICIPANTS_INCONNUS",
+  "EXEMPT",
+  "PHASE_COMMENCEE",
+];
+
+const LOCK_REASONS_DOC =
+  "OUVERT (accepté), DEBUT_REEL (startedAt atteint), HEURE_PREVUE_ATTEINTE (scheduledAt " +
+  "atteint), MATCH_EN_DIRECT, MATCH_EN_LITIGE, MATCH_TERMINE, MATCH_ANNULE_OU_FORFAIT (statut), " +
+  "PARTICIPANTS_INCONNUS (emplacement vide), EXEMPT, PHASE_COMMENCEE (phase verrouillée).";
+
 export class PredictionInputDto {
   @ApiProperty({
     example: "clxequipe1",
@@ -42,9 +61,47 @@ export class PredictionLockDto {
   @ApiProperty({
     nullable: true,
     example: "2026-12-14T18:30:00.000Z",
-    description: "Verrouillage connu (`Match.startedAt`, horloge du serveur).",
+    description:
+      "Début réel (`Match.startedAt`, horloge du serveur) ; null s'il n'a pas commencé. Pour " +
+      "l'instant du verrouillage, lire lockAt.",
   })
   locksAt!: string | null;
+
+  @ApiProperty({
+    enum: LOCK_REASONS,
+    example: "OUVERT",
+    description: `Raison détaillée : ${LOCK_REASONS_DOC}`,
+  })
+  code!: string;
+
+  @ApiProperty({
+    nullable: true,
+    example: "2026-12-14T18:30:00.000Z",
+    description:
+      "Instant du verrouillage : le plus tôt de startedAt et scheduledAt (horloge du serveur). " +
+      "Fermé dès que l'heure du serveur l'atteint (à l'instant exact compris) ; null sans date.",
+  })
+  lockAt!: string | null;
+}
+
+export class StagePredictionLockDto {
+  @ApiProperty({ example: "clxetape1" }) stageId!: string;
+  @ApiProperty({ description: "La phase accepte encore les pronostics." }) open!: boolean;
+
+  @ApiProperty({ enum: ["OUVERT", "PHASE_COMMENCEE"], example: "OUVERT" })
+  reason!: string;
+
+  @ApiProperty({
+    nullable: true,
+    example: "2026-12-14T18:30:00.000Z",
+    description:
+      "Début de la phase : le plus tôt des startedAt et scheduledAt de ses matchs (exempts " +
+      "exclus) ; null sans date. La phase est aussi fermée dès qu'un match est lancé.",
+  })
+  lockAt!: string | null;
+
+  @ApiProperty({ example: "2026-12-14T18:00:00.000Z", description: "Heure du serveur." })
+  serverTime!: string;
 }
 
 export class MyPredictionDto {
@@ -116,4 +173,18 @@ export class PredictionErrorDto {
     description: "400 seulement : une erreur par champ.",
   })
   errors?: { field: string; message: string }[];
+
+  @ApiPropertyOptional({
+    enum: LOCK_REASONS,
+    example: "DEBUT_REEL",
+    description: "409 d'un pronostic fermé seulement : raison détaillée.",
+  })
+  code?: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "2026-12-14T18:00:00.000Z",
+    description: "409 d'un pronostic fermé seulement : instant du verrouillage.",
+  })
+  lockAt?: string | null;
 }

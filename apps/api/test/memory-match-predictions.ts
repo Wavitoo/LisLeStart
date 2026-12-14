@@ -2,6 +2,7 @@ import type { StoredMatch } from "../src/matches/matches.repository";
 import {
   MatchPredictionsRepository,
   type PredictionTargetMatch,
+  type PredictionTargetStage,
   type PredictionTransaction,
   type PredictionWithMatch,
   type StoredPrediction,
@@ -49,6 +50,23 @@ export class MemoryMatchPredictionsRepository extends MatchPredictionsRepository
 
   async match(matchId: string): Promise<PredictionTargetMatch | null> {
     return this.target(this.base.state, matchId);
+  }
+
+  async stage(stageId: string): Promise<PredictionTargetStage | null> {
+    const stage = this.base.stages.get(stageId);
+    if (!stage) return null;
+    const tournament = this.base.tournaments.get(stage.tournamentId)!;
+    return structuredClone({
+      isPublic: tournament.isPublic ?? true,
+      matches: this.base.state.matches
+        .filter((m) => m.stageId === stageId)
+        .map(({ status, scheduledAt, startedAt, slots }) => ({
+          status,
+          scheduledAt,
+          startedAt,
+          slots,
+        })),
+    });
   }
 
   async prediction(userId: string, matchId: string): Promise<StoredPrediction | null> {

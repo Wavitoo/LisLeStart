@@ -6,6 +6,8 @@ import { PrismaService } from "../prisma/prisma.service";
 export const AUDIT_ACTIONS = [
   "tournament.created",
   "score.entered",
+  /** Match lancé par un administrateur : les pronostics sont fermés à partir de ce début. */
+  "match.started",
   "score.corrected",
   /** Résultat remis à zéro par le recalcul (correction en amont) ; son événement est conservé. */
   "result.invalidated",
