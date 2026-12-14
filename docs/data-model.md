@@ -53,8 +53,8 @@ erDiagram
 | ResultEvent        | `source`                  | Origine du résultat (enum `Source`)                                                            |
 | ResultEvent        | `payload`                 | Résultat brut ; l'état courant est recalculé à partir de ces événements                        |
 | ResultEvent        | `actorId`                 | Auteur de l'événement ; vide pour un import ou une synchro automatique                         |
-| Prediction         | `winner`                  | Vainqueur pronostiqué (identifiant de l'équipe — à confirmer)                                  |
-| Prediction         | `score`, `points`         | Score pronostiqué (optionnel) ; points attribués après résolution, vides avant                 |
+| Prediction         | `winner`                  | Vainqueur pronostiqué : identifiant du participant (joueur ou équipe)                          |
+| Prediction         | `score`, `points`         | Score « A-B » dans l'ordre des emplacements (optionnel) ; points vides tant que non résolu     |
 | PickemQuestion     | `template`                | Enum `PickemTemplate` : `MOST_PICKED`, `BEST_ON_STAT`, `TOTAL`, `RANKING`, `YES_NO`            |
 | PickemQuestion     | `status`                  | Enum `PickemStatus` : `OPEN` (défaut), `LOCKED`, `RESOLVED`, `CANCELLED`                       |
 | PickemQuestion     | `closesAt`, `answer`      | Clôture des réponses ; réponse correcte, renseignée à la résolution                            |
