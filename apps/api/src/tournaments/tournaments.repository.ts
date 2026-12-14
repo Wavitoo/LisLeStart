@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { PredictionMode } from "@lislestart/shared";
 import { Prisma, type LocationType, type StageFormat } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -14,6 +15,8 @@ export interface StoredStage {
   order: number;
   format: StageFormatName;
   settings: StageInput["settings"];
+  /** Mode de pronostic (#53) ; MATCH par défaut. */
+  predictionMode?: PredictionMode;
 }
 
 export interface StoredTournament extends Omit<TournamentSettings, "stages"> {
@@ -128,6 +131,7 @@ export function toStoredTournament(row: TournamentRow): StoredTournament {
       format: stage.format.toLowerCase() as StageFormatName,
       // Écrit par l'API après validation : on le relit tel quel
       settings: stage.settings as StageInput["settings"],
+      ...(stage.predictionMode ? { predictionMode: stage.predictionMode } : {}),
     })),
     createdAt: row.createdAt,
   };

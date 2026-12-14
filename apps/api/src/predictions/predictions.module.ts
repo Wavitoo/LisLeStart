@@ -1,5 +1,14 @@
 import { Module } from "@nestjs/common";
 import {
+  BracketPredictionController,
+  StagePredictionModeController,
+} from "./bracket-predictions.controller";
+import {
+  BracketPredictionsRepository,
+  PrismaBracketPredictionsRepository,
+} from "./bracket-predictions.repository";
+import { BracketPredictionsService } from "./bracket-predictions.service";
+import {
   MatchPredictionController,
   MyPredictionsController,
   StagePredictionLockController,
@@ -19,12 +28,16 @@ import { PredictionsService } from "./predictions.service";
     MatchPredictionController,
     MyPredictionsController,
     StagePredictionLockController,
+    StagePredictionModeController,
+    BracketPredictionController,
   ],
   providers: [
     PredictionsService,
     { provide: PredictionsRepository, useClass: PrismaPredictionsRepository },
     MatchPredictionsService,
     { provide: MatchPredictionsRepository, useClass: PrismaMatchPredictionsRepository },
+    BracketPredictionsService,
+    { provide: BracketPredictionsRepository, useClass: PrismaBracketPredictionsRepository },
   ],
 })
 export class PredictionsModule {}

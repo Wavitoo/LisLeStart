@@ -652,3 +652,7 @@ Réglages propres à chaque format :
 - Réglages : BO par tour, barème (victoire, nul, défaite, placement en FFA).
 - Départage : confrontation directe, différence de manches, Buchholz.
 - Qualification vers l'étape suivante (ex. 1er de A contre 2e de B).
+
+## Pronostic d'arbre complet
+
+Les deux formats à élimination se pronostiquent aussi en entier avant leur début (#53) : `simulateBracketPicks` rejoue les choix d'un utilisateur avec `applyResults` / `applyDoubleResults` (ou, pour un arbre importé, par les liens `from` / `fromResult`), et `scoreBracketPrediction` les note. Poules, ronde suisse et FFA n'ont pas d'arbre (`isBracketPredictable`). Règles et exemples : [predictions.md](predictions.md#pronostic-darbre-complet-53).

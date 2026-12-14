@@ -13,7 +13,7 @@ import {
   validateMatchGameStats,
   type ResultPayload,
 } from "@lislestart/engine";
-import type { AuthUser } from "@lislestart/shared";
+import type { AuthUser, PredictionMode } from "@lislestart/shared";
 import type { FieldError } from "../app.setup";
 import { AuditService } from "../audit/audit.service";
 import { ConnectorRegistry } from "../connectors/connector.registry";
@@ -64,6 +64,8 @@ export interface MatchView extends Omit<StoredMatch, "games">, AttributionFields
 
 export interface StageMatchesView extends AttributionFields {
   stageId: string;
+  /** Mode de pronostic de la phase (#53) ; toujours renseigné par la base. */
+  predictionMode?: PredictionMode;
   /** Élimination ; une étape importée peut aussi être en poules ou en ronde suisse. */
   format: StageFormatName;
   championId: string | null;
@@ -117,7 +119,14 @@ function assertEditable(stage: StageSnapshot): EliminationFormat {
   return assertFormat(stage);
 }
 
-function toView(match: StoredMatch, resolved: ResolvedStage): MatchView {
+/** Mode de pronostic de l'étape (#53) ; toujours présent en base (colonne avec défaut). */
+const modeField = (stage: StageSnapshot) =>
+  stage.predictionMode ? { predictionMode: stage.predictionMode } : {};
+
+function toView(
+  { sourceRemovedAt: _removed, ...match }: StoredMatch,
+  resolved: ResolvedStage,
+): MatchView {
   const engine = resolved.matches.get(matchKey(match));
   return {
     ...match,
@@ -560,6 +569,7 @@ export class MatchesService {
       const resolved = engineCall(() => resolveImportedStage(stage)).resolved;
       return {
         stageId: stage.id,
+        ...modeField(stage),
         format: stage.format,
         championId: resolved.championId,
         matches: stage.matches.map((m) => toView(m, resolved)),
@@ -568,11 +578,18 @@ export class MatchesService {
     }
     const format = assertFormat(stage);
     if (stage.matches.length === 0) {
-      return { stageId: stage.id, format, championId: null, matches: [] };
+      return {
+        stageId: stage.id,
+        ...modeField(stage),
+        format,
+        championId: null,
+        matches: [],
+      };
     }
     const resolved = resolveSnapshot(stage, format);
     return {
       stageId: stage.id,
+      ...modeField(stage),
       format,
       championId: resolved.championId,
       matches: stage.matches.map((m) => toView(m, resolved)),

@@ -76,6 +76,13 @@ enum ResultEventType {
   VOIDED
 }
 
+/// Mode de pronostic d'une phase (#53) : match par match, arbre complet ou les deux
+enum PredictionMode {
+  MATCH
+  BRACKET
+  BOTH
+}
+
 /// État de la synchronisation d'un tournoi importé (#57)
 enum SyncStatus {
   INACTIVE
@@ -87,21 +94,22 @@ enum SyncStatus {
 }
 
 model User {
-  id           String              @id @default(cuid())
-  email        String              @unique
-  displayName  String
-  passwordHash String
-  role         Role                @default(SPECTATOR)
+  id                 String              @id @default(cuid())
+  email              String              @unique
+  displayName        String
+  passwordHash       String
+  role               Role                @default(SPECTATOR)
   /// Badge obtenu affiché comme titre à côté du pseudo (identifiant calculé, voir src/badges)
-  titleBadgeId String?
-  createdAt    DateTime            @default(now())
-  memberships  TeamMember[]
-  predictions  Prediction[]
-  answers      PickemAnswer[]
-  auditEntries AuditLog[]
-  resultEvents ResultEvent[]
-  ownedGroups  FriendGroup[]
-  friendGroups FriendGroupMember[]
+  titleBadgeId       String?
+  createdAt          DateTime            @default(now())
+  memberships        TeamMember[]
+  predictions        Prediction[]
+  answers            PickemAnswer[]
+  auditEntries       AuditLog[]
+  resultEvents       ResultEvent[]
+  ownedGroups        FriendGroup[]
+  friendGroups       FriendGroupMember[]
+  bracketPredictions BracketPrediction[]
 }
 
 model Game {
@@ -169,15 +177,18 @@ model TournamentTemplate {
 }
 
 model Stage {
-  id           String      @id @default(cuid())
-  tournamentId String
-  tournament   Tournament  @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
-  order        Int
-  format       StageFormat
-  settings     Json // BO par tour, barème de points, départage, seeding
+  id                 String              @id @default(cuid())
+  tournamentId       String
+  tournament         Tournament          @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  order              Int
+  format             StageFormat
+  settings           Json // BO par tour, barème de points, départage, seeding
   /// Identifiant de la phase à la source (tournoi importé) ; null pour une étape interne
-  externalId   String?
-  matches      Match[]
+  externalId         String?
+  /// Pronostics acceptés sur la phase (#53) ; figé dès que la phase est verrouillée
+  predictionMode     PredictionMode      @default(MATCH)
+  matches            Match[]
+  bracketPredictions BracketPrediction[]
 
   @@unique([tournamentId, order])
   @@unique([tournamentId, externalId])
@@ -277,6 +288,26 @@ model Prediction {
 
   @@unique([userId, matchId])
   @@index([matchId])
+}
+
+/// Pronostic d'arbre complet d'un utilisateur sur une phase à élimination (#53)
+model BracketPrediction {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id])
+  stageId         String
+  stage           Stage    @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  /// Choix : identifiant du match (Match.id) → identifiant de l'équipe choisie (Team.id)
+  picks           Json
+  /// Somme des points ; null tant qu'aucun match choisi n'est résolu (état dérivé du recalcul)
+  points          Int?
+  /// Détail par choix : statut, tour effectif, valeur du match, points (état dérivé)
+  pointsBreakdown Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([userId, stageId])
+  @@index([stageId])
 }
 
 model PickemQuestion {

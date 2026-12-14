@@ -1,23 +1,27 @@
 import type { Metadata } from "next";
-import { Barlow_Condensed, JetBrains_Mono, Manrope } from "next/font/google";
+import localFont from "next/font/local";
 import type { ReactNode } from "react";
 import "./globals.css";
 
-// Polices auto-hébergées par Next au build : aucune requête vers Google depuis le navigateur.
-const display = Barlow_Condensed({
-  subsets: ["latin"],
+// Polices embarquées dans le dépôt (app/fonts) : le build ne dépend pas de Google Fonts
+// et le navigateur ne fait aucune requête externe.
+const display = localFont({
+  src: "./fonts/barlow-condensed-700-latin.woff2",
   weight: "700",
   variable: "--font-barlow-condensed",
+  display: "swap",
 });
-const sans = Manrope({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+const sans = localFont({
+  src: "./fonts/manrope-variable-latin.woff2",
+  weight: "200 800",
   variable: "--font-manrope",
+  display: "swap",
 });
-const mono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["500", "700"],
+const mono = localFont({
+  src: "./fonts/jetbrains-mono-variable-latin.woff2",
+  weight: "100 800",
   variable: "--font-jetbrains-mono",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
