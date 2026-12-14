@@ -189,6 +189,51 @@ export interface PredictionFeedResponse {
   matches: PredictionMatch[];
 }
 
+/** Pourquoi un match n'accepte pas (ou plus) de pronostic. */
+export type PredictionClosedReason = "participants_unknown" | "bye" | "status" | "started";
+
+/** Ouverture d'un match aux pronostics, décidée par le serveur sur son horloge. */
+export interface PredictionLock {
+  open: boolean;
+  /** null quand le match est ouvert. */
+  reason: PredictionClosedReason | null;
+  /** Date de verrouillage connue (ISO 8601, `Match.startedAt`) ; null si pas encore fixée. */
+  locksAt: string | null;
+}
+
+/**
+ * Mon pronostic sur un match en duel : réponse de `PUT` et `GET /matches/:id/prediction`.
+ * Sur-ensemble de `PredictionInput`.
+ */
+export interface MyPrediction extends PredictionInput {
+  matchId: string;
+  /** Points obtenus ; null tant que le match n'est pas résolu (jamais 0 par défaut). */
+  points: number | null;
+  createdAt: string;
+  updatedAt: string;
+  lock: PredictionLock;
+}
+
+/** Un de mes pronostics, avec le contexte du match (`GET /predictions/me`). */
+export interface MyPredictionEntry extends MyPrediction {
+  tournamentId: string;
+  stageId: string;
+  round: number;
+  number: number;
+  bestOf: number;
+  status: MatchStatus;
+  /** Participants par emplacement (null : à déterminer). */
+  participantIds: (string | null)[];
+  /** Date du match : début réel, sinon heure planifiée (ISO 8601). */
+  matchDate: string | null;
+}
+
+/** Réponse de `GET /predictions/me` : mes pronostics, triés par date du match. */
+export interface MyPredictionsResponse {
+  serverTime: string;
+  predictions: MyPredictionEntry[];
+}
+
 /** Cycle de vie d'une question Pick'em. */
 export type PickemStatus = "open" | "locked" | "resolved" | "cancelled";
 
