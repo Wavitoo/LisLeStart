@@ -16,6 +16,7 @@ import type {
   ImportedMatch,
   ImportedMatchGame,
   ImportedMatchStatus,
+  ImportedMatchUpdate,
   ImportedParticipant,
   ImportedStage,
   ImportedStageFormat,
@@ -38,7 +39,7 @@ const isRecord = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const malformed = (what: string) =>
-  new UpstreamError(`Réponse de start.gg inattendue (${what}) : import interrompu.`);
+  new UpstreamError(`Réponse de start.gg inattendue (${what}) : import interrompu.`, "malformed");
 
 /** Collecteur d'avertissements, sans doublon de code + message. */
 export class Warnings {
@@ -760,16 +761,7 @@ interface MatchContext {
 function buildMatch(set: RawSet, ctx: MatchContext): ImportedMatch {
   const { warnings } = ctx;
   const status = statusOf(set, warnings);
-  const raw: RawSlot[] = [0, 1].map(
-    (i) =>
-      set.slots[i] ?? {
-        prereqType: null,
-        prereqId: null,
-        prereqPlacement: null,
-        entrantId: null,
-        score: null,
-      },
-  );
+  const raw = rawSlots(set);
   if (set.slots.length > 2) {
     warnings.add(
       "slots_extra",
@@ -809,7 +801,57 @@ function buildMatch(set: RawSet, ctx: MatchContext): ImportedMatch {
     };
   }) as ImportedMatch["slots"];
 
-  const refs = slots.map((s) => s.participantRef);
+  const outcome = setOutcome(set, status, raw, [slots[0].participantRef, slots[1].participantRef], {
+    known,
+    warnings,
+    keepCharacter: ctx.keepCharacter,
+    keepMap: ctx.keepMap,
+  });
+
+  return {
+    externalId: set.id,
+    groupRef: ctx.group.id,
+    round: ctx.ref.round,
+    number: ctx.ref.number,
+    bracket: ctx.side,
+    bestOf: outcome.bestOf,
+    status,
+    scheduledAt: set.startAt,
+    startedAt: outcome.startedAt,
+    slots,
+    winnerRef: outcome.winnerRef,
+    gamesWon: outcome.gamesWon,
+    games: outcome.games,
+  };
+}
+
+interface OutcomeContext {
+  known: (id: string | null) => string | null;
+  warnings: Warnings;
+  keepCharacter: (value: string | null) => string | null;
+  keepMap: (value: string | null) => string | null;
+}
+
+interface SetOutcome {
+  bestOf: number;
+  startedAt: Date | null;
+  winnerRef: string | null;
+  gamesWon: [number, number] | null;
+  games: ImportedMatchGame[];
+}
+
+/**
+ * Résultat d'un set (manches, vainqueur, score, format) : partagé par l'import et la passe
+ * légère de la synchronisation (#57), pour qu'un set soit lu de la même façon par les deux.
+ */
+function setOutcome(
+  set: RawSet,
+  status: ImportedMatchStatus,
+  raw: RawSlot[],
+  refs: [string | null, string | null],
+  ctx: OutcomeContext,
+): SetOutcome {
+  const { known, warnings } = ctx;
   const slotOfEntrant = (id: string | null): 0 | 1 | null =>
     id === null ? null : refs[0] === id ? 0 : refs[1] === id ? 1 : null;
 
@@ -871,19 +913,56 @@ function buildMatch(set: RawSet, ctx: MatchContext): ImportedMatch {
         : 1;
 
   return {
-    externalId: set.id,
-    groupRef: ctx.group.id,
-    round: ctx.ref.round,
-    number: ctx.ref.number,
-    bracket: ctx.side,
     bestOf,
-    status,
-    scheduledAt: set.startAt,
     startedAt:
       set.startedAt ?? (status === "done" || status === "forfeit" ? set.completedAt : null),
-    slots,
     winnerRef,
     gamesWon: status === "done" || status === "forfeit" ? gamesWon : null,
     games: status === "done" ? games : [],
+  };
+}
+
+/** Emplacements bruts d'un set, complétés à deux. */
+function rawSlots(set: RawSet): RawSlot[] {
+  return [0, 1].map(
+    (i) =>
+      set.slots[i] ?? {
+        prereqType: null,
+        prereqId: null,
+        prereqPlacement: null,
+        entrantId: null,
+        score: null,
+      },
+  );
+}
+
+/**
+ * Passe légère de la synchronisation (#57) : un set modifié, lu sans la structure de sa phase.
+ * Les inscrits inconnus (`knownEntrants`) ne sont pas gardés : `unknownEntrant` le signale, et
+ * la synchronisation fait alors une passe complète (nouvel inscrit à la source).
+ */
+export function mapSetUpdate(
+  set: RawSet,
+  knownEntrants: ReadonlySet<string>,
+  warnings: Warnings,
+  keepCharacter: (value: string | null) => string | null,
+  keepMap: (value: string | null) => string | null,
+): ImportedMatchUpdate {
+  const status = statusOf(set, warnings);
+  const raw = rawSlots(set);
+  const known = (id: string | null) => (id !== null && knownEntrants.has(id) ? id : null);
+  const refs = raw.map((slot) => known(slot.entrantId)) as [string | null, string | null];
+  const unknownEntrant = raw.some(
+    (slot) => slot.entrantId !== null && known(slot.entrantId) === null,
+  );
+  const outcome = setOutcome(set, status, raw, refs, { known, warnings, keepCharacter, keepMap });
+  return {
+    externalId: set.id,
+    groupRef: set.groupId,
+    status,
+    scheduledAt: set.startAt,
+    participantRefs: refs,
+    unknownEntrant,
+    ...outcome,
   };
 }

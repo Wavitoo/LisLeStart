@@ -33,16 +33,16 @@ flowchart TB
 
 ## Composants
 
-| Composant   | Rôle                                                                                                 | Dossier                   |
-| ----------- | ---------------------------------------------------------------------------------------------------- | ------------------------- |
-| Moteur      | Logique pure : arbres, suisse, FFA, qualifications, départage, barèmes, résolution Pick'em, recalcul | `packages/engine`         |
-| API         | REST, validation, permissions, persistance                                                           | `apps/api`                |
-| Temps réel  | Rooms par tournoi et par match, diffusion des résultats et classements                               | `apps/api` (gateway)      |
-| Workers     | Jobs différés : synchro start.gg, verrouillage, recalcul en cascade, notifications                   | `apps/api`                |
-| Connecteurs | Traduisent une source externe vers le modèle de la plateforme                                        | `apps/api/src/connectors` |
-| Web         | Public, joueur, administration, dashboard plein écran                                                | `apps/web`                |
-| Mobile      | Suivi, pronostics, Pick'em, notifications                                                            | `apps/mobile`             |
-| Simulateur  | Joueurs, équipes, matchs et pronostics fictifs, en accéléré ou en temps réel                         | `apps/simulator`          |
+| Composant   | Rôle                                                                                                               | Dossier                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------- |
+| Moteur      | Logique pure : arbres, suisse, FFA, qualifications, départage, barèmes, résolution Pick'em, recalcul               | `packages/engine`             |
+| API         | REST, validation, permissions, persistance                                                                         | `apps/api`                    |
+| Temps réel  | Rooms par tournoi et par match, diffusion des résultats et classements                                             | `apps/api` (gateway)          |
+| Workers     | Jobs différés : synchro start.gg ([sync.md](connectors/sync.md)), verrouillage, recalcul en cascade, notifications | `apps/api/src/sync` (synchro) |
+| Connecteurs | Traduisent une source externe vers le modèle de la plateforme                                                      | `apps/api/src/connectors`     |
+| Web         | Public, joueur, administration, dashboard plein écran                                                              | `apps/web`                    |
+| Mobile      | Suivi, pronostics, Pick'em, notifications                                                                          | `apps/mobile`                 |
+| Simulateur  | Joueurs, équipes, matchs et pronostics fictifs, en accéléré ou en temps réel                                       | `apps/simulator`              |
 
 ## Choix de stack
 

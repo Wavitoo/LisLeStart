@@ -136,7 +136,8 @@ Un tournoi importé depuis start.gg est en **lecture seule**, mais on peut prono
 - Un match **en cours, terminé ou forfait** à la source sans heure de début reçoit `startedAt` = l'heure du serveur à l'import : il est fermé aux pronostics. On ne peut donc jamais pronostiquer un résultat déjà connu.
 - Un match qui n'a pas commencé reste ouvert jusqu'à son heure prévue ou son début.
 - Les résultats importés deviennent des `ResultEvent` `IMPORTED`, et les points sont attribués par le **même recalcul** que pour une saisie interne. Pour ces événements seulement (`IMPORTED`, `SYNCED`), la liste des manches peut être vide : start.gg donne parfois le score sans détailler les manches.
-- **#57** ajoutera les nouveaux résultats et les corrections de la source comme événements `SYNCED`. Le recalcul mettra alors à jour les points, comme après une correction. Il devra aussi répercuter les suppressions de la source : un set supprimé invalide ses pronostics (points `null`).
+- **Synchronisation (#57)** : les nouveaux résultats et les corrections de la source deviennent des événements `SYNCED`. Le recalcul met à jour les points, comme après une correction (#49). Un résultat retiré par la source (set repassé « en cours ») ou un set supprimé à la source alors qu'il a des pronostics donne un événement `VOIDED` : le match n'a plus de résultat, et les points de ses pronostics repassent à `null`. Un set supprimé est conservé s'il a des pronostics, fermé aux pronostics, et jamais supprimé en silence.
+- **Jamais rouvert** : un match commencé ne revient jamais « à venir », même si la source le dit. `startedAt` n'est jamais effacé, et un match commencé sans heure de début reçoit l'heure du serveur. Voir [connectors/sync.md](connectors/sync.md#règles-dapplication).
 
 ### Attribution des points (recalcul)
 

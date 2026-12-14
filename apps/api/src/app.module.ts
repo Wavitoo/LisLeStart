@@ -15,6 +15,8 @@ import { MatchesModule } from "./matches/matches.module";
 import { PredictionsModule } from "./predictions/predictions.module";
 import { PrismaModule } from "./prisma/prisma.service";
 import { RealtimeModule } from "./realtime/realtime.module";
+import { SyncInfraModule } from "./sync/sync-infra.module";
+import { SyncModule } from "./sync/sync.module";
 import { TournamentsModule } from "./tournaments/tournaments.module";
 
 /** Les gardes globales s'appliquent aussi à Socket.IO, où il n'y a ni IP ni en-têtes HTTP. */
@@ -48,8 +50,10 @@ class ConfigModule {}
     GroupsModule,
     TournamentsModule,
     MatchesModule,
+    SyncInfraModule,
     ConnectorRegistryModule,
     ConnectorsModule,
+    SyncModule,
   ],
   controllers: [HealthController],
   providers: [

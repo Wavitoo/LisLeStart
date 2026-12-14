@@ -14,11 +14,9 @@
  * - audit « tournament.imported » avec des comptes, sans aucun pseudo.
  */
 import { Injectable } from "@nestjs/common";
-import type { ResultPayload } from "@lislestart/engine";
 import type { AuthUser } from "@lislestart/shared";
 import { AuditService } from "../../audit/audit.service";
 import { Clock } from "../../common/clock";
-import type { MatchStatusName, StoredSlot } from "../../matches/matches.repository";
 import { StageRecomputeService, toJson } from "../../matches/stage-recompute.service";
 import {
   AlreadyImportedError,
@@ -31,7 +29,6 @@ import type {
   ConnectorPreview,
   ConnectorSearchPage,
   ConnectorWarning,
-  ImportedMatch,
   ImportedTournament,
   TournamentConnector,
 } from "../connector.types";
@@ -43,11 +40,11 @@ import {
 } from "../import.limits";
 import { sourceAttribution } from "../source-attribution";
 import { MAX_STAT_CHOICES, STAT_KEYS } from "../startgg/startgg.mapper";
+import { matchRow, resultPayload, stageSettings } from "./import.mapping";
 import {
   DuplicateImportError,
   ImportRepository,
   type ImportTransaction,
-  type NewImportedMatch,
 } from "./import.repository";
 
 export interface ImportCounts {
@@ -74,7 +71,6 @@ export interface ConnectorInfo {
   configured: boolean;
 }
 
-const STARTED: readonly MatchStatusName[] = ["live", "done", "forfeit"];
 const UNKNOWN_GAME = "Jeu non précisé";
 
 /** Exceptions de connecteur → réponses HTTP (400, 404, 409, 413, 502, 503). */
@@ -248,28 +244,7 @@ export class ImportService {
     };
     const lastOrder = Math.max(0, ...data.stages.map((s) => s.order));
     for (const stage of data.stages) {
-      const settings = {
-        imported: true,
-        name: stage.name,
-        winnersRoundCount: stage.winnersRoundCount,
-        bestOf: Math.max(1, ...stage.matches.map((m) => m.bestOf)),
-        groups: stage.groups.map((g) => ({
-          label: g.label,
-          teamIds: g.participantRefs.flatMap((ref) => teamOf(ref) ?? []),
-          matches: stage.matches
-            .filter((m) => m.groupRef === g.externalId)
-            .map((m) => ({ round: m.round, number: m.number })),
-        })),
-        // Classement final de l'événement, porté par la dernière phase
-        ...(stage.order === lastOrder && data.standings.length > 0
-          ? {
-              standings: data.standings.flatMap((s) => {
-                const teamId = teamOf(s.participantRef);
-                return teamId ? [{ teamId, placement: s.placement }] : [];
-              }),
-            }
-          : {}),
-      };
+      const settings = stageSettings(stage, data, lastOrder, teamOf);
       const stageId = await tx.createStage(tournamentId, {
         order: stage.order,
         format: stage.format,
@@ -279,12 +254,12 @@ export class ImportService {
       if (!(await tx.matches.lockStage(stageId))) throw new Error("Étape importée introuvable.");
       counts.stages += 1;
 
-      const rows = stage.matches.map((m) => this.matchRow(m, teamOf, now, warnings));
+      const rows = stage.matches.map((m) => matchRow(m, teamOf, now, warnings));
       const ids = await tx.createMatches(stageId, rows);
       counts.matches += rows.length;
 
       for (const m of stage.matches) {
-        const payload = this.resultPayload(m, teamOf, statsAllowed);
+        const payload = resultPayload(m, teamOf, statsAllowed);
         const matchId = ids.get(m.externalId);
         if (!payload || !matchId) continue;
         await tx.matches.createResultEvent({
@@ -333,68 +308,6 @@ export class ImportService {
       tx.db,
     );
     return result;
-  }
-
-  private matchRow(
-    m: ImportedMatch,
-    teamOf: (ref: string | null) => string | null,
-    now: Date,
-    warnings: ConnectorWarning[],
-  ): NewImportedMatch {
-    let status: MatchStatusName = m.status;
-    const finished = m.status === "done" || m.status === "forfeit";
-    if (finished && (teamOf(m.winnerRef) === null || m.gamesWon === null)) {
-      // Terminé sans résultat exploitable : reste fermé aux pronostics, sans résultat
-      status = "live";
-      warnings.push({
-        code: "result_missing",
-        message: "Set terminé sans résultat exploitable : importé comme « en cours ».",
-      });
-    }
-    const slots: StoredSlot[] = m.slots.map((s) => ({
-      participantId: teamOf(s.participantRef),
-      seed: s.seed,
-      isBye: s.isBye,
-      from: s.from,
-      fromResult: s.fromResult,
-      score: null,
-    }));
-    return {
-      externalId: m.externalId,
-      round: m.round,
-      number: m.number,
-      bestOf: m.bestOf,
-      status,
-      scheduledAt: m.scheduledAt,
-      // Règle de #54 : un match commencé ou terminé à la source n'est jamais ouvert aux
-      // pronostics ; sans date de début, l'heure du serveur fait foi
-      startedAt: STARTED.includes(status) ? (m.startedAt ?? now) : m.startedAt,
-      slots,
-    };
-  }
-
-  /** Résultat NORMALISÉ (liste blanche) d'un match terminé ; null s'il n'en a pas. */
-  private resultPayload(
-    m: ImportedMatch,
-    teamOf: (ref: string | null) => string | null,
-    statsAllowed: ReadonlySet<string>,
-  ): ResultPayload | null {
-    if (m.status !== "done" && m.status !== "forfeit") return null;
-    const winnerId = teamOf(m.winnerRef);
-    if (winnerId === null || m.gamesWon === null) return null;
-    const a = teamOf(m.slots[0].participantRef);
-    const b = teamOf(m.slots[1].participantRef);
-    return {
-      winnerId,
-      gamesWon: [m.gamesWon[0], m.gamesWon[1]],
-      games: m.games.map((g) => ({
-        number: g.number,
-        scores: [g.scores[0], g.scores[1]],
-        winnerSlot: g.winnerSlot,
-        stats: Object.fromEntries(Object.entries(g.stats).filter(([k]) => statsAllowed.has(k))),
-      })),
-      ...(a !== null && b !== null ? { participants: [a, b] as [string, string] } : {}),
-    };
   }
 }
 

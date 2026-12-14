@@ -80,6 +80,33 @@ export const STARTGG_QUERIES = {
     }
   }
 }`,
+  /**
+   * Synchronisation (#57), passe légère : seulement les sets créés ou modifiés depuis un instant
+   * (filtre public `SetFilters.updatedAfter`, de type liste de Timestamp, en secondes). Mêmes
+   * champs que `EventSets` : aucune donnée de plus.
+   */
+  EventSetsUpdatedSince: `query EventSetsUpdatedSince($eventId: ID!, $updatedAfter: [Timestamp], $page: Int!, $perPage: Int!) {
+  event(id: $eventId) {
+    id
+    sets(page: $page, perPage: $perPage, sortType: STANDARD, filters: { updatedAfter: $updatedAfter }) {
+      pageInfo { total totalPages page perPage }
+      nodes {
+        id round state winnerId totalGames startAt startedAt completedAt
+        phaseGroup { id }
+        slots {
+          slotIndex prereqType prereqId prereqPlacement
+          entrant { id }
+          standing { stats { score { value } } }
+        }
+        games {
+          orderNum winnerId entrant1Score entrant2Score
+          stage { name }
+          selections { selectionType entrant { id } character { name } }
+        }
+      }
+    }
+  }
+}`,
   EventStandings: `query EventStandings($eventId: ID!, $page: Int!, $perPage: Int!) {
   event(id: $eventId) {
     id

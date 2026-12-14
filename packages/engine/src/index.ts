@@ -108,6 +108,7 @@ export {
   replayResultEvents,
   RESULT_EVENT_TYPES,
   ResultEventError,
+  VOIDING_RESULT_EVENT_TYPES,
   type EffectiveResult,
   type IgnoredResultEvent,
   type ReplayOutcome,

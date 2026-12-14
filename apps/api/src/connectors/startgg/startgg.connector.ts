@@ -15,10 +15,12 @@ import {
 import type {
   ConnectorPreview,
   ConnectorSearchPage,
+  ConnectorUpdates,
   FetchEventOptions,
   ImportedTournament,
   TournamentConnector,
 } from "../connector.types";
+import type { RequestContext } from "../request-context";
 import {
   DEFAULT_IMPORT_LIMITS,
   SEARCH_PAGE_SIZE,
@@ -34,8 +36,10 @@ import {
   mapPhases,
   mapSearch,
   mapSet,
+  mapSetUpdate,
   mapStandings,
   mapTournament,
+  MAX_STAT_CHOICES,
   Warnings,
   type RawEvent,
   type RawGroup,
@@ -165,6 +169,7 @@ export class StartggConnector implements TournamentConnector {
     reference: string,
     options: FetchEventOptions = {},
   ): Promise<ImportedTournament> {
+    const context = options.context;
     const ref = parseStartggReference(reference);
     if (ref.eventSlug === null) {
       throw new InvalidReferenceError(
@@ -172,7 +177,7 @@ export class StartggConnector implements TournamentConnector {
       );
     }
     const client = this.api();
-    const tournament = await this.tournament(ref.tournamentSlug);
+    const tournament = await this.tournament(ref.tournamentSlug, context);
     const event = this.findEvent(tournament, ref.eventSlug);
     await options.onIdentified?.(event.id);
     if (event.numEntrants !== null && event.numEntrants > this.limits.maxParticipants) {
@@ -182,7 +187,7 @@ export class StartggConnector implements TournamentConnector {
     }
     const eventId = numericId(event.id);
 
-    const phasesData = mapPhases(await client.query("EventPhases", { eventId }));
+    const phasesData = mapPhases(await client.query("EventPhases", { eventId }, context));
     if (!phasesData) throw new SourceNotFoundError("Événement introuvable sur start.gg.");
     if (phasesData.setCount !== null && phasesData.setCount > this.limits.maxMatches) {
       throw new ImportTooLargeError(
@@ -199,6 +204,8 @@ export class StartggConnector implements TournamentConnector {
         { phaseId: numericId(phase.id) },
         "phaseGroups",
         (data) => (isRecord(data.phase) ? data.phase.phaseGroups : null),
+        undefined,
+        context,
       );
       groupsByPhase.set(phase.id, mapGroups(nodes));
     }
@@ -219,15 +226,23 @@ export class StartggConnector implements TournamentConnector {
             );
           }
         },
+        context,
       ),
       warnings,
     );
     const sets = (
-      await client.paginate("EventSets", { eventId }, "sets", eventConnection("sets"), (total) => {
-        if (total > this.limits.maxMatches) {
-          throw new ImportTooLargeError(tooLargeMessage("sets", total, this.limits.maxMatches));
-        }
-      })
+      await client.paginate(
+        "EventSets",
+        { eventId },
+        "sets",
+        eventConnection("sets"),
+        (total) => {
+          if (total > this.limits.maxMatches) {
+            throw new ImportTooLargeError(tooLargeMessage("sets", total, this.limits.maxMatches));
+          }
+        },
+        context,
+      )
     ).map(mapSet);
     const standings = mapStandings(
       await client.paginate(
@@ -235,6 +250,8 @@ export class StartggConnector implements TournamentConnector {
         { eventId },
         "standings",
         eventConnection("standings"),
+        undefined,
+        context,
       ),
     );
 
@@ -255,8 +272,51 @@ export class StartggConnector implements TournamentConnector {
     return this.client;
   }
 
-  private async tournament(slug: string): Promise<RawTournament> {
-    const tournament = mapTournament(await this.api().query("TournamentBySlug", { slug }));
+  /**
+   * Passe légère de la synchronisation (#57) : sets créés ou modifiés depuis `since` (filtre
+   * public `updatedAfter`, en secondes), lus avec le même mapping que l'import.
+   */
+  async fetchUpdates(
+    eventExternalId: string,
+    since: Date,
+    knownParticipants: ReadonlySet<string>,
+    context: RequestContext,
+  ): Promise<ConnectorUpdates> {
+    const client = this.api();
+    const warnings = new Warnings();
+    const characters = new Set<string>();
+    const maps = new Set<string>();
+    const keep = (set: Set<string>) => (value: string | null) => {
+      if (value === null) return null;
+      if (!set.has(value) && set.size >= MAX_STAT_CHOICES) return null;
+      set.add(value);
+      return value;
+    };
+    const nodes = await client.paginate(
+      "EventSetsUpdatedSince",
+      { eventId: numericId(eventExternalId), updatedAfter: [Math.floor(since.getTime() / 1000)] },
+      "sets",
+      (data) => (isRecord(data.event) ? data.event.sets : null),
+      (total) => {
+        if (total > this.limits.maxMatches) {
+          throw new ImportTooLargeError(tooLargeMessage("sets", total, this.limits.maxMatches));
+        }
+      },
+      context,
+    );
+    const matches = nodes
+      .map(mapSet)
+      .map((set) => mapSetUpdate(set, knownParticipants, warnings, keep(characters), keep(maps)));
+    return {
+      matches,
+      characters: [...characters].sort(),
+      maps: [...maps].sort(),
+      warnings: warnings.all(),
+    };
+  }
+
+  private async tournament(slug: string, context?: RequestContext): Promise<RawTournament> {
+    const tournament = mapTournament(await this.api().query("TournamentBySlug", { slug }, context));
     if (!tournament) throw new SourceNotFoundError("Tournoi introuvable sur start.gg.");
     return tournament;
   }

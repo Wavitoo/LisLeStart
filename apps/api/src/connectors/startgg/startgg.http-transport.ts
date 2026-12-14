@@ -66,11 +66,17 @@ export class StartggHttpTransport implements StartggTransport {
       });
       const declared = Number(response.headers.get("content-length") ?? "0");
       if (declared > STARTGG_MAX_BODY_BYTES) {
-        throw new UpstreamError("Réponse de start.gg trop volumineuse : import interrompu.");
+        throw new UpstreamError(
+          "Réponse de start.gg trop volumineuse : import interrompu.",
+          "too_large",
+        );
       }
       const text = await response.text();
       if (Buffer.byteLength(text) > STARTGG_MAX_BODY_BYTES) {
-        throw new UpstreamError("Réponse de start.gg trop volumineuse : import interrompu.");
+        throw new UpstreamError(
+          "Réponse de start.gg trop volumineuse : import interrompu.",
+          "too_large",
+        );
       }
       let body: unknown = text;
       try {
@@ -88,11 +94,12 @@ export class StartggHttpTransport implements StartggTransport {
     } catch (error) {
       if (error instanceof UpstreamError) throw error;
       // Message écrit ici : l'erreur d'origine (qui pourrait citer la requête) n'est pas reprise
-      throw new UpstreamError(
-        controller.signal.aborted
-          ? "start.gg ne répond pas (délai dépassé). Réessaie plus tard."
-          : "Connexion à start.gg impossible. Réessaie plus tard.",
-      );
+      throw controller.signal.aborted
+        ? new UpstreamError(
+            "start.gg ne répond pas (délai dépassé). Réessaie plus tard.",
+            "timeout",
+          )
+        : new UpstreamError("Connexion à start.gg impossible. Réessaie plus tard.", "network");
     } finally {
       clearTimeout(timer);
     }

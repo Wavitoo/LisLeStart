@@ -161,3 +161,116 @@ describe("replayResultEvents", () => {
     );
   });
 });
+
+describe("retrait par la source (VOIDED, #57)", () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 15, 12, minute));
+  const result = (winnerId: string) => ({ winnerId, gamesWon: [2, 0], games: [] });
+
+  it("un VOIDED plus récent retire le résultat en vigueur ; rien n'est effacé", () => {
+    const out = replayResultEvents([
+      {
+        id: "e1",
+        matchId: "m1",
+        type: "SYNCED",
+        source: "STARTGG",
+        occurredAt: at(1),
+        payload: result("a"),
+      },
+      {
+        id: "e2",
+        matchId: "m1",
+        type: "VOIDED",
+        source: "STARTGG",
+        occurredAt: at(2),
+        payload: {},
+      },
+    ]);
+    expect(out.effective).toEqual([]);
+    expect(out.ignored).toEqual([
+      { eventId: "e1", matchId: "m1", reason: "superseded", supersededBy: "e2" },
+    ]);
+  });
+
+  it("un résultat plus récent qu'un VOIDED redevient le résultat en vigueur", () => {
+    const out = replayResultEvents([
+      {
+        id: "e1",
+        matchId: "m1",
+        type: "IMPORTED",
+        source: "STARTGG",
+        occurredAt: at(1),
+        payload: result("a"),
+      },
+      {
+        id: "e2",
+        matchId: "m1",
+        type: "VOIDED",
+        source: "STARTGG",
+        occurredAt: at(2),
+        payload: {},
+      },
+      {
+        id: "e3",
+        matchId: "m1",
+        type: "SYNCED",
+        source: "STARTGG",
+        occurredAt: at(3),
+        payload: result("b"),
+      },
+    ]);
+    expect(out.effective.map((e) => e.event.id)).toEqual(["e3"]);
+    expect(out.ignored.map((i) => [i.eventId, i.supersededBy])).toEqual([
+      ["e1", "e3"],
+      ["e2", "e3"],
+    ]);
+  });
+
+  it("un VOIDED sans résultat antérieur ne change rien ; un autre match n'est pas touché", () => {
+    const out = replayResultEvents([
+      {
+        id: "e1",
+        matchId: "m2",
+        type: "SYNCED",
+        source: "STARTGG",
+        occurredAt: at(1),
+        payload: result("a"),
+      },
+      {
+        id: "e2",
+        matchId: "m1",
+        type: "VOIDED",
+        source: "STARTGG",
+        occurredAt: at(2),
+        payload: {},
+      },
+    ]);
+    expect(out.effective.map((e) => e.event.id)).toEqual(["e1"]);
+  });
+
+  it("charge utile mal formée : refusée", () => {
+    expect(() =>
+      replayResultEvents([
+        {
+          id: "e1",
+          matchId: "m1",
+          type: "VOIDED",
+          source: "STARTGG",
+          occurredAt: at(1),
+          payload: null,
+        },
+      ]),
+    ).toThrow(ResultEventError);
+    expect(() =>
+      replayResultEvents([
+        {
+          id: "e1",
+          matchId: "m1",
+          type: "VOIDED",
+          source: "STARTGG",
+          occurredAt: at(1),
+          payload: { reason: 3 },
+        },
+      ]),
+    ).toThrow(/retrait de résultat mal formé/);
+  });
+});

@@ -95,6 +95,8 @@ Variables d'environnement :
 | API     | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Premier administrateur, créé au démarrage s'il n'existe pas. Mot de passe généré, gardé dans un gestionnaire de mots de passe, puis variable retirée après le premier déploiement |
 | Web     | `HOSTNAME`                      | `0.0.0.0` (sinon Next.js n'écoute que sur le nom interne du conteneur)                                                                                                            |
 
+Synchronisation start.gg (#57) : les variables `SYNC_*` sont toutes facultatives (valeurs par défaut dans `.env.example` et [connectors/sync.md](connectors/sync.md#configuration)). `REDIS_URL` est nécessaire à la tâche planifiée : sans Redis, l'API répond mais la synchronisation est suspendue (503 sur son activation). `STARTGG_API_TOKEN` n'est fourni qu'en **production** (un seul jeton par produit) ; en staging, les routes start.gg répondent 503. Avec Upstash gratuit (500 000 commandes par mois), surveiller la consommation pendant les tournois synchronisés.
+
 Enfin : Settings › Deploy Hook du service → secret `RENDER_DEPLOY_HOOK_API` ou `RENDER_DEPLOY_HOOK_WEB` de l'environnement GitHub correspondant.
 
 ### Base Neon

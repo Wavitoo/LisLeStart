@@ -81,8 +81,11 @@ export function nextEventDate(events: readonly StoredResultEvent[], now: Date): 
 }
 
 export interface RecomputeCause {
-  /** Administrateur à l'origine du recalcul, inscrit au journal d'audit. */
-  actorId: string;
+  /**
+   * Administrateur à l'origine du recalcul, inscrit au journal d'audit ; null pour une action
+   * automatique (synchronisation d'une source, #57).
+   */
+  actorId: string | null;
   /** Événement qui a déclenché le recalcul (saisie, correction) ; null pour un recalcul manuel. */
   eventId: string | null;
 }

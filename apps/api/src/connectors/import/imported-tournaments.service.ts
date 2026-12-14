@@ -18,6 +18,7 @@ import { toJson } from "../../matches/stage-recompute.service";
 import { ConnectorRegistry } from "../connector.registry";
 import { sourceAttribution, type AttributionFields } from "../source-attribution";
 import { ImportRepository, type PurgeCounts } from "./import.repository";
+import { SOURCE_DATA_HOOKS, type SourceDataHooks } from "./source-data-hooks";
 
 export const ANONYMIZED_PREFIX = "Participant anonymisé";
 
@@ -71,7 +72,15 @@ export class ImportedTournamentsService {
     @Optional()
     @Inject(ConnectorRegistry)
     private readonly registry: ConnectorRegistry | null = null,
+    @Optional()
+    @Inject(SOURCE_DATA_HOOKS)
+    private readonly hooks: SourceDataHooks | null = null,
   ) {}
+
+  /** Après le COMMIT : vide le cache de la source (#57). Une panne du cache n'annule rien. */
+  private async forget(externalId: string | null): Promise<void> {
+    if (externalId) await this.hooks?.forgetEvent(externalId).catch(() => undefined);
+  }
 
   async get(id: string): Promise<ImportedTournamentView> {
     const t = await this.repository.findImported(id);
@@ -128,8 +137,9 @@ export class ImportedTournamentsService {
   }
 
   /** Purge complète d'un tournoi importé, en une transaction, avec une trace sans pseudo. */
-  purge(id: string, actor: AuthUser): Promise<PurgeView> {
-    return this.repository.transaction(async (tx) => {
+  async purge(id: string, actor: AuthUser): Promise<PurgeView> {
+    let externalId: string | null = null;
+    const view = await this.repository.transaction(async (tx) => {
       const t = await tx.lockTournament(id);
       if (!t) throw notFound();
       if (t.source === "INTERNAL") {
@@ -138,6 +148,7 @@ export class ImportedTournamentsService {
         );
       }
       const deleted = await tx.purgeCounts(id);
+      externalId = t.externalId;
       await tx.deleteTournament(id);
       await this.audit.record(
         {
@@ -150,11 +161,14 @@ export class ImportedTournamentsService {
       );
       return { tournamentId: id, deleted };
     });
+    await this.forget(externalId);
+    return view;
   }
 
   /** Remplace le pseudo d'un participant importé par une valeur neutre (idempotent). */
-  anonymize(tournamentId: string, teamId: string, actor: AuthUser): Promise<AnonymizeView> {
-    return this.repository.transaction(async (tx) => {
+  async anonymize(tournamentId: string, teamId: string, actor: AuthUser): Promise<AnonymizeView> {
+    let externalId: string | null = null;
+    const view = await this.repository.transaction(async (tx) => {
       const t = await tx.lockTournament(tournamentId);
       if (!t) throw notFound();
       if (t.source === "INTERNAL") {
@@ -166,6 +180,7 @@ export class ImportedTournamentsService {
       const index = teams.findIndex((team) => team.id === teamId);
       if (index === -1) throw new NotFoundException("Participant introuvable dans ce tournoi.");
       const team = teams[index]!;
+      externalId = t.externalId;
       const name = `${ANONYMIZED_PREFIX} ${index + 1}`;
       if (team.name === name) return { teamId, name };
       await tx.renameTeam(teamId, name);
@@ -181,5 +196,7 @@ export class ImportedTournamentsService {
       );
       return { teamId, name };
     });
+    await this.forget(externalId);
+    return view;
   }
 }

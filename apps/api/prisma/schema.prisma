@@ -72,17 +72,29 @@ enum ResultEventType {
   CORRECTED
   IMPORTED
   SYNCED
+  /// Résultat retiré par la source (synchronisation #57) : le match n'a plus de résultat en vigueur
+  VOIDED
+}
+
+/// État de la synchronisation d'un tournoi importé (#57)
+enum SyncStatus {
+  INACTIVE
+  RUNNING
+  WAITING_RETRY
+  PAUSED
+  TOKEN_REJECTED
+  FINISHED
 }
 
 model User {
-  id           String         @id @default(cuid())
-  email        String         @unique
+  id           String              @id @default(cuid())
+  email        String              @unique
   displayName  String
   passwordHash String
-  role         Role           @default(SPECTATOR)
+  role         Role                @default(SPECTATOR)
   /// Badge obtenu affiché comme titre à côté du pseudo (identifiant calculé, voir src/badges)
   titleBadgeId String?
-  createdAt    DateTime       @default(now())
+  createdAt    DateTime            @default(now())
   memberships  TeamMember[]
   predictions  Prediction[]
   answers      PickemAnswer[]
@@ -136,6 +148,7 @@ model Tournament {
   stages      Stage[]
   teams       Team[]
   questions   PickemQuestion[]
+  sync        TournamentSync?
   createdAt   DateTime         @default(now())
 
   @@unique([source, externalId])
@@ -171,15 +184,17 @@ model Stage {
 }
 
 model Team {
-  id           String       @id @default(cuid())
-  tournamentId String
-  tournament   Tournament   @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
-  name         String
-  seed         Int?
-  checkedIn    Boolean      @default(false)
+  id              String       @id @default(cuid())
+  tournamentId    String
+  tournament      Tournament   @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  name            String
+  seed            Int?
+  checkedIn       Boolean      @default(false)
   /// Identifiant de l'inscrit à la source (tournoi importé) ; null pour une équipe interne
-  externalId   String?
-  members      TeamMember[]
+  externalId      String?
+  /// Retiré de la source (synchronisation #57) : nom remplacé, ligne gardée pour les pronostics
+  sourceRemovedAt DateTime?
+  members         TeamMember[]
 
   @@unique([tournamentId, externalId])
   @@index([tournamentId])
@@ -198,21 +213,23 @@ model TeamMember {
 }
 
 model Match {
-  id          String        @id @default(cuid())
-  stageId     String
-  stage       Stage         @relation(fields: [stageId], references: [id], onDelete: Cascade)
-  round       Int
-  number      Int
-  bestOf      Int           @default(1)
-  status      MatchStatus   @default(SCHEDULED)
-  scheduledAt DateTime?
-  startedAt   DateTime? // verrouillage des pronostics sur cette date (horloge serveur)
-  slots       Json // participants par emplacement (2 en duel, N en FFA)
+  id              String        @id @default(cuid())
+  stageId         String
+  stage           Stage         @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  round           Int
+  number          Int
+  bestOf          Int           @default(1)
+  status          MatchStatus   @default(SCHEDULED)
+  scheduledAt     DateTime?
+  startedAt       DateTime? // verrouillage des pronostics sur cette date (horloge serveur)
+  slots           Json // participants par emplacement (2 en duel, N en FFA)
   /// Identifiant du set à la source (tournoi importé) ; null pour un match interne
-  externalId  String?
-  games       MatchGame[]
-  predictions Prediction[]
-  events      ResultEvent[]
+  externalId      String?
+  /// Set supprimé à la source alors qu'il a des pronostics ou des résultats (#57) : conservé, fermé
+  sourceRemovedAt DateTime?
+  games           MatchGame[]
+  predictions     Prediction[]
+  events          ResultEvent[]
 
   @@unique([stageId, round, number])
   @@unique([stageId, externalId])
@@ -328,4 +345,40 @@ model AuditLog {
   @@index([actorId])
   @@index([target])
   @@index([createdAt])
+}
+
+/// Synchronisation d'un tournoi importé (#57) : état persistant, pour reprendre après un redémarrage.
+/// Aucun secret, aucun pseudo : codes d'erreur d'une liste fermée, compteurs et dates.
+model TournamentSync {
+  tournamentId        String     @id
+  tournament          Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  enabled             Boolean    @default(false)
+  /// L'administrateur ignore la fenêtre (dates de la source fausses)
+  forceWindow         Boolean    @default(false)
+  status              SyncStatus @default(INACTIVE)
+  intervalSeconds     Int
+  baseIntervalSeconds Int
+  lastAttemptAt       DateTime?
+  lastSuccessAt       DateTime?
+  lastFullPassAt      DateTime?
+  nextRunAt           DateTime?
+  lastManualRunAt     DateTime?
+  consecutiveFailures Int        @default(0)
+  circuitOpenedAt     DateTime?
+  /// Code d'une liste fermée (voir docs/connectors/sync.md), jamais un texte reçu de la source
+  lastErrorCode       String?
+  /// Repère de reprise : filtre « mis à jour depuis » de la passe légère
+  cursorUpdatedAfter  DateTime?
+  finalPassDone       Boolean    @default(false)
+  requestsLastRun     Int        @default(0)
+  requestsTotal       Int        @default(0)
+  cacheHitsLastRun    Int        @default(0)
+  /// Dernière fois qu'une copie périmée du cache a été servie, et son âge en secondes
+  staleServedAt       DateTime?
+  staleAgeSeconds     Int?
+  /// Au plus 20 avertissements { code, message, at }, sans pseudo
+  warnings            Json       @default("[]")
+  updatedAt           DateTime   @updatedAt
+
+  @@index([enabled, nextRunAt])
 }
