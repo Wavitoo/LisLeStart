@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { PredictionMode } from "@lislestart/shared";
 import { Prisma } from "@prisma/client";
 import {
   toStoredSlots,
@@ -15,6 +16,8 @@ export interface PredictionTargetMatch {
   tournamentId: string;
   /** Tournoi public ; sinon le match est traité comme introuvable (404). */
   isPublic: boolean;
+  /** Mode de pronostic de la phase (#53) : le pronostic de match est refusé en BRACKET. */
+  predictionMode: PredictionMode;
   round: number;
   number: number;
   bestOf: number;
@@ -91,7 +94,12 @@ const matchSelect = {
   startedAt: true,
   slots: true,
   stage: {
-    select: { order: true, tournamentId: true, tournament: { select: { isPublic: true } } },
+    select: {
+      order: true,
+      tournamentId: true,
+      predictionMode: true,
+      tournament: { select: { isPublic: true } },
+    },
   },
 } as const satisfies Prisma.MatchSelect;
 
@@ -104,6 +112,7 @@ function toTarget(row: MatchRow): PredictionTargetMatch {
     stageOrder: row.stage.order,
     tournamentId: row.stage.tournamentId,
     isPublic: row.stage.tournament.isPublic,
+    predictionMode: row.stage.predictionMode,
     round: row.round,
     number: row.number,
     bestOf: row.bestOf,
@@ -184,7 +193,12 @@ export class PrismaMatchPredictionsRepository extends MatchPredictionsRepository
       this.prisma.$transaction(async (db) =>
         fn({
           lockMatch: async (matchId) => {
-            // Requête paramétrée : matchId n'est jamais concaténé dans le SQL
+            // Requêtes paramétrées : matchId n'est jamais concaténé dans le SQL. La phase d'abord
+            // (même ordre que le recalcul, pas d'interblocage) : un changement de mode (#53),
+            // qui la verrouille en écriture, attend la fin de ce pronostic, et inversement
+            await db.$queryRaw`
+              SELECT s.id FROM "Stage" s JOIN "Match" m ON m."stageId" = s.id
+              WHERE m.id = ${matchId} FOR SHARE OF s`;
             const locked = await db.$queryRaw<{ id: string }[]>`
               SELECT id FROM "Match" WHERE id = ${matchId} FOR SHARE`;
             return locked.length > 0 ? findMatch(db, matchId) : null;

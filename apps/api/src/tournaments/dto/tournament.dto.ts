@@ -9,6 +9,14 @@ export class GameRefDto {
 export class StoredStageDto extends StageDto {
   @ApiProperty() id!: string;
   @ApiProperty({ example: 1, description: "Position de l'étape, à partir de 1." }) order!: number;
+  @ApiProperty({
+    enum: ["MATCH", "BRACKET", "BOTH"],
+    example: "MATCH",
+    description:
+      "Mode de pronostic (#53) : match par match (défaut), arbre complet ou les deux. Se change " +
+      "par PUT /stages/:stageId/prediction-mode.",
+  })
+  predictionMode!: string;
 }
 
 /** Réglages tels que renvoyés : tailles d'équipe toujours renseignées (1 et 0 en solo). */

@@ -252,6 +252,117 @@ export interface StagePredictionLock {
   serverTime: string;
 }
 
+/**
+ * Pronostics acceptés sur une phase (#53), choisis par l'administrateur avant son début :
+ * - `MATCH` : match par match (#52), le défaut ;
+ * - `BRACKET` : arbre complet, saisi avant le début de la phase (élimination seulement) ;
+ * - `BOTH` : les deux, points cumulés (additionnés), détaillés par source.
+ */
+export type PredictionMode = "MATCH" | "BRACKET" | "BOTH";
+
+/** Réponse de `GET` et `PUT /stages/:stageId/prediction-mode`. */
+export interface StagePredictionModeView {
+  stageId: string;
+  mode: PredictionMode;
+  format: StageFormat;
+  /** La phase peut recevoir un pronostic d'arbre (élimination, matchs générés). */
+  bracketAvailable: boolean;
+  /** Verrou de la phase : le mode est figé dès qu'elle est verrouillée. */
+  lock: Omit<StagePredictionLock, "stageId" | "serverTime">;
+  serverTime: string;
+}
+
+/** Un choix d'un pronostic d'arbre : le vainqueur pronostiqué d'un match. */
+export interface BracketPickInput {
+  matchId: string;
+  winnerTeamId: string;
+}
+
+/** Corps de `PUT /stages/:stageId/bracket-prediction` : remplace tous mes choix de la phase. */
+export interface BracketPredictionInput {
+  picks: BracketPickInput[];
+}
+
+export type BracketPickErrorCode =
+  | "unknown_match"
+  | "bye_match"
+  | "duplicate_pick"
+  | "team_not_in_match"
+  | "participants_unknown"
+  | "reset_not_reached";
+
+/** Choix refusé (400) ou devenu invalide après un changement de structure (avertissement). */
+export interface BracketPickIssue {
+  /** Position du choix dans la liste. */
+  index: number;
+  matchId: string;
+  winnerTeamId: string;
+  /** `match_removed` : avertissement seulement (match retiré de la phase après la saisie). */
+  code: BracketPickErrorCode | "match_removed";
+  message: string;
+}
+
+/** Un match de l'arbre simulé d'après mes choix. */
+export interface SimulatedBracketMatch {
+  matchId: string;
+  round: number;
+  number: number;
+  /** null en élimination simple. */
+  bracket: BracketSide | null;
+  /** Participants hypothétiques (identifiants d'équipe) ; null : à déterminer. */
+  participants: (string | null)[];
+  state: "bye" | "skipped" | "pending" | "open" | "picked";
+  pickedWinnerId: string | null;
+  isBye: boolean;
+  isReset: boolean;
+  /** Tour effectif du barème. */
+  roundIndex: number;
+  /** Valeur d'un choix juste sur ce match. */
+  roundPoints: number;
+}
+
+export interface BracketCompleteness {
+  picked: number;
+  expected: number;
+  complete: boolean;
+  missingMatchIds: string[];
+}
+
+/** Détail des points d'un choix. */
+export interface BracketPickPoints {
+  matchId: string;
+  winnerTeamId: string;
+  status: "correct" | "wrong" | "pending" | "void";
+  roundIndex: number | null;
+  roundPoints: number;
+  points: number;
+}
+
+/** Réponse de `GET` et `PUT /stages/:stageId/bracket-prediction`. */
+export interface MyBracketPrediction {
+  stageId: string;
+  mode: PredictionMode;
+  lock: Omit<StagePredictionLock, "stageId" | "serverTime">;
+  serverTime: string;
+  picks: BracketPickInput[];
+  bracket: SimulatedBracketMatch[];
+  championId: string | null;
+  completeness: BracketCompleteness;
+  points: {
+    /** null tant qu'aucun match choisi n'est résolu. */
+    total: number | null;
+    /** Total si tous mes choix étaient justes. */
+    max: number;
+    breakdown: BracketPickPoints[];
+  };
+  /** Points de la phase par source (mode `BOTH` : additionnés). */
+  summary: { matchPoints: number | null; bracketPoints: number | null; total: number | null };
+  /** Choix devenus invalides après un changement de structure (tournoi synchronisé). */
+  warnings: BracketPickIssue[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** Réponse de `POST /matches/:id/start` : match lancé par un administrateur. */
 export interface MatchStartedResponse {
   matchId: string;

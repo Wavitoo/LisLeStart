@@ -28,6 +28,8 @@ export const AUDIT_ACTIONS = [
   "sync.resumed",
   "sync.token_rejected",
   "sync.finished",
+  /** Mode de pronostic d'une phase changé par un administrateur (#53) : ancien et nouveau mode. */
+  "stage.predictionMode.changed",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

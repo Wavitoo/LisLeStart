@@ -138,6 +138,15 @@ export class MatchPredictionsService {
       const match = await tx.lockMatch(matchId);
       // Tournoi sur invitation : même réponse qu'un match inexistant, pour ne rien divulguer
       if (!match?.isPublic) throw matchNotFound();
+      if (match.predictionMode === "BRACKET") {
+        throw new ConflictException({
+          statusCode: 409,
+          message:
+            "Pronostic de match impossible : cette phase se pronostique en arbre complet " +
+            "seulement, avant son début.",
+          code: "MODE_ARBRE",
+        });
+      }
       const now = this.clock.now(); // lue APRÈS le verrou : l'attente ne joue pas en faveur du client
       const lock = lockOf(match, now);
       if (!lock.open) throw closed(lock);

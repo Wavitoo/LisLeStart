@@ -1,4 +1,5 @@
 import type { StatDefinitionInput } from "@lislestart/engine";
+import type { BracketPickInput, BracketPickPoints, PredictionMode } from "@lislestart/shared";
 import type { Prisma } from "@prisma/client";
 import {
   ConcurrentWriteError,
@@ -34,6 +35,8 @@ interface MemoryStage {
   order: number;
   format: StageFormatName;
   settings: Record<string, unknown>;
+  /** Mode de pronostic (#53) ; MATCH par défaut. */
+  predictionMode?: PredictionMode;
 }
 
 export type MemoryResultEvent = StoredResultEvent;
@@ -45,12 +48,32 @@ export interface MemoryPrediction extends StoredMatchPrediction {
   updatedAt: Date;
 }
 
+/** Une ligne `BracketPrediction` (#53). */
+export interface MemoryBracketPrediction {
+  id: string;
+  userId: string;
+  stageId: string;
+  picks: BracketPickInput[];
+  points: number | null;
+  pointsBreakdown: BracketPickPoints[] | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** Données modifiables par une transaction : copiées au début, gardées seulement si tout réussit. */
 export interface Mutable {
   matches: StoredMatch[];
   events: MemoryResultEvent[];
   predictions: MemoryPrediction[];
+  /** Absent tant qu'aucun pronostic d'arbre n'est écrit (#53) : voir `bracketsOf`. */
+  bracketPredictions?: MemoryBracketPrediction[];
+  /** Mode de pronostic changé par une transaction, par étape (#53). */
+  modes?: Record<string, PredictionMode>;
 }
+
+/** Pronostics d'arbre d'un état, créés à la première écriture. */
+export const bracketsOf = (state: Mutable): MemoryBracketPrediction[] =>
+  (state.bracketPredictions ??= []);
 
 const byRound = (a: StoredMatch, b: StoredMatch) => a.round - b.round || a.number - b.number;
 
@@ -67,8 +90,21 @@ export class MemoryMatchesRepository extends MatchesRepository {
   readonly members: { teamId: string; userId: string }[] = [];
   readonly statistics = new Map<string, StatDefinitionInput[]>();
   state: Mutable = { matches: [], events: [], predictions: [] };
+
+  /** Mode de pronostic d'une étape dans un état donné (#53) ; undefined : jamais fixé. */
+  explicitModeOf(state: Mutable, stageId: string): PredictionMode | undefined {
+    return state.modes?.[stageId] ?? this.stages.get(stageId)?.predictionMode;
+  }
+
+  /** Mode de pronostic d'une étape (MATCH par défaut, comme la colonne en base). */
+  modeOf(state: Mutable, stageId: string): PredictionMode {
+    return this.explicitModeOf(state, stageId) ?? "MATCH";
+  }
   private next = 0;
   private queue: Promise<unknown> = Promise.resolve();
+
+  /** Panne simulée à l'écriture des points d'arbre (test d'atomicité du recalcul, #53). */
+  failOnBracketPoints = false;
 
   /** Faux Prisma de l'application, où le journal d'audit est versé au COMMIT. */
   auditSink: MemoryPrisma | null = null;
@@ -148,6 +184,10 @@ export class MemoryMatchesRepository extends MatchesRepository {
       order: stage.order,
       format: stage.format,
       settings: stage.settings,
+      // Comme la colonne en base, mais absent tant qu'aucun test ne le fixe
+      ...(this.explicitModeOf(state, stageId)
+        ? { predictionMode: this.explicitModeOf(state, stageId) }
+        : {}),
       tournament: { ...tournament },
       matches,
       events: chronological(state.events.filter((e) => ids.has(e.matchId))),
@@ -219,6 +259,29 @@ export class MemoryMatchesRepository extends MatchesRepository {
           })),
       setPredictionPoints: async (ids: string[], points: number | null) => {
         for (const p of state.predictions) if (ids.includes(p.id)) p.points = points;
+      },
+      bracketPredictionsOf: async (stageId: string) =>
+        structuredClone(
+          (state.bracketPredictions ?? [])
+            .filter((p) => p.stageId === stageId)
+            .map(({ id, userId, picks, points, pointsBreakdown }) => ({
+              id,
+              userId,
+              picks,
+              points,
+              pointsBreakdown,
+            })),
+        ),
+      setBracketPredictionPoints: async (
+        id: string,
+        points: number | null,
+        breakdown: BracketPickPoints[],
+      ) => {
+        if (this.failOnBracketPoints)
+          throw new Error("Panne simulée pendant l'écriture des points.");
+        const row = bracketsOf(state).find((p) => p.id === id)!;
+        row.points = points;
+        row.pointsBreakdown = structuredClone(breakdown);
       },
     };
   }

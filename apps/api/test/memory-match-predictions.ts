@@ -34,6 +34,7 @@ export class MemoryMatchPredictionsRepository extends MatchPredictionsRepository
       stageOrder: stage.order,
       tournamentId: stage.tournamentId,
       isPublic: tournament.isPublic ?? true,
+      predictionMode: this.base.modeOf(this.base.state, match.stageId),
       round: match.round,
       number: match.number,
       bestOf: match.bestOf,

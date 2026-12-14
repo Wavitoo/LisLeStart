@@ -124,7 +124,7 @@ export class MatchPredictionController {
       "Match fermé aux pronostics : commencé (heure du serveur ≥ le plus tôt de startedAt et " +
       "scheduledAt), en direct, en litige, terminé ou forfait, adversaire encore inconnu, ou " +
       "exempt. Le message dit pourquoi, code donne la raison détaillée. La ligne en base reste " +
-      "inchangée.",
+      "inchangée. Aussi MODE_ARBRE (#53) : la phase se pronostique en arbre complet seulement.",
     example: {
       statusCode: 409,
       message: "Pronostic fermé : le match a commencé.",

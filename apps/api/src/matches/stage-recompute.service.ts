@@ -1,5 +1,10 @@
 import { ConflictException, Injectable, InternalServerErrorException } from "@nestjs/common";
-import { BracketError, replayResultEvents, ResultEventError } from "@lislestart/engine";
+import {
+  BracketError,
+  BracketPredictionError,
+  replayResultEvents,
+  ResultEventError,
+} from "@lislestart/engine";
 import { AuditService } from "../audit/audit.service";
 import {
   BracketMismatchError,
@@ -11,6 +16,7 @@ import {
   type InvalidationImpact,
   type StageResolution,
 } from "./bracket";
+import { planBracketPoints, stageBracket } from "./bracket-structure";
 import { isImportedStage, planImportedStage, resolveImportedStage } from "./imported-bracket";
 import {
   ConcurrentWriteError,
@@ -19,14 +25,18 @@ import {
   type StageSnapshot,
   type StoredResultEvent,
 } from "./matches.repository";
-import { planPredictionPoints } from "./prediction-points";
+import { planPredictionPoints, stageScoring } from "./prediction-points";
 
 /** Erreurs du moteur ou incohérences de base pendant le calcul de l'arbre. */
 export function engineCall<T>(compute: () => T): T {
   try {
     return compute();
   } catch (error) {
-    if (error instanceof BracketError || error instanceof ResultEventError) {
+    if (
+      error instanceof BracketError ||
+      error instanceof ResultEventError ||
+      error instanceof BracketPredictionError
+    ) {
       throw new ConflictException(error.message);
     }
     if (error instanceof BracketMismatchError) {
@@ -100,11 +110,13 @@ export interface RecomputeOutcome {
   invalidated: InvalidationImpact[];
   /** Pronostics dont les points ont changé. */
   rescoredPredictions: number;
+  /** Pronostics d'arbre complet (#53) dont les points ou le détail ont changé. */
+  rescoredBracketPredictions: number;
 }
 
 /**
  * Recalcul d'une étape depuis l'historique : l'UNIQUE chemin d'écriture de l'état dérivé
- * (statuts, emplacements, scores, manches, points des pronostics). Saisie, correction et recalcul manuel y passent ;
+ * (statuts, emplacements, scores, manches, points des pronostics match par match et d'arbre). Saisie, correction et recalcul manuel y passent ;
  * l'import start.gg aussi (#56), et la synchronisation à venir (#57).
  */
 @Injectable()
@@ -185,12 +197,35 @@ export class StageRecomputeService {
       rescoredPredictions += ids.length;
     }
 
+    // Pronostics d'arbre complet (#53) : tous ceux de l'étape, recalculés depuis la liste
+    // complète des résultats appliqués ; seuls ceux qui changent sont écrits
+    let rescoredBracketPredictions = 0;
+    const bracketPredictions = await tx.bracketPredictionsOf(stageId);
+    if (bracketPredictions.length > 0) {
+      const bracket = engineCall(() => stageBracket(saved));
+      if (bracket) {
+        const updates = engineCall(() =>
+          planBracketPoints(
+            bracket,
+            savedResolution,
+            bracketPredictions,
+            stageScoring(saved.settings),
+          ),
+        );
+        for (const u of updates) {
+          await tx.setBracketPredictionPoints(u.id, u.points, u.breakdown);
+        }
+        rescoredBracketPredictions = updates.length;
+      }
+    }
+
     return {
       stage: saved,
       resolution: savedResolution,
       changed,
       invalidated,
       rescoredPredictions,
+      rescoredBracketPredictions,
     };
   }
 }

@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import type { ResultEventType, StatDefinitionInput } from "@lislestart/engine";
+import type { BracketPickInput, BracketPickPoints, PredictionMode } from "@lislestart/shared";
 import { Prisma, type MatchStatus as DbMatchStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -53,6 +54,11 @@ export interface StoredMatch {
   startedAt: Date | null;
   slots: StoredSlot[];
   games: StoredGame[];
+  /**
+   * Set supprimé à la source mais gardé (#57) : hors de l'arbre des pronostics d'arbre (#53).
+   * Absent pour un match interne ou toujours présent à la source.
+   */
+  sourceRemovedAt?: Date;
 }
 
 /** Étape avec son tournoi, ses matchs et le dernier résultat enregistré de chaque match. */
@@ -61,6 +67,8 @@ export interface StageSnapshot {
   order: number;
   format: StageFormatName;
   settings: Record<string, unknown>;
+  /** Mode de pronostic (#53) ; absent : MATCH. */
+  predictionMode?: PredictionMode;
   tournament: {
     id: string;
     gameId: string;
@@ -138,6 +146,16 @@ export interface StoredMatchPrediction {
   points: number | null;
 }
 
+/** Un pronostic d'arbre complet (#53), tel que le recalcul en a besoin pour ses points. */
+export interface StoredBracketPrediction {
+  id: string;
+  userId: string;
+  picks: BracketPickInput[];
+  points: number | null;
+  /** Détail enregistré par le dernier recalcul ; null avant le premier. */
+  pointsBreakdown: BracketPickPoints[] | null;
+}
+
 /** Levée quand une écriture concurrente a déjà créé les matchs ou modifié un match. */
 export class ConcurrentWriteError extends Error {}
 
@@ -171,6 +189,14 @@ export interface MatchesTransaction {
   predictionsOf(matchIds: string[]): Promise<StoredMatchPrediction[]>;
   /** Fixe les points de ces pronostics (null : match non résolu). */
   setPredictionPoints(ids: string[], points: number | null): Promise<void>;
+  /** Pronostics d'arbre complet de l'étape (#53). */
+  bracketPredictionsOf(stageId: string): Promise<StoredBracketPrediction[]>;
+  /** Fixe les points et leur détail d'un pronostic d'arbre (état dérivé du recalcul). */
+  setBracketPredictionPoints(
+    id: string,
+    points: number | null,
+    breakdown: BracketPickPoints[],
+  ): Promise<void>;
 }
 
 /** Accès aux matchs ; remplacé par un faux en mémoire dans les tests de bout en bout. */
@@ -239,7 +265,7 @@ const matchInclude = {
 type MatchRow = Omit<
   Prisma.MatchGetPayload<{ include: typeof matchInclude }>,
   "externalId" | "sourceRemovedAt"
->;
+> & { sourceRemovedAt?: Date | null };
 
 /** Ligne Prisma → forme de l'API. Exportée pour les tests. */
 export function toStoredMatch(row: MatchRow): StoredMatch {
@@ -254,6 +280,7 @@ export function toStoredMatch(row: MatchRow): StoredMatch {
     startedAt: row.startedAt,
     slots: toStoredSlots(row.slots),
     games: row.games.map(toStoredGame),
+    ...(row.sourceRemovedAt ? { sourceRemovedAt: row.sourceRemovedAt } : {}),
   };
 }
 
@@ -280,6 +307,7 @@ async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null>
     order: stage.order,
     format: stage.format.toLowerCase() as StageFormatName,
     settings: isRecord(stage.settings) ? stage.settings : {},
+    predictionMode: stage.predictionMode,
     tournament: {
       id: stage.tournament.id,
       gameId: stage.tournament.gameId,
@@ -415,6 +443,44 @@ export class PrismaMatchesTransaction implements MatchesTransaction {
       });
     }
   }
+
+  async bracketPredictionsOf(stageId: string): Promise<StoredBracketPrediction[]> {
+    const rows = await this.db.bracketPrediction.findMany({
+      where: { stageId },
+      select: { id: true, userId: true, picks: true, points: true, pointsBreakdown: true },
+      orderBy: { id: "asc" },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      picks: toBracketPicks(row.picks),
+      points: row.points,
+      pointsBreakdown: Array.isArray(row.pointsBreakdown)
+        ? (row.pointsBreakdown as unknown as BracketPickPoints[])
+        : null,
+    }));
+  }
+
+  async setBracketPredictionPoints(
+    id: string,
+    points: number | null,
+    breakdown: BracketPickPoints[],
+  ): Promise<void> {
+    await this.db.bracketPrediction.update({
+      where: { id },
+      data: { points, pointsBreakdown: breakdown as unknown as Prisma.InputJsonValue },
+    });
+  }
+}
+
+/** Choix enregistrés (JSON) → liste typée ; une forme inattendue donne une liste vide. */
+export function toBracketPicks(value: unknown): BracketPickInput[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((p) =>
+    isRecord(p) && typeof p.matchId === "string" && typeof p.winnerTeamId === "string"
+      ? [{ matchId: p.matchId, winnerTeamId: p.winnerTeamId }]
+      : [],
+  );
 }
 
 @Injectable()

@@ -73,6 +73,13 @@ export class MatchDto extends AttributionDto {
 export class StageMatchesDto extends AttributionDto {
   @ApiProperty() stageId!: string;
   @ApiProperty({
+    enum: ["MATCH", "BRACKET", "BOTH"],
+    example: "MATCH",
+    description:
+      "Mode de pronostic de la phase (#53) : match par match (défaut), arbre complet ou les deux.",
+  })
+  predictionMode!: string;
+  @ApiProperty({
     enum: ["single_elimination", "double_elimination", "round_robin", "swiss"],
     description: "Poules et ronde suisse : étapes importées seulement (structure de la source).",
   })
