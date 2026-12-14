@@ -28,6 +28,8 @@ apps/mobile/ios/
 # Tests
 playwright-report/
 test-results/
+# Réponses start.gg brutes (non nettoyées) du script d'enregistrement : jamais versionnées
+apps/api/test/startgg/raw/
 
 # Journaux et système
 *.log
