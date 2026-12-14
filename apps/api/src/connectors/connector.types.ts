@@ -4,6 +4,7 @@
  * start.gg n'y apparaît. Le cœur (registre, service d'import, routes) ne connaît que ces types.
  * Guide : docs/connectors/guide.md.
  */
+import type { RequestContext } from "./request-context";
 
 /** Source enregistrée en base (`Tournament.source`, `ResultEvent.source`), hors saisie interne. */
 export type ExternalSource = "STARTGG" | "FILE_IMPORT";
@@ -191,6 +192,33 @@ export interface ImportedMatchGame {
 /** Options d'un import : le service vérifie le doublon dès que l'identifiant est connu. */
 export interface FetchEventOptions {
   onIdentified?: (externalId: string) => Promise<void>;
+  /** Contexte de requête (synchronisation #57) : part du limiteur, cache, compteurs. */
+  context?: RequestContext;
+}
+
+/** Set modifié à la source, lu par la passe légère de la synchronisation (#57). */
+export interface ImportedMatchUpdate {
+  externalId: string;
+  groupRef: string | null;
+  bestOf: number;
+  status: ImportedMatchStatus;
+  scheduledAt: Date | null;
+  startedAt: Date | null;
+  participantRefs: [string | null, string | null];
+  /** Un emplacement cite un inscrit inconnu : une passe complète est nécessaire. */
+  unknownEntrant: boolean;
+  winnerRef: string | null;
+  gamesWon: [number, number] | null;
+  games: ImportedMatchGame[];
+}
+
+/** Résultat d'une passe légère : les sets créés ou modifiés depuis l'instant demandé. */
+export interface ConnectorUpdates {
+  matches: ImportedMatchUpdate[];
+  /** Valeurs de statistiques vues dans ces sets (listes bornées). */
+  characters: string[];
+  maps: string[];
+  warnings: ConnectorWarning[];
 }
 
 /**
@@ -210,6 +238,16 @@ export interface TournamentConnector {
   /** Aperçu d'une URL ou d'une référence ; l'URL n'est jamais appelée. */
   resolve(input: { url: string } | { reference: string }): Promise<ConnectorPreview>;
   fetchEvent(reference: string, options?: FetchEventOptions): Promise<ImportedTournament>;
+  /**
+   * Facultatif (synchronisation #57) : sets créés ou modifiés depuis `since`. Sans cette méthode,
+   * la synchronisation ne fait que des passes complètes (`fetchEvent`).
+   */
+  fetchUpdates?(
+    eventExternalId: string,
+    since: Date,
+    knownParticipants: ReadonlySet<string>,
+    context: RequestContext,
+  ): Promise<ConnectorUpdates>;
   /** Lien public calculé depuis le chemin stocké. */
   sourceUrl(sourceSlug: string | null): string | null;
 }

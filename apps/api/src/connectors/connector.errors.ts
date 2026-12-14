@@ -50,9 +50,31 @@ export class SourceNotFoundError extends ConnectorError {
   readonly kind = "not_found";
 }
 
+/**
+ * Cause d'une erreur de la source, pour la synchronisation (#57) : elle décide de la réaction
+ * (nouvel essai, arrêt, pause). Le message reste écrit ici, jamais recopié de la source.
+ */
+export type UpstreamCode =
+  | "rate_limited"
+  | "server"
+  | "timeout"
+  | "network"
+  | "complexity"
+  | "unauthorized"
+  | "graphql"
+  | "malformed"
+  | "too_large"
+  | "upstream";
+
 /** Jeton refusé, erreur du service, réponse mal formée, limite épuisée (502). */
 export class UpstreamError extends ConnectorError {
   readonly kind = "upstream";
+  constructor(
+    message: string,
+    readonly code: UpstreamCode = "upstream",
+  ) {
+    super(message);
+  }
 }
 
 /** Événement au-delà des plafonds d'import (413). */

@@ -5,15 +5,19 @@
  * Rien n'y est journalisé à part le nom de l'opération, le statut et le numéro d'essai :
  * jamais d'en-tête, de jeton ni de corps de réponse.
  */
+import { createHash } from "node:crypto";
 import { Logger } from "@nestjs/common";
-import { UpstreamError } from "../connector.errors";
+import { UpstreamError, type UpstreamCode } from "../connector.errors";
 import {
   backoffDelay,
   DEFAULT_BACKOFF,
+  jitteredBackoff,
   type BackoffPolicy,
-  type SlidingWindowLimiter,
+  type MsClock,
+  type RequestLimiter,
   type Sleeper,
 } from "../rate-limiter";
+import type { CacheClass, CachedResponse, RequestContext } from "../request-context";
 import { STARTGG_QUERIES, type StartggOperation } from "./startgg.queries";
 import type { StartggResponse, StartggTransport } from "./startgg.transport";
 
@@ -51,6 +55,54 @@ export interface ClientOptions {
   backoff?: BackoffPolicy;
   /** Tailles de page imposées (tests : celles des fixtures). */
   pageSizes?: Partial<Record<PagedList, number>>;
+  /** Horloge du cache (âge des réponses) ; par défaut l'heure du système. */
+  clock?: MsClock;
+}
+
+/** Erreurs après lesquelles une copie périmée du cache peut être servie (jamais un refus). */
+const STALE_ALLOWED: ReadonlySet<UpstreamCode> = new Set([
+  "rate_limited",
+  "server",
+  "timeout",
+  "network",
+]);
+
+/** Clé de cache : hachage de l'opération et de ses variables. Jamais de jeton ni d'en-tête. */
+export function cacheKey(operation: string, variables: Record<string, unknown>): string {
+  return createHash("sha256")
+    .update(`${operation}\n${canonical(variables)}`)
+    .digest("hex");
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Type de réponse pour le cache : introuvable (racine nulle), sets tous terminés (état 3),
+ * sets en cours, structure. Les recherches ne passent jamais par le cache (conditions C3).
+ */
+export function cacheClassOf(
+  operation: StartggOperation,
+  data: Record<string, unknown>,
+): CacheClass {
+  const root = Object.values(data)[0];
+  if (root === null || root === undefined) return "not_found";
+  if (operation === "EventSets" || operation === "EventSetsUpdatedSince") {
+    const sets = isRecord(root) && isRecord(root.sets) ? root.sets.nodes : null;
+    const nodes = Array.isArray(sets) ? sets : [];
+    return nodes.length > 0 && nodes.every((n) => isRecord(n) && n.state === 3)
+      ? "settled"
+      : "live";
+  }
+  return "structure";
 }
 
 interface PageInfo {
@@ -101,12 +153,17 @@ export class StartggClient {
   private readonly backoff: BackoffPolicy;
   private readonly pageSizes: Record<PagedList, number>;
 
+  private readonly clock: MsClock;
+  /** Requêtes identiques en cours (avec cache) : une seule part réellement. */
+  private readonly inflight = new Map<string, Promise<Record<string, unknown>>>();
+
   constructor(
     private readonly transport: StartggTransport,
-    private readonly limiter: SlidingWindowLimiter,
+    private readonly limiter: RequestLimiter,
     private readonly sleeper: Sleeper,
     options: ClientOptions = {},
   ) {
+    this.clock = options.clock ?? { now: () => Date.now() };
     this.backoff = options.backoff ?? DEFAULT_BACKOFF;
     this.pageSizes = {
       sets: options.pageSizes?.sets ?? pageSizeFor("sets"),
@@ -123,19 +180,99 @@ export class StartggClient {
   /**
    * Une requête de la liste blanche. Limite de requêtes respectée avant CHAQUE essai ; reprise
    * avec attente exponentielle bornée après « limite dépassée » ou une erreur du serveur.
-   * @throws ComplexityError, UpstreamError (messages sans valeur sensible)
+   * Avec un contexte (synchronisation) : part « sync » du limiteur, cache (fraîcheur par type,
+   * requêtes identiques regroupées, copie périmée servie si la source est en panne, jamais si le
+   * jeton est refusé), gigue et nouvel essai après une erreur réseau.
+   * @throws ComplexityError, UpstreamError (messages sans valeur sensible, avec un code)
    */
   async query(
     operation: StartggOperation,
     variables: Record<string, unknown>,
+    context?: RequestContext,
   ): Promise<Record<string, unknown>> {
-    for (let attempt = 1; ; attempt++) {
-      await this.limiter.acquire();
-      const response = await this.transport.execute({
-        operationName: operation,
-        query: STARTGG_QUERIES[operation],
-        variables,
+    const cache = context?.cache;
+    if (!cache || operation === "SearchTournaments")
+      return this.fetch(operation, variables, context);
+
+    const key = cacheKey(operation, variables);
+    const cached = await cache.store.get(key).catch(() => null);
+    const now = this.clock.now();
+    const age = cached ? now - cached.storedAt : Infinity;
+    if (
+      cached &&
+      age < cache.policy.freshMs[cached.cacheClass] &&
+      !context.alwaysFresh?.has(operation)
+    ) {
+      if (context.stats) context.stats.cacheHits += 1;
+      return structuredClone(cached.data);
+    }
+
+    let pending = this.inflight.get(key);
+    if (pending) {
+      if (context.stats) context.stats.cacheHits += 1;
+    } else {
+      pending = this.fetch(operation, variables, context).then(async (data) => {
+        const cacheClass = cacheClassOf(operation, data);
+        const entry: CachedResponse = { storedAt: this.clock.now(), cacheClass, data };
+        await cache.store
+          .set(key, entry, cache.policy.freshMs[cacheClass] + cache.policy.staleMaxMs, cache.tags)
+          .catch(() => undefined);
+        return data;
       });
+      this.inflight.set(key, pending);
+      void pending.finally(() => this.inflight.delete(key)).catch(() => undefined);
+    }
+    try {
+      return structuredClone(await pending);
+    } catch (error) {
+      // stale-if-error : panne passagère de la source, copie encore assez récente
+      if (
+        cached &&
+        error instanceof UpstreamError &&
+        STALE_ALLOWED.has(error.code) &&
+        age <= cache.policy.freshMs[cached.cacheClass] + cache.policy.staleMaxMs
+      ) {
+        if (context.stats) {
+          context.stats.staleAgeMs = Math.max(context.stats.staleAgeMs ?? 0, age);
+        }
+        this.logger.warn(`start.gg ${operation} : copie du cache servie (source indisponible).`);
+        return structuredClone(cached.data);
+      }
+      throw error;
+    }
+  }
+
+  private async fetch(
+    operation: StartggOperation,
+    variables: Record<string, unknown>,
+    context?: RequestContext,
+  ): Promise<Record<string, unknown>> {
+    const maxAttempts = context?.backoff?.policy.maxAttempts ?? this.backoff.maxAttempts;
+    const delay = (attempt: number, retryAfter: number | null) =>
+      context?.backoff
+        ? jitteredBackoff(attempt, context.backoff.policy, context.backoff.random, retryAfter)
+        : backoffDelay(attempt, this.backoff, retryAfter);
+    for (let attempt = 1; ; attempt++) {
+      await this.limiter.acquire(context?.kind ?? "admin");
+      if (context?.stats) context.stats.requests += 1;
+      let response: StartggResponse;
+      try {
+        response = await this.transport.execute({
+          operationName: operation,
+          query: STARTGG_QUERIES[operation],
+          variables,
+        });
+      } catch (error) {
+        const retryable =
+          context?.retryNetwork === true &&
+          error instanceof UpstreamError &&
+          (error.code === "timeout" || error.code === "network");
+        if (!retryable) throw error;
+        this.logger.warn(`start.gg ${operation} : ${error.code} (essai ${attempt}).`);
+        if (attempt >= maxAttempts) throw error;
+        await this.sleeper.sleep(delay(attempt, null));
+        continue;
+      }
       const outcome = classify(response);
       if (outcome.kind === "ok") return outcome.data;
       this.logger.warn(
@@ -144,31 +281,29 @@ export class StartggClient {
       switch (outcome.kind) {
         case "rate_limited":
         case "server":
-          if (attempt >= this.backoff.maxAttempts) {
+          if (attempt >= maxAttempts) {
             throw new UpstreamError(
               outcome.kind === "rate_limited"
                 ? "start.gg limite le nombre de requêtes : réessaie dans quelques minutes."
                 : "start.gg rencontre une erreur. Réessaie plus tard.",
+              outcome.kind,
             );
           }
           await this.sleeper.sleep(
-            backoffDelay(
-              attempt,
-              this.backoff,
-              outcome.kind === "rate_limited" ? outcome.retryAfter : null,
-            ),
+            delay(attempt, outcome.kind === "rate_limited" ? outcome.retryAfter : null),
           );
           continue;
         case "complexity":
-          throw new ComplexityError("Requête trop lourde pour start.gg.");
+          throw new ComplexityError("Requête trop lourde pour start.gg.", "complexity");
         case "unauthorized":
           throw new UpstreamError(
             "start.gg a refusé le jeton du serveur : vérifie sa configuration (STARTGG_API_TOKEN).",
+            "unauthorized",
           );
         case "graphql":
-          throw new UpstreamError("start.gg a renvoyé une erreur pour cette requête.");
+          throw new UpstreamError("start.gg a renvoyé une erreur pour cette requête.", "graphql");
         case "malformed":
-          throw new UpstreamError("Réponse de start.gg illisible ou inattendue.");
+          throw new UpstreamError("Réponse de start.gg illisible ou inattendue.", "malformed");
       }
     }
   }
@@ -184,6 +319,7 @@ export class StartggClient {
     list: PagedList,
     extract: (data: Record<string, unknown>) => unknown,
     onTotal?: (total: number) => void,
+    context?: RequestContext,
   ): Promise<unknown[]> {
     let perPage = this.pageSizes[list];
     let shrinks = 0;
@@ -192,7 +328,7 @@ export class StartggClient {
     for (;;) {
       let data: Record<string, unknown>;
       try {
-        data = await this.query(operation, { ...variables, page, perPage });
+        data = await this.query(operation, { ...variables, page, perPage }, context);
       } catch (error) {
         if (error instanceof ComplexityError && shrinks < MAX_PAGE_SHRINKS && perPage > 1) {
           shrinks += 1;
@@ -204,14 +340,17 @@ export class StartggClient {
           continue;
         }
         if (error instanceof ComplexityError) {
-          throw new UpstreamError("Requête trop lourde pour start.gg, même en petites pages.");
+          throw new UpstreamError(
+            "Requête trop lourde pour start.gg, même en petites pages.",
+            "complexity",
+          );
         }
         throw error;
       }
       const connection = extract(data);
       if (connection === null) return nodes;
       if (!isRecord(connection) || !Array.isArray(connection.nodes)) {
-        throw new UpstreamError("Réponse de start.gg illisible ou inattendue.");
+        throw new UpstreamError("Réponse de start.gg illisible ou inattendue.", "malformed");
       }
       const info = readPageInfo(connection.pageInfo);
       if (page === 1 && info) onTotal?.(info.total);
