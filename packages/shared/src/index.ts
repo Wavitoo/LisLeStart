@@ -982,3 +982,174 @@ export interface AdminOverview {
   openDisputes: Dispute[];
   recentImports: StartggImport[];
 }
+
+/*
+ * Qualifications entre étapes et seeding (#43). Réglages stockés dans `Stage.settings` de la
+ * phase CIBLE (clé `qualification`), validés par l'API ; calculs dans `@lislestart/engine`.
+ */
+
+/** Une place d'une poule : « 2e de B » = { group: "B", rank: 2 }. */
+export interface GroupRankRef {
+  /** Lettre de la poule (« A », « B »…) ; « A » pour une phase à classement unique. */
+  group: string;
+  /** Place dans la poule, à partir de 1, après départage. */
+  rank: number;
+}
+
+/** « Les `count` meilleurs `rank`es » parmi toutes les poules (ex. les 2 meilleurs 3es). */
+export interface BestOfRank {
+  rank: number;
+  count: number;
+}
+
+/** Qui se qualifie depuis la phase source. */
+export type QualificationRule =
+  | { kind: "top_per_group"; perGroup: number; bestOfRank?: BestOfRank }
+  | { kind: "top_overall"; count: number }
+  | { kind: "explicit"; refs: GroupRankRef[]; bestOfRank?: BestOfRank };
+
+/** Place d'un croisement explicite : une place de poule, le n-ième meilleur d'un rang, ou un exempt. */
+export type PlacementRef = GroupRankRef | { bestOfRank: number; index: number } | "bye";
+
+/** Comment les qualifiés sont placés dans l'arbre de la phase cible. */
+export type PlacementRule =
+  /** Classés (rang, statistiques, seed, identifiant) puis seeding standard de l'arbre. */
+  | { kind: "seeded" }
+  /** Croisement automatique : deux équipes d'une même poule se croisent le plus tard possible. */
+  | { kind: "cross_groups" }
+  /** Croisement explicite : les matchs du premier tour, dans l'ordre de l'arbre. */
+  | { kind: "explicit_pairs"; pairs: [PlacementRef, PlacementRef][] };
+
+/** Décision manuelle d'un administrateur sur une égalité à la limite de qualification. */
+export interface QualificationTiebreak {
+  /** Les équipes à égalité, de la mieux classée à la moins bien classée selon l'administrateur. */
+  teams: string[];
+}
+
+/** Réglage de qualification d'une phase cible (`Stage.settings.qualification`). */
+export interface StageQualificationSettings {
+  sourceStageId: string;
+  rule: QualificationRule;
+  placement: PlacementRule;
+  tiebreaks: QualificationTiebreak[];
+}
+
+/** Mode de seeding exposé par l'API (stocké en minuscules dans `Stage.settings.seeding`). */
+export type StageSeedingMode = "AUTO" | "MANUAL";
+
+/** Corps de `PUT /stages/:stageId/seeding`. */
+export interface StageSeedingInput {
+  mode: StageSeedingMode;
+  /** Seeding manuel : identifiants des équipes, de la tête de série 1 à la dernière. */
+  order?: string[];
+  confirmInvalidation?: boolean;
+}
+
+/** Avertissement d'une qualification ou d'un placement (jamais bloquant). */
+export interface QualificationWarning {
+  code:
+    | "groups_unequal_size"
+    | "same_group_first_round"
+    | "same_group_early"
+    | "single_group_crossing"
+    | "large_group_count"
+    | "source_incomplete"
+    | "stale"
+    | "target_started";
+  message: string;
+}
+
+/** Origine d'un qualifié : « 1er du groupe A », « meilleur 3e n° 2 ». */
+export interface QualifierOrigin {
+  group: string;
+  rank: number;
+  /** Rang parmi les meilleurs d'un rang (1 = le meilleur) ; null sinon. */
+  bestOfRankIndex: number | null;
+  label: string;
+}
+
+export interface QualifiedTeam {
+  teamId: string;
+  origin: QualifierOrigin;
+  /** Tête de série dans la phase cible (1 = la meilleure) ; null tant qu'une égalité bloque. */
+  seed: number | null;
+}
+
+/** Égalité à la limite de qualification : aucune règle écrite ne départage ces équipes. */
+export interface QualificationTie {
+  /** Équipes à égalité (ordre des têtes de série, sans valeur de classement). */
+  teams: string[];
+  /** Nombre de places à attribuer parmi elles. */
+  places: number;
+  /** Poule concernée ; null pour une comparaison entre poules. */
+  group: string | null;
+  message: string;
+}
+
+export type QualificationStatus = "ready" | "incomplete" | "manual_decision_required";
+
+/** Réponse de `PUT /stages/:stageId/qualification`. */
+export interface StageQualificationView {
+  stageId: string;
+  qualification: StageQualificationSettings;
+  seedingMode: StageSeedingMode;
+}
+
+/** Une position de l'arbre proposé (de haut en bas) ; `teamId` null = exempt. */
+export interface PlacementSlotView {
+  position: number;
+  teamId: string | null;
+  seed: number | null;
+  /** « 1er du groupe A », « exempt ». */
+  label: string;
+}
+
+/** Pourquoi une phase générée est périmée. */
+export type StaleReason = "source_results_changed" | "rule_changed" | "placement_changed";
+
+/** Réponse de `GET /stages/:stageId/qualification-preview` (aucune écriture). */
+export interface QualificationPreview {
+  stageId: string;
+  sourceStageId: string;
+  status: QualificationStatus;
+  sourceComplete: boolean;
+  seedingMode: StageSeedingMode;
+  qualifiers: QualifiedTeam[];
+  /** Arbre proposé (premier tour, de haut en bas) ; null tant qu'une égalité bloque. */
+  placement: PlacementSlotView[] | null;
+  ties: QualificationTie[];
+  warnings: QualificationWarning[];
+  /** Erreurs du seeding manuel enregistré (équipes qui ne sont plus qualifiées…). */
+  seedingErrors: { field: string; message: string }[];
+  generated: boolean;
+  generatedAt: string | null;
+  stale: boolean;
+  staleReasons: StaleReason[];
+  /** Matchs de la phase cible déjà commencés (pour l'avertissement « périmé »). */
+  startedMatches: number;
+}
+
+/** Pronostics touchés par une regénération ou un nouveau seeding (jamais supprimés). */
+export interface InvalidatedPredictionCounts {
+  bracketPredictions: number;
+  matchPredictions: number;
+}
+
+/** Réponse de `POST /stages/:stageId/generate` et partie de celle de `PUT /seeding`. */
+export interface StageGenerationView {
+  stageId: string;
+  regenerated: boolean;
+  matchCount: number;
+  seeds: { teamId: string; seed: number }[];
+  invalidated: InvalidatedPredictionCounts;
+  warnings: QualificationWarning[];
+}
+
+/** Réponse de `PUT /stages/:stageId/seeding`. */
+export interface StageSeedingView {
+  stageId: string;
+  mode: StageSeedingMode;
+  order: string[] | null;
+  /** Renseigné quand la phase était déjà générée : elle est regénérée dans la même transaction. */
+  generation: StageGenerationView | null;
+}
