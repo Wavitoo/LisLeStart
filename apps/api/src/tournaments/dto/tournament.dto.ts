@@ -1,4 +1,5 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { RegistrationSettingsViewDto } from "../../registrations/dto/registrations.dto";
 import { SettingsBaseDto, StageDto, TeamSizeDto } from "./tournament-settings.dto";
 
 export class GameRefDto {
@@ -42,6 +43,12 @@ export class TournamentDto extends StoredSettingsBaseDto {
   @ApiProperty({ format: "date-time" }) startsAt!: string;
   @ApiProperty({ format: "date-time" }) endsAt!: string;
   @ApiProperty({ type: [StoredStageDto] }) stages!: StoredStageDto[];
+  @ApiPropertyOptional({
+    type: RegistrationSettingsViewDto,
+    description:
+      "Mode et fenêtre d'inscription (#30) ; état et places : GET /tournaments/{id}/registrations/summary.",
+  })
+  registration?: RegistrationSettingsViewDto;
   @ApiProperty({ format: "date-time" }) createdAt!: string;
 }
 
