@@ -173,7 +173,7 @@ Chaque phase (`Stage.predictionMode`) a un mode, choisi par un administrateur **
 - `PUT /stages/:stageId/prediction-mode { "mode": "BOTH" }` (administrateur). Refus **409** :
   - `PHASE_COMMENCEE` : la phase est verrouillée (`getPredictionLock`, portée phase) : le mode est **figé** ;
   - `FORMAT_SANS_ARBRE` : `BRACKET` ou `BOTH` sur des poules, une ronde suisse ou un FFA ;
-  - `PHASE_NON_GENEREE` : `BRACKET` ou `BOTH` avant la génération des matchs (participants inconnus) ; c'est le cas des phases suivantes tant que les qualifications (#43) ne les remplissent pas ;
+  - `PHASE_NON_GENEREE` : `BRACKET` ou `BOTH` avant la génération des matchs (participants inconnus) ; c'est le cas des phases suivantes tant qu'elles ne sont pas générées depuis leurs qualifiés (`POST /stages/{stageId}/generate`, #43) ;
   - `PRONOSTICS_EXISTANTS` : le nouveau mode exclut une source qui a déjà des pronostics sur la phase (passer en `BOTH` les garde). Aucun pronostic n'est jamais supprimé ni ignoré en silence.
 - Renvoyer le mode déjà en place ne change rien. Chaque changement est inscrit au journal d'audit : `stage.predictionMode.changed` (acteur, `stage:<id>`, ancien et nouveau mode), dans la même transaction.
 - **Tournoi importé** (lecture seule) : changement **autorisé**, car c'est un réglage de la plateforme, pas une donnée de la source.
@@ -253,7 +253,8 @@ Pronostiquables en arbre comme un tournoi interne (simulation par les liens). Si
 #### Limites et points à valider avec l'équipe
 
 - Formats sans arbre (poules, suisse, FFA) : pas de pronostic d'arbre ; pas de pronostic de classement final (hors périmètre).
-- Phases non générées : refus 409 tant que #43 (qualifications) ne remplit pas les phases suivantes.
+- Phases non générées : refus 409 tant que la phase n'est pas générée depuis ses qualifiés (#43).
+- Regénération d'une phase ou nouveau seeding (#43) : les identifiants de match sont conservés ; si des choix deviennent invalides, refus 409 `invalidation_required` (comptes de pronostics d'arbre et de match touchés) tant que `confirmInvalidation` n'est pas fourni ; avec, les choix sont signalés dans `warnings`, jamais supprimés. Voir [tournament-formats.md](tournament-formats.md#interactions-avec-les-corrections-49-et-les-pronostics-darbre-53).
 - Points à valider : règle « juste si l'équipe gagne ce match » ; cumul par addition en mode `BOTH` (double comptage assumé) ; forfait = 0 ; refus `PRONOSTICS_EXISTANTS` plutôt que pronostics ignorés.
 
 ### Saisie d'un arbre complet (web)

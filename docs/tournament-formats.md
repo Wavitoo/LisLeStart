@@ -9,6 +9,7 @@ Un tournoi est une suite d'étapes, chacune avec son format. Toute la logique vi
 | Poules (round robin)                  | Sprint 2 : poules, calendrier, classement | `round-robin.ts`        |
 | Ronde suisse (sans rematch, Buchholz) | Sprint 2 : appariements et classement     | `swiss.ts`              |
 | FFA (points de placement)             | Sprint 2 : lobbies et cumul               | `ffa.ts`                |
+| Qualifications entre étapes, seeding  | Sprint 2 : classement final, croisements  | `qualification.ts`      |
 
 ## Seeding
 
@@ -258,7 +259,7 @@ Chaque refus lève une `FfaValidationError` avec un `code` stable et un message 
 - classement d'une manche : `INCOMPLETE_GAME` (manche sans classement, pas terminée), `UNKNOWN_PARTICIPANT`, `DUPLICATE_IN_RANKING`, `MISSING_FROM_RANKING` (le message nomme les absents) ;
 - répartition en lobbies : les codes de `buildLobbies`.
 
-Hors périmètre pour l'instant : égalités dans une manche, forfaits et absents, bonus de statistiques, qualifications entre tours (#43).
+Hors périmètre pour l'instant : égalités dans une manche, forfaits et absents, bonus de statistiques. Qualifications vers l'étape suivante : voir [Qualifications et seeding](#qualifications-et-seeding).
 
 ## Élimination simple
 
@@ -502,7 +503,7 @@ Issue #35. Code : moteur `packages/engine/src/match-result.ts` (fonctions pures)
 
 Participants : les équipes inscrites au tournoi (une équipe d'un joueur en solo), triées par tête de série (`Team.seed`), puis sans seed par identifiant. Le moteur (`buildBracket`, `buildDoubleBracket`) crée **tout** l'arbre : une ligne `Match` par match, clé `(round, number)` (numérotation des tours ci-dessus). `Match.slots` reçoit les emplacements du moteur tels quels (`participantId`, `seed` effectif, `isBye`, `from`, `fromResult`) plus `score` (manches gagnées, `null` avant le match). `bestOf` vaut le `bestOf` de l'étape, ou `finalBestOf` pour la finale (en double : grande finale et reset). Un exempt est enregistré `done`, sans manche ; son participant est déjà placé au tour suivant.
 
-Refus (409) : matchs déjà générés, format autre qu'élimination, tournoi importé ou en lecture seule, étape autre que la première (les suivantes attendent les qualifiés), moins de 2 équipes, têtes de série en double. Le reset de grande finale suit `settings.grandFinalReset` s'il existe, sinon le défaut du moteur (reset activé) : le schéma des réglages d'étape n'a pas encore ce champ.
+Refus (409) : matchs déjà générés, format autre qu'élimination, tournoi importé ou en lecture seule, étape autre que la première (les suivantes se génèrent depuis leurs qualifiés avec `POST /stages/{stageId}/generate`, voir [Qualifications et seeding](#qualifications-et-seeding)), moins de 2 équipes, têtes de série en double. Le reset de grande finale suit `settings.grandFinalReset` s'il existe, sinon le défaut du moteur (reset activé) : le schéma des réglages d'étape n'a pas encore ce champ.
 
 ### Règles d'un résultat
 
@@ -533,7 +534,7 @@ Moteur : `match-result.test.ts`, `result-events.test.ts`. API : `apps/api/test/m
 
 ### Hors périmètre
 
-Déclaration par les joueurs et litiges (#44), forfaits (#45), planification (#46), import CSV/JSON (#47), verrouillage des pronostics (#52, #54 ; la saisie renseigne seulement `startedAt`), diffusion temps réel, poules, ronde suisse et FFA, génération des étapes suivantes (qualifications), filtre sur le check-in.
+Déclaration par les joueurs et litiges (#44), forfaits (#45), planification (#46), import CSV/JSON (#47), verrouillage des pronostics (#52, #54 ; la saisie renseigne seulement `startedAt`), diffusion temps réel, poules, ronde suisse et FFA, filtre sur le check-in. Génération des étapes suivantes : [Qualifications et seeding](#qualifications-et-seeding).
 
 ## Résultats, événements et recalcul
 
@@ -646,12 +647,146 @@ Réglages propres à chaque format :
 | `free_for_all`                             | `rounds`          | 1 à 50 manches                                                             | 1                                     |
 | `free_for_all`                             | `placementPoints` | points par place, du 1er au dernier (ex. `[10, 6, 4, 2]`), **obligatoire** |                                       |
 
+Réglages écrits par les qualifications (#43), jamais à la création du tournoi et jamais recopiés par une duplication ou un modèle : `qualification` (règle de la phase cible), `seedingOrder` (seeding manuel) et `generation` (trace de la dernière génération). Voir [Qualifications et seeding](#qualifications-et-seeding).
+
+## Qualifications et seeding
+
+Une étape suivante (élimination simple ou double) reçoit ses participants depuis le classement final d'une étape précédente (#43). Moteur : `packages/engine/src/final-standings.ts` (classement final de chaque format) et `qualification.ts` (sélection, placement, seeding manuel), fonctions pures et déterministes : **aucun tirage au sort**. Le module de l'API se trouve dans `apps/api/src/qualification/`.
+
+### Classement final de chaque format
+
+Chaque format est ramené à une forme commune : des **groupes** (poules, lobbies, ou un classement unique nommé « A »), et dans chaque groupe des lignes rangées. Le rang ne compte **que les critères sportifs écrits** : deux équipes que seule la tête de série sépare partagent le même rang.
+
+| Format             | Groupes       | Critères du rang                                                       |
+| ------------------ | ------------- | ---------------------------------------------------------------------- |
+| Poules             | une par poule | ceux de `computeStandings` (points, confrontation directe, différence) |
+| Ronde suisse       | un seul       | points, Buchholz, différence de manches (pas la tête de série)         |
+| FFA                | un par lobby  | points, nombre de 1res, 2es… places, place dans la dernière manche     |
+| Élimination simple | un seul       | tour d'élimination : 1, 2, 3-4 (ex æquo), 5-8 (ex æquo)…               |
+| Élimination double | un seul       | 1, 2 (perdant de la grande finale), puis par tour des perdants         |
+
+Une phase à élimination n'a de classement qu'une fois terminée (champion connu). Poules, suisse et FFA ont un classement provisoire pendant la phase.
+
+### Familles de règles
+
+Réglage `Stage.settings.qualification` de la phase **cible**, validé par zod (type partagé `StageQualificationSettings`) :
+
+| Règle (`rule.kind`) | Sens                                                             | Exemple                                                         |
+| ------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------- |
+| `top_per_group`     | les `perGroup` premiers de chaque poule                          | `{ "kind": "top_per_group", "perGroup": 2 }`                    |
+| `top_overall`       | les `count` premiers au total (suisse, élimination, FFA, poules) | `{ "kind": "top_overall", "count": 8 }`                         |
+| `explicit`          | une liste de places (« 1er de A », « 2e de B »)                  | `{ "kind": "explicit", "refs": [{ "group": "A", "rank": 1 }] }` |
+
+`bestOfRank` (avec `top_per_group` ou `explicit`) ajoute les **meilleurs d'un rang** : `{ "rank": 3, "count": 2 }` = les 2 meilleurs 3es. Ils sont comparés entre poules sur des **moyennes par match** (points, puis différence de manches, puis manches gagnées) ; si les poules n'ont pas la même taille, l'avertissement `groups_unequal_size` le signale.
+
+Le nombre de qualifiés de la règle doit être **égal** au réglage `qualifiers` de la phase source (400 sinon).
+
+### Placement dans l'arbre
+
+`placement.kind` :
+
+- `seeded` : qualifiés classés par rang, puis statistiques communes, puis tête de série, puis identifiant ; placement standard (`1-8, 4-5, 2-7, 3-6`). Exemple : le top 8 d'une ronde suisse dans un arbre de 8.
+- `cross_groups` (défaut) : **croisement automatique**, décrit ci-dessous.
+- `explicit_pairs` : les matchs du premier tour, dans l'ordre de l'arbre (`[[1A, 2B], [1B, 2A]]`). Un `"bye"` ne peut être que dans un match d'exempt standard (face aux têtes de série). Erreurs : poule inexistante, place non qualifiée, équipe en double, qualifié absent, mauvais nombre de paires, exempt mal placé.
+
+**Principe commun** : la position `p` de l'arbre reçoit la tête de série `seedOrder(S)[p]`. Une fois le placement voulu calculé, les têtes de série en découlent, et `buildBracket` / `buildDoubleBracket` le reproduisent exactement, **sans être modifiés**. Nombre de qualifiés qui n'est pas une puissance de 2 : les exempts vont aux meilleures têtes de série, comme en [élimination simple](#exempts).
+
+### Croisement automatique
+
+1. Les qualifiés sont pris **par niveau** : tous les 1ers, puis tous les 2es…, puis les meilleurs d'un rang. Chaque niveau prend les têtes de série suivantes : les 1ers ont les meilleures (et les exempts), donc ils affrontent des 2es au premier tour.
+2. Dans le niveau des 1ers, les poules sont placées en ordre **« bits inversés »** : A en haut, B en bas, C dans le quart du haut restant, D dans celui du bas… Deux poules voisines sont toujours dans des demi-arbres opposés.
+3. Chaque 2e (puis 3e…) va à la place libre où il rencontre le **plus tard possible** une équipe de sa poule ; à égalité, face au 1er de la poule associée (A↔B, C↔D), puis à la plus petite tête de série.
+4. Contrôle : toutes les affectations d'un niveau (jusqu'à 8 poules) sont essayées ; une autre n'est retenue que si elle est **strictement** meilleure (rencontre d'une même poule plus tardive, puis moins de rencontres à ce tour, puis somme des tours plus grande). Au-delà de 8 poules : méthode gloutonne et avertissement `large_group_count`.
+
+Le tour où deux positions `p` et `q` (de 0 à S−1) peuvent se rencontrer au plus tôt vaut le nombre de bits de `p XOR q`.
+
+Exemple, 2 poules, 2 qualifiés par poule (arbre de 4) :
+
+```text
+1A ─┐
+    ├─┐
+2B ─┘ │
+      ├── finale : 1A et 2A ne se croisent qu'ici
+1B ─┐ │
+    ├─┘
+2A ─┘
+```
+
+Exemple, 4 poules, 2 qualifiés par poule (arbre de 8, têtes de série entre parenthèses) :
+
+```text
+demi-arbre du haut          demi-arbre du bas
+1A (1) – 2B (8)             1B (2) – 2A (7)
+1C (4) – 2D (5)             1D (3) – 2C (6)
+```
+
+Chaque demi-arbre a deux 1ers et deux 2es ; 1X et 2X sont toujours dans des demi-arbres opposés : ils ne peuvent se rencontrer qu'en finale.
+
+Exemple, 3 poules, 2 premiers + 2 meilleurs 3es (8 qualifiés) : 1A, 1C, 1B ont les têtes de série 1 à 3, les 2es les têtes 4 à 6, les meilleurs 3es les têtes 7 et 8. Aucune rencontre d'une même poule au premier tour ; avec trois qualifiés de la même poule, une rencontre avant la finale est inévitable (au plus tôt en demi-finale).
+
+Garanties et avertissements :
+
+- `same_group_first_round` : seulement si une rencontre d'une même poule au premier tour est **impossible à éviter** (ou imposée par un croisement explicite) ;
+- `same_group_early` : deux équipes d'une même poule peuvent se croiser avant le tour idéal (finale pour 2 qualifiés d'une poule, demi-finale pour 3 ou 4) ;
+- `single_group_crossing` : source à classement unique (suisse, élimination) : le croisement revient au placement `seeded`.
+
+### Égalités à la limite de qualification
+
+Une égalité **que les règles écrites ne tranchent pas** (lignes de même rang sportif) qui chevauche la limite de qualification n'est **jamais départagée** par la tête de série, l'identifiant ou le hasard. La prévisualisation renvoie `status: "manual_decision_required"` et, dans `ties`, les équipes concernées, la poule (ou `null` entre poules) et le nombre de places ; la génération est refusée (409 `EGALITE_A_TRANCHER`).
+
+L'administrateur tranche avec `tiebreaks` dans la règle (`PUT /stages/{stageId}/qualification`) : la liste **exacte** des équipes à égalité, dans l'ordre voulu. Si une correction change l'égalité (autres équipes), la décision ne s'applique plus et le blocage revient. Une égalité sans effet sur la qualification (deux équipes toutes deux qualifiées) ne bloque rien : leur ordre suit alors les statistiques, puis la tête de série, puis l'identifiant. Exemples : top 3 d'une élimination simple (les deux demi-finalistes perdants sont ex æquo pour 1 place) ; deux équipes de suisse qui ne diffèrent que par la tête de série à la limite.
+
+### Seeding automatique ou manuel
+
+`PUT /stages/{stageId}/seeding { "mode": "AUTO" | "MANUAL", "order"?: [...] }` (stocké dans `settings.seeding`, `auto` ou `manual`, et `settings.seedingOrder`).
+
+- `AUTO` : têtes de série déduites des règles ; pour la première phase, `Team.seed` puis identifiant (exactement comme #35).
+- `MANUAL` : `order` va de la tête de série 1 à la dernière, placement standard. Il doit contenir **exactement** les équipes qualifiées (ou, pour la première phase, les inscrits). Erreurs, toutes rendues en même temps, avec le champ (`order.3`) : doublon, équipe absente, équipe non qualifiée, équipe d'un autre tournoi, équipe inconnue. Le manuel n'est accepté que lorsque les qualifiés sont connus (sinon 409) et revérifié à chaque génération (409 `SEEDING_INVALIDE` s'il ne correspond plus). Une première phase en `manual` sans `order` garde l'ancien sens : `Team.seed`.
+
+### Génération
+
+`POST /stages/{stageId}/generate { "confirmInvalidation"?: true }`, en **une transaction** qui verrouille la phase :
+
+1. vérifications : tournoi interne, phase cible à élimination, phase non commencée (verrou de phase de #54 sur l'horloge du serveur, et aucun résultat), phase source terminée, aucune égalité à trancher, seeding manuel valide ;
+2. qualifiés et têtes de série, puis `generateMatches` (#35) : **le même générateur** que la première phase ;
+3. première génération : `createMatches` ; regénération : mise à jour **en place** par `(round, number)` (les identifiants de match, donc les pronostics, sont conservés), ajout ou suppression des matchs qui changent ;
+4. trace dans `settings.generation` (date, empreinte des résultats de la source, règle, têtes de série), recalcul unique de la phase (ADR 0005), audit `stage.generated`.
+
+Une erreur à n'importe quelle étape annule tout. Regénérer est permis tant que la phase n'a pas commencé ; ensuite 409 `PHASE_COMMENCEE`. Un `PUT /seeding` sur une phase déjà générée la regénère dans la même transaction.
+
+`GET /stages/{stageId}/qualification-preview` montre tout cela **sans rien écrire** : qualifiés et origine (« 1er du groupe A », « meilleur 3e n° 1 (3e du groupe B) »), positions de l'arbre, avertissements, égalités, `sourceComplete`, `generated`, `stale` et `staleReasons`.
+
+### Interactions avec les corrections (#49) et les pronostics d'arbre (#53)
+
+- **Correction d'un résultat de la phase source** après la génération : la phase cible n'est **jamais modifiée automatiquement**. L'empreinte des résultats change : la prévisualisation renvoie `stale: true` (`source_results_changed`, et `placement_changed` si les qualifiés ou leur ordre changent). Si des matchs de la phase cible ont commencé, l'avertissement `target_started` le dit ; la regénération est alors refusée et la suite relève d'une décision de l'administrateur.
+- **Pronostics** : une regénération ou un nouveau seeding qui rend invalides des choix d'arbre (équipe qui ne peut plus atteindre le match) ou des pronostics de match (équipe qui ne joue plus le match) est refusée (409 `invalidation_required`, avec les deux comptes) tant que `confirmInvalidation` n'est pas fourni. Avec la confirmation, rien n'est supprimé : les choix d'arbre invalides apparaissent dans `warnings` à la lecture (#53), les pronostics de match restent et ne rapportent aucun point. Une regénération qui supprimerait un match portant des pronostics est toujours refusée (409 `PRONOSTICS_SUR_MATCHS_SUPPRIMES`).
+
+### Journal d'audit
+
+`stage.qualification.changed` (règle avant et après : places, comptes), `stage.seeding.changed` (mode et nombre d'équipes), `stage.generated` (qualifiés, matchs, regénération, pronostics invalidés). Acteur, cible `stage:<id>`, **aucun nom** d'équipe ni de joueur.
+
+### Phases sources en poules, suisse ou FFA
+
+L'API ne génère et ne saisit pas encore ces formats (#163). Le classement source les lit sous cette forme, que leur futur générateur devra écrire :
+
+- poules : `settings.groupAssignments` (identifiants d'équipes par poule, A, B…) ou, à défaut, le serpentin de `buildGroups` sur `settings.groups` ; un match = deux emplacements ; son résultat = le `ResultEvent` en vigueur (manches gagnées) ;
+- ronde suisse : un match par appariement (`round` = ronde), un exempt = un match dont l'autre emplacement est `isBye` ; `settings.rounds` rondes prévues ;
+- FFA : un match = un lobby (N emplacements), une manche = un `MatchGame` dont `result.ranking` liste les participants du 1er au dernier ; `settings.rounds` manches prévues.
+
+### Limites
+
+- Phase cible : élimination simple ou double seulement (409 `FORMAT_INCOMPATIBLE` sinon).
+- Une seule phase source par phase cible.
+- Tournois importés : exclus (409 `TOURNOI_IMPORTE`), leurs phases viennent de la source.
+- Les égalités entre poules se comparent sur des moyennes : si les poules n'ont pas la même taille, l'avertissement invite à vérifier.
+- Pas de tirage au sort ; pas d'inscriptions, check-in ni liste d'attente (#30 à #32).
+
 ## À documenter par format
 
 - Génération des matchs et des tours.
 - Réglages : BO par tour, barème (victoire, nul, défaite, placement en FFA).
 - Départage : confrontation directe, différence de manches, Buchholz.
-- Qualification vers l'étape suivante (ex. 1er de A contre 2e de B).
+- Qualification vers l'étape suivante (ex. 1er de A contre 2e de B) : voir [Qualifications et seeding](#qualifications-et-seeding).
 
 ## Pronostic d'arbre complet
 
