@@ -29,6 +29,7 @@ const PAGES: [string, string][] = [
   ["/admin/pronostics?tournoi=coupe-hiver", "Pronostics et Pick'em"],
   ["/admin/litiges", "Litiges"],
   ["/admin/imports?q=lucioles", "Imports start.gg"],
+  ["/admin/audit", "Journal d'audit"],
 ];
 
 for (const [path, title] of PAGES) {
@@ -38,6 +39,16 @@ for (const [path, title] of PAGES) {
     await expectNoSeriousViolations(page);
   });
 }
+
+test("journal d'audit filtré par action", async ({ page }) => {
+  await openAsAdmin(page, "/admin/audit");
+  await page.getByLabel("Action").selectOption("score.corrected");
+  await page.getByRole("button", { name: "Filtrer" }).click();
+  await expect(page).toHaveURL(/action=score.corrected/);
+  const rows = page.getByRole("region", { name: /journal d'audit/ }).getByRole("row");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1)).toContainText("Score corrigé");
+});
 
 test("filtrer les tournois par source", async ({ page }) => {
   await openAsAdmin(page, "/admin/tournois");

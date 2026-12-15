@@ -75,7 +75,11 @@ export async function addStatistic(_: State, form: FormData) {
 export async function duplicateTournament(_: State, form: FormData) {
   let target: string | undefined;
   const result = await asAdmin(async (api) => {
-    const duplicated = await api.duplicateTournament(text(form, "tournamentId"));
+    const duplicated = await api.duplicateTournament(text(form, "tournamentId"), {
+      name: text(form, "name"),
+      startsAt: text(form, "startsAt"),
+      endsAt: text(form, "endsAt"),
+    });
     target = duplicated.id;
     return duplicated;
   });
@@ -153,7 +157,11 @@ export async function recordResult(_: State, form: FormData) {
   } else {
     return fail("Choisis le type de saisie.");
   }
-  return asAdmin((api) => api.recordResult(text(form, "matchId"), input));
+  const correction = text(form, "played") === "true" ? text(form, "reason") : null;
+  if (correction === "")
+    return fail("Indique le motif de la correction : il est inscrit au journal d'audit.");
+  const bestOf = Number(text(form, "bestOf")) || 1;
+  return asAdmin((api) => api.recordResult(text(form, "matchId"), input, { bestOf, correction }));
 }
 
 /** Le fichier est relu ici avec le même contrôle que l'aperçu : rien n'est envoyé s'il reste une erreur. */

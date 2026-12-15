@@ -1,3 +1,4 @@
+import type { BracketStage } from "@lislestart/shared";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache, Suspense } from "react";
@@ -27,11 +28,29 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 async function loadPredictions(id: string): Promise<TournamentPredictions> {
   const [api, user] = await Promise.all([getPredictionsApi(), getCurrentUser()]);
-  const [crowd, friends] = await Promise.all([
+  const [crowd, friends, mine] = await Promise.all([
     api.crowd(id).catch(() => null),
     user ? api.friends(id).catch(() => null) : null,
+    user ? api.mine(id).catch(() => null) : null,
   ]);
-  return { crowd, friends, signedIn: user !== null };
+  return { crowd, friends, signedIn: user !== null, tournamentId: id, mine };
+}
+
+/** Mes arbres déjà saisis, pour pré-remplir l'onglet Pronostiquer (élimination simple). */
+async function loadBrackets(
+  stages: BracketStage[],
+): Promise<Record<string, Record<string, string>>> {
+  const api = await getPredictionsApi();
+  const saved = await Promise.all(
+    stages
+      .filter((stage) => stage.format === "single_elimination")
+      .map((stage) => api.myBracket(stage.id).catch(() => null)),
+  );
+  return Object.fromEntries(
+    saved
+      .filter((b) => b !== null)
+      .map((b) => [b.stageId, Object.fromEntries(b.picks.map((p) => [p.matchId, p.winnerTeamId]))]),
+  );
 }
 
 async function Bracket({ id }: { id: string }) {
@@ -39,6 +58,7 @@ async function Bracket({ id }: { id: string }) {
     load(getPublicApi().bracket(id)),
     loadPredictions(id),
   ]);
+  if (result.ok && predictions.signedIn) predictions.brackets = await loadBrackets(result.data);
   return <BracketSection result={result} predictions={predictions} />;
 }
 async function Participants({ id }: { id: string }) {

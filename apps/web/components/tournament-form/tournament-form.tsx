@@ -228,7 +228,7 @@ export function TournamentForm({ games, onSubmit, defaultValues }: TournamentFor
                     aria-current={isCurrent ? "step" : undefined}
                     className={cx(
                       "flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-control py-2.5 pr-4 pl-3 text-left",
-                      isCurrent ? "border-2 border-lime bg-surface" : "hover:bg-surface",
+                      isCurrent ? "border-2 border-lime-line bg-surface" : "hover:bg-surface",
                     )}
                   >
                     <span
@@ -237,7 +237,7 @@ export function TournamentForm({ games, onSubmit, defaultValues }: TournamentFor
                         isCurrent
                           ? "bg-lime text-on-accent"
                           : done
-                            ? "border border-lime bg-lime-soft"
+                            ? "border border-lime-line bg-lime-soft"
                             : "border border-line-strong text-fg-muted",
                       )}
                     >
@@ -284,7 +284,7 @@ export function TournamentForm({ games, onSubmit, defaultValues }: TournamentFor
             className={
               serverError
                 ? "rounded-panel border-2 border-alert bg-alert-soft p-5 type-body-m text-alert-text"
-                : "rounded-panel border-2 border-lime bg-lime-soft p-5 type-body-m text-fg"
+                : "rounded-panel border-2 border-lime-line bg-lime-soft p-5 type-body-m text-fg"
             }
           >
             {serverError ? (

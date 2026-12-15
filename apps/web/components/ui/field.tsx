@@ -26,7 +26,7 @@ export function controlA11y(id: string, error?: string, hint?: ReactNode): Contr
 /** Bordure des champs : 1 px au repos, lime au focus, 2 px corail en erreur (maquette). */
 export const controlClass = cx(
   "h-11 w-full min-w-0 rounded-control border border-line-control bg-night px-3 text-fg",
-  "placeholder:text-fg-muted focus:border-lime",
+  "placeholder:text-fg-muted focus:border-lime-line",
   "aria-[invalid=true]:border-2 aria-[invalid=true]:border-alert",
   "disabled:cursor-not-allowed disabled:border-dashed disabled:text-fg-muted",
 );

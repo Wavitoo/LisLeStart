@@ -21,6 +21,8 @@
   --color-fg-muted: #a3aac2;
   --color-on-accent: #0f1222;
   --color-lime: #c6f432;
+  /* Lime en trait (bordure, focus, texte court) : identique en sombre, assombri en clair (3:1 mini) */
+  --color-lime-line: #c6f432;
   --color-lime-soft: #22301a;
   --color-lime-text: #d9f78a;
   --color-violet: #8b7bff;
@@ -35,6 +37,7 @@
   --font-display: var(--font-barlow-condensed), "Barlow Condensed", system-ui, sans-serif;
   --font-sans: var(--font-manrope), Manrope, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+  --font-dys: var(--font-opendyslexic), OpenDyslexic, system-ui, sans-serif;
 
   --radius-nav: 8px;
   --radius-field: 10px;
@@ -210,7 +213,7 @@
   }
 
   :focus-visible {
-    outline: 3px solid var(--color-lime);
+    outline: 3px solid var(--color-lime-line);
     outline-offset: 2px;
   }
 }
@@ -224,7 +227,7 @@
   top: 16px;
   z-index: 50;
   background: var(--color-lime);
-  color: var(--color-night);
+  color: var(--color-on-accent);
   padding: 8px 12px;
 }
 
@@ -236,4 +239,44 @@
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+/*
+ * Préférences d'affichage (page Paramètres, cookie lu par app/layout.tsx).
+ * Thème clair : variables de la maquette Figma « · clair » ; le lime reste en aplat (boutons), ses
+ * traits passent à #4a6b00 et le corail à #b83c1b pour garder 3:1 (bordures) et 4,5:1 (texte).
+ */
+[data-theme="light"] {
+  color-scheme: light;
+  --color-night: #f2f4fa;
+  --color-sidebar: #e8ebf4;
+  --color-surface: #ffffff;
+  --color-raised: #f6f7fb;
+  --color-line: #dce0eb;
+  --color-line-strong: #bcc3d6;
+  --color-line-control: #6b7290;
+  --color-fg: #0f1222;
+  --color-fg-secondary: #33395a;
+  --color-fg-muted: #575e7c;
+  --color-lime-line: #4a6b00;
+  --color-lime-soft: #eef8c9;
+  --color-lime-text: #3e5500;
+  --color-violet: #6a58f0;
+  --color-violet-soft: #ece9ff;
+  --color-violet-text: #4636c4;
+  --color-alert: #b83c1b;
+  --color-live: #d93636;
+  --color-alert-soft: #ffe8e0;
+  --color-alert-text: #a3361a;
+}
+
+/* Police lisible pour les personnes dyslexiques : remplace le texte courant et les titres */
+[data-font="dys"] {
+  --font-sans: var(--font-dys);
+  --font-display: var(--font-dys);
+}
+
+/* Texte agrandi : les tailles des styles sont en rem, elles suivent la racine */
+[data-text="lg"] {
+  font-size: 112.5%;
 }

@@ -1,48 +1,17 @@
-import type { LeaderboardEntry } from "@lislestart/shared";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { InviteLink } from "@/components/groups/group-dialogs";
+import { LeaderRow } from "@/components/groups/leader-row";
 import { SiteShell } from "@/components/site/site-shell";
 import { SectionError } from "@/components/tournament/section";
 import { TintedIcon } from "@/components/ui/icon";
 import { PublicApiError } from "@/lib/api/public-api";
 import { getCurrentUser, getGroupsApi } from "@/lib/api/server";
-import { cx } from "@/lib/cx";
 import { plural } from "@/lib/plural";
 
 export const metadata: Metadata = { title: "Groupe · Seedline" };
 export const dynamic = "force-dynamic";
-
-function Row({ entry, isMe }: { entry: LeaderboardEntry; isMe: boolean }) {
-  return (
-    <li
-      className={cx(
-        "flex min-h-14 items-center gap-3 rounded-control pr-4 pl-3",
-        isMe && "border border-violet bg-violet-soft",
-      )}
-    >
-      <span className="w-7 shrink-0 text-right type-mono-s text-fg-muted">
-        <span className="sr-only">Rang </span>
-        {entry.rank}
-      </span>
-      <span
-        aria-hidden="true"
-        className="flex size-8 shrink-0 items-center justify-center rounded-full border border-violet bg-violet-soft type-label text-violet-text"
-      >
-        {entry.displayName.charAt(0).toUpperCase()}
-      </span>
-      <span className="min-w-0 flex-1 truncate type-body-m-strong text-fg">
-        {entry.displayName}
-        {isMe && " (moi)"}
-      </span>
-      <span className="type-mono-s whitespace-nowrap text-fg">
-        {entry.points.toLocaleString("fr-FR")}
-        <span className="sr-only"> points</span>
-      </span>
-    </li>
-  );
-}
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -109,7 +78,11 @@ export default async function GroupPage({ params }: Props) {
           ) : (
             <ol className="flex flex-col gap-1.5">
               {rows.map((entry) => (
-                <Row key={entry.userId} entry={entry} isMe={entry.userId === board.me?.userId} />
+                <LeaderRow
+                  key={entry.userId}
+                  entry={entry}
+                  isMe={entry.userId === board.me?.userId}
+                />
               ))}
             </ol>
           )}

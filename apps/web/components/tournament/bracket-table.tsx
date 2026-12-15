@@ -11,7 +11,7 @@ import {
   slotLabel,
   winnerName,
 } from "@/lib/tournament/format";
-import { NO_PREDICTIONS } from "./bracket";
+import { NO_PREDICTIONS, signedPickLabel } from "./bracket";
 import { MatchSheet } from "./match-sheet";
 import { ScrollRegion } from "./section";
 
@@ -75,6 +75,8 @@ function RoundTable({
       <tbody>
         {round.matches.map((match) => {
           const winner = winnerName(match);
+          const pick = signedPickLabel(match, predictions);
+          const action = pick === "À pronostiquer" ? "Pronostiquer" : pick ? "Modifier" : "Fiche";
           return (
             <tr key={match.id} data-match-id={match.id}>
               <th scope="row" className={`${td} text-left font-semibold`}>
@@ -119,9 +121,9 @@ function RoundTable({
                     <button
                       type="button"
                       className="text-lime-text underline underline-offset-2"
-                      aria-label={`Fiche du match ${matchName(round, match)}`}
+                      aria-label={`${action} : ${matchName(round, match)}`}
                     >
-                      Fiche
+                      {action}
                     </button>
                   }
                 />

@@ -10,7 +10,7 @@ import type {
   StartggSearchResult,
   StartggStatusResponse,
 } from "@lislestart/shared";
-import type { AdminApi, WriteResult } from "./admin-api";
+import { AUDIT_PAGE_SIZE, type AdminApi, type AuditEntry, type WriteResult } from "./admin-api";
 import { mockTournamentData } from "./mock-tournaments";
 
 /*
@@ -175,6 +175,82 @@ const SEARCH_RESULTS = [
   { slug: "open-des-remparts", name: "Open des Remparts", entrantCount: 32 },
   { slug: "coupe-des-lucioles", name: "Coupe des Lucioles", entrantCount: 64 },
   { slug: "tournoi-du-phare", name: "Tournoi du Phare", entrantCount: 24 },
+];
+
+/** Journal d'audit fictif (plus récent d'abord) : comptes simulés, aucune donnée réelle. */
+const MOCK_AUDIT: AuditEntry[] = [
+  {
+    id: "audit-8",
+    actorId: "mock-admin",
+    action: "dispute.decided",
+    target: "match:ch-q3",
+    before: { declarations: ["2-1", "1-2"] },
+    after: { scores: [2, 1], note: "Capture de l'écran de fin fournie" },
+    createdAt: "2026-12-15T16:42:00.000Z",
+  },
+  {
+    id: "audit-7",
+    actorId: null,
+    action: "pickem.resolved",
+    target: "pickem:q2",
+    before: { status: "locked" },
+    after: { status: "resolved", answer: "Team Orage" },
+    createdAt: "2026-12-15T16:30:00.000Z",
+  },
+  {
+    id: "audit-6",
+    actorId: "mock-admin",
+    action: "score.corrected",
+    target: "match:ch-q2",
+    before: { scores: [2, 0] },
+    after: { scores: [2, 1], reason: "Manche 2 mal reportée" },
+    createdAt: "2026-12-15T15:58:00.000Z",
+  },
+  {
+    id: "audit-5",
+    actorId: null,
+    action: "result.invalidated",
+    target: "match:ch-wf",
+    before: { winner: "Pixel Fury" },
+    after: null,
+    createdAt: "2026-12-15T15:58:00.000Z",
+  },
+  {
+    id: "audit-4",
+    actorId: "mock-admin",
+    action: "score.entered",
+    target: "match:ch-q2",
+    before: null,
+    after: { scores: [2, 0] },
+    createdAt: "2026-12-15T15:20:00.000Z",
+  },
+  {
+    id: "audit-3",
+    actorId: "mock-admin",
+    action: "match.started",
+    target: "match:ch-q2",
+    before: { status: "called" },
+    after: { status: "live" },
+    createdAt: "2026-12-15T14:35:00.000Z",
+  },
+  {
+    id: "audit-2",
+    actorId: "mock-admin",
+    action: "pickem.created",
+    target: "pickem:q1",
+    before: null,
+    after: { title: "Qui sera le plus souvent MVP ?", points: 30 },
+    createdAt: "2026-12-14T18:00:00.000Z",
+  },
+  {
+    id: "audit-1",
+    actorId: "mock-admin",
+    action: "tournament.created",
+    target: "tournament:coupe-hiver",
+    before: null,
+    after: { name: "Coupe d'hiver" },
+    createdAt: "2026-12-10T09:00:00.000Z",
+  },
 ];
 
 export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
@@ -605,6 +681,15 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
 
     async disputes() {
       return structuredClone(disputes);
+    },
+    async auditLog(query) {
+      const filtered = MOCK_AUDIT.filter(
+        (entry) =>
+          (!query.action || entry.action === query.action) &&
+          (!query.target || entry.target.includes(query.target)),
+      );
+      const start = query.cursor ? filtered.findIndex((e) => e.id === query.cursor) + 1 : 0;
+      return structuredClone(filtered.slice(start, start + AUDIT_PAGE_SIZE));
     },
     async decideDispute(id, input) {
       const dispute = disputes.find((candidate) => candidate.id === id);

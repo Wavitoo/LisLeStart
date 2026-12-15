@@ -2,7 +2,7 @@
 import type { BracketStage, ScheduledMatch } from "@lislestart/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mockTournamentData, type MockTournament } from "@/lib/api/mock-tournaments";
 import {
   describeMatch,
@@ -21,6 +21,9 @@ import { SectionLoading, type SectionData } from "./section";
 import { StandingsSection } from "./standings-section";
 import { TournamentView } from "./tournament-view";
 
+const actions = vi.hoisted(() => ({ predictMatch: vi.fn(), saveBracketPrediction: vi.fn() }));
+vi.mock("@/app/tournois/[id]/actions", () => actions);
+
 const data = mockTournamentData();
 const get = (id: string): MockTournament => {
   const tournament = data[id];
@@ -28,7 +31,8 @@ const get = (id: string): MockTournament => {
   return tournament;
 };
 const stageOf = (id: string): BracketStage => {
-  const stage = get(id).bracket[0];
+  // Premier arbre à élimination (la Coupe d'hiver commence par des poules)
+  const stage = get(id).bracket.find((s) => s.format.endsWith("elimination"));
   if (!stage) throw new Error(id);
   return stage;
 };
@@ -214,6 +218,33 @@ describe("Vue liste équivalente", () => {
   });
 });
 
+describe("Choix du graphique", () => {
+  it("une seule vue à la fois, choisie parmi les quatre ; la phase s'ouvre sur sa vue", async () => {
+    const user = userEvent.setup();
+    renderView(get("coupe-hiver"));
+    const kinds = screen.getByRole("tablist", { name: "Type de graphique" });
+    expect(
+      within(kinds)
+        .getAllByRole("tab")
+        .map((t) => t.textContent),
+    ).toEqual(["Arbre", "Grille (poules)", "Parcours", "Classement par manche"]);
+    // Coupe d'hiver : poules terminées, la phase en cours (double élimination) s'ouvre sur l'arbre
+    expect(within(kinds).getByRole("tab", { name: "Arbre" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("combobox", { name: "Phase" })).toBeInTheDocument();
+    await user.click(within(kinds).getByRole("tab", { name: "Parcours" }));
+    const panels = screen
+      .getAllByRole("tabpanel")
+      .filter((panel) => panel.getAttribute("aria-labelledby")?.includes("parcours"));
+    expect(panels).toHaveLength(1);
+    expect(
+      within(panels[0] as HTMLElement).getByRole("table", { name: /Parcours/ }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("États vides et erreurs", () => {
   it("tournoi sans données : un message par section", () => {
     renderView(get("ligue-babyfoot"));
@@ -316,7 +347,9 @@ describe("Structure de la page", () => {
 describe("Saisie de l'arbre de pronostics", () => {
   it("tout l'arbre se remplit au clavier, choix annoncés", async () => {
     const user = userEvent.setup();
-    const { container } = render(<BracketPicker stage={stageOf("open-echecs")} level={3} />);
+    const { container } = render(
+      <BracketPicker stage={stageOf("open-echecs")} level={3} tournamentId="open-echecs" />,
+    );
     const group = (name: string) => screen.getByRole("radiogroup", { name });
     expect(screen.queryByRole("radiogroup", { name: "Finale" })).not.toBeInTheDocument();
 
@@ -344,7 +377,9 @@ describe("Saisie de l'arbre de pronostics", () => {
 
   it("changer un vainqueur efface les tours suivants qui en dépendaient", async () => {
     const user = userEvent.setup();
-    const { container } = render(<BracketPicker stage={stageOf("open-echecs")} level={3} />);
+    const { container } = render(
+      <BracketPicker stage={stageOf("open-echecs")} level={3} tournamentId="open-echecs" />,
+    );
     const radios = (name: string) =>
       within(screen.getByRole("radiogroup", { name })).getAllByRole("radio");
 
@@ -356,5 +391,38 @@ describe("Saisie de l'arbre de pronostics", () => {
       radios("Demi-finale 1").some((radio) => radio.getAttribute("aria-checked") === "true"),
     ).toBe(false);
     expect(container.querySelector("[aria-live]")).toHaveTextContent("1 pronostic suivant effacé.");
+  });
+
+  it("valide l'arbre : envoie mes choix et annonce l'enregistrement", async () => {
+    actions.saveBracketPrediction.mockResolvedValue({
+      ok: true,
+      data: { completeness: { picked: 1, expected: 5 } },
+    });
+    const user = userEvent.setup();
+    const stage = stageOf("open-echecs");
+    const { container } = render(
+      <BracketPicker stage={stage} level={3} tournamentId="open-echecs" />,
+    );
+    const [first] = within(
+      screen.getByRole("radiogroup", { name: "Quart de finale 2" }),
+    ).getAllByRole("radio");
+    await user.click(first!);
+    await user.click(screen.getByRole("button", { name: "Valider mon arbre" }));
+
+    expect(actions.saveBracketPrediction).toHaveBeenCalledWith("open-echecs", stage.id, [
+      expect.objectContaining({ winnerTeamId: expect.any(String) }),
+    ]);
+    expect(container.querySelector("[aria-live]")).toHaveTextContent(
+      "Arbre enregistré : 1 sur 5 matchs pronostiqués.",
+    );
+  });
+
+  it("valider sans aucun choix explique quoi faire, sans appel à l'API", async () => {
+    actions.saveBracketPrediction.mockClear();
+    const user = userEvent.setup();
+    render(<BracketPicker stage={stageOf("open-echecs")} level={3} tournamentId="open-echecs" />);
+    await user.click(screen.getByRole("button", { name: "Valider mon arbre" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Choisis au moins un vainqueur");
+    expect(actions.saveBracketPrediction).not.toHaveBeenCalled();
   });
 });

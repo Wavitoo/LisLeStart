@@ -23,6 +23,7 @@ import { Chip } from "@/components/ui/chip";
 import { controlClass, Field } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icon";
 import { toParisInput } from "@/lib/admin/paris-time";
+import { nextEdition } from "@/lib/api/admin-api";
 import { getAdminApi } from "@/lib/api/server";
 import { plural } from "@/lib/plural";
 import {
@@ -302,7 +303,7 @@ export default async function ManageTournamentPage({ params }: Props) {
             </p>
             <ActionForm
               action={duplicateTournament}
-              hidden={{ tournamentId: tournament.id }}
+              hidden={{ tournamentId: tournament.id, ...nextEdition(tournament) }}
               submitLabel="Dupliquer le tournoi"
               pendingLabel="Duplication…"
             />

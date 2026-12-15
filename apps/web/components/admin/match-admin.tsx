@@ -105,7 +105,12 @@ export function MatchAdmin({ match }: { match: AdminMatch }) {
         ) : (
           <ActionForm
             action={recordResult}
-            hidden={{ matchId: match.id, outcome }}
+            hidden={{
+              matchId: match.id,
+              outcome,
+              bestOf: String(match.bestOf),
+              played: String(played),
+            }}
             submitLabel={
               <>
                 {played ? "Corriger" : "Enregistrer"}
@@ -172,10 +177,27 @@ export function MatchAdmin({ match }: { match: AdminMatch }) {
               )}
             </div>
             {played && (
-              <p className="type-caption text-fg-muted">
-                Une correction est inscrite au journal d&apos;audit et relance le recalcul en
-                cascade.
-              </p>
+              <>
+                <Field
+                  id={`${id}-reason`}
+                  label="Motif de la correction"
+                  hint="Inscrit au journal d'audit, par exemple « litige tranché : score validé par l'arbitre »."
+                >
+                  {(a11y) => (
+                    <input
+                      {...a11y}
+                      name="reason"
+                      required
+                      maxLength={500}
+                      className={controlClass}
+                    />
+                  )}
+                </Field>
+                <p className="type-caption text-fg-muted">
+                  Une correction est inscrite au journal d&apos;audit et relance le recalcul en
+                  cascade.
+                </p>
+              </>
             )}
           </ActionForm>
         )}

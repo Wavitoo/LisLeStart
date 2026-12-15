@@ -1,6 +1,7 @@
 import type { Source } from "@lislestart/shared";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { nextEdition } from "@/lib/api/admin-api";
 import { duplicateTournament } from "@/app/admin/actions";
 import { ActionForm } from "@/components/admin/action-form";
 import {
@@ -185,7 +186,7 @@ export default async function AdminTournamentsPage({ searchParams }: Props) {
                         {!tournament.readOnly && (
                           <ActionForm
                             action={duplicateTournament}
-                            hidden={{ tournamentId: tournament.id }}
+                            hidden={{ tournamentId: tournament.id, ...nextEdition(tournament) }}
                             submitLabel={
                               <>
                                 Dupliquer<span className="sr-only"> {tournament.name}</span>

@@ -2,13 +2,19 @@
 import type { BracketStage } from "@lislestart/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MOCK_SPECTATOR_ID } from "@/lib/api/auth-api";
 import { mockTournamentData } from "@/lib/api/mock-tournaments";
 import { createMockPredictionsApi, type TournamentPredictions } from "@/lib/api/predictions-api";
 import { Bracket } from "./bracket";
 
-const stage = mockTournamentData()["coupe-hiver"]?.bracket[0] as BracketStage;
+const actions = vi.hoisted(() => ({ predictMatch: vi.fn(), saveBracketPrediction: vi.fn() }));
+vi.mock("@/app/tournois/[id]/actions", () => actions);
+beforeEach(() => vi.clearAllMocks());
+
+const stage = mockTournamentData()["coupe-hiver"]?.bracket.find(
+  (s) => s.format === "double_elimination",
+) as BracketStage;
 const api = createMockPredictionsApi({
   id: MOCK_SPECTATOR_ID,
   email: "pacome@seedline.test",
@@ -22,6 +28,8 @@ beforeAll(async () => {
     crowd: await api.crowd("coupe-hiver"),
     friends: await api.friends("coupe-hiver"),
     signedIn: true,
+    tournamentId: "coupe-hiver",
+    mine: [],
   };
 });
 
@@ -58,6 +66,62 @@ describe("Fiche d'un match", () => {
     expect(dialog).toHaveTextContent("Répartition et choix des amis au coup d'envoi");
     expect(within(dialog).queryByRole("region", { name: "Mes amis" })).toBeNull();
     expect(dialog).not.toHaveTextContent("%");
+  });
+
+  it("avant verrouillage : vainqueur et score choisis au clavier, puis validés", async () => {
+    actions.predictMatch.mockResolvedValue({ ok: true, data: {} });
+    const { user, dialog } = await open(/^Demi-finale 2 :/, signedIn);
+    const winners = within(dialog).getAllByRole("radio");
+    winners[1]?.focus();
+    await user.keyboard(" ");
+    const second = stage.rounds[1]?.matches[1]?.slots[1];
+    const scores = within(dialog).getByRole("radiogroup", { name: /Score exact/ });
+    await user.click(within(scores).getByRole("radio", { name: "2-1" }));
+    await user.click(within(dialog).getByRole("button", { name: "Valider mon prono" }));
+
+    // Score renvoyé dans l'ordre des emplacements : l'emplacement 1 gagne 2-1 → [1, 2]
+    expect(actions.predictMatch).toHaveBeenCalledWith("coupe-hiver", expect.any(String), {
+      winnerId: second?.participantId,
+      score: [1, 2],
+    });
+    expect(await within(dialog).findByRole("status")).toHaveTextContent(
+      `Pronostic enregistré : ${second?.name} gagne 2-1.`,
+    );
+  });
+
+  it("avant verrouillage : sans vainqueur, l'erreur est liée au groupe de choix", async () => {
+    const { user, dialog } = await open(/^Demi-finale 2 :/, signedIn);
+    await user.click(within(dialog).getByRole("button", { name: "Valider mon prono" }));
+    const group = within(dialog).getByRole("radiogroup", { name: "Qui gagne ?" });
+    expect(group).toHaveAttribute("aria-invalid", "true");
+    expect(group).toHaveAccessibleDescription(/Choisis le vainqueur/);
+    expect(actions.predictMatch).not.toHaveBeenCalled();
+  });
+
+  it("un match ouvert est marqué « à pronostiquer », puis « pronostiqué » une fois choisi", () => {
+    const { rerender } = render(<Bracket stage={stage} level={3} predictions={signedIn} />);
+    const semi = () => screen.getByRole("button", { name: /^Demi-finale 2 :/ });
+    expect(semi()).toHaveAccessibleName(/, à pronostiquer$/);
+    // Match déjà joué : pas de marque
+    expect(screen.getByRole("button", { name: /^Quart de finale 1 :/ })).not.toHaveAccessibleName(
+      /pronostiqu/,
+    );
+    const mine = [{ matchId: semi().dataset.matchId ?? "" }] as TournamentPredictions["mine"];
+    rerender(<Bracket stage={stage} level={3} predictions={{ ...signedIn, mine }} />);
+    expect(semi()).toHaveAccessibleName(/, pronostiqué$/);
+  });
+
+  it("avant verrouillage : le refus de l'API s'affiche", async () => {
+    actions.predictMatch.mockResolvedValue({
+      ok: false,
+      message: "Pronostic fermé : le match a commencé.",
+    });
+    const { user, dialog } = await open(/^Demi-finale 2 :/, signedIn);
+    await user.click(within(dialog).getAllByRole("radio")[0] as HTMLElement);
+    await user.click(within(dialog).getByRole("button", { name: "Valider mon prono" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Pronostic fermé : le match a commencé.",
+    );
   });
 
   it("sans session : invite à se connecter pour voir les amis", async () => {

@@ -1,16 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { MOCK_SPECTATOR_CREDENTIALS } from "../lib/api/auth-api";
-import { waitForForm } from "./helpers";
-
-async function loginAsSpectator(page: Page, next: string) {
-  await page.goto(`/connexion?suite=${encodeURIComponent(next)}`);
-  await waitForForm(page);
-  await page.getByLabel("Email").fill(MOCK_SPECTATOR_CREDENTIALS.email);
-  await page.getByLabel("Mot de passe", { exact: true }).fill(MOCK_SPECTATOR_CREDENTIALS.password);
-  await page.getByRole("button", { name: "Se connecter" }).click();
-  await expect(page).toHaveURL(new RegExp(`${next.replace("?", "\\?")}$`));
-}
+import { loginAsSpectator } from "./helpers";
 
 async function expectNoBlockingViolation(page: Page) {
   const { violations } = await new AxeBuilder({ page })

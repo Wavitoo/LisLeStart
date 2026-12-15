@@ -5,13 +5,15 @@ import { cx } from "@/lib/cx";
  * Chip d'état (composant Figma 2:29) : icône + mot, jamais la couleur seule.
  * « live » reprend la variante Direct ; « neutral » sert aux états sans variante dessinée.
  */
-type Variant = "live" | "neutral" | "success" | "alert";
+type Variant = "live" | "neutral" | "success" | "alert" | "predict";
 
 const VARIANTS: Record<Variant, string> = {
   live: "bg-lime-soft text-lime-text",
   success: "bg-lime-soft text-lime-text",
   neutral: "bg-raised text-fg-secondary",
   alert: "bg-alert-soft text-alert-text",
+  // Violet : couleur des pronostics dans la charte
+  predict: "bg-violet-soft text-violet-text",
 };
 
 export function Chip({

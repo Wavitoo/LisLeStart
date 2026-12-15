@@ -69,7 +69,7 @@ function GroupTable({
       <tbody>
         {group.rows.map((row) => (
           <tr key={row.participantId}>
-            <td className={cx(td, "w-14 type-mono-s font-bold text-lime")}>
+            <td className={cx(td, "w-14 type-mono-s font-bold text-lime-line")}>
               <span aria-hidden="true">#</span>
               {row.rank}
             </td>
