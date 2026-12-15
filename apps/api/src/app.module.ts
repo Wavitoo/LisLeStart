@@ -15,6 +15,7 @@ import { MatchesModule } from "./matches/matches.module";
 import { PredictionsModule } from "./predictions/predictions.module";
 import { PrismaModule } from "./prisma/prisma.service";
 import { RealtimeModule } from "./realtime/realtime.module";
+import { RegistrationsModule } from "./registrations/registrations.module";
 import { SyncInfraModule } from "./sync/sync-infra.module";
 import { SyncModule } from "./sync/sync.module";
 import { TournamentsModule } from "./tournaments/tournaments.module";
@@ -49,6 +50,7 @@ class ConfigModule {}
     PredictionsModule,
     GroupsModule,
     TournamentsModule,
+    RegistrationsModule,
     MatchesModule,
     SyncInfraModule,
     ConnectorRegistryModule,

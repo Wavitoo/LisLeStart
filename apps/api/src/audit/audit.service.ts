@@ -30,6 +30,16 @@ export const AUDIT_ACTIONS = [
   "sync.finished",
   /** Mode de pronostic d'une phase changé par un administrateur (#53) : ancien et nouveau mode. */
   "stage.predictionMode.changed",
+  /**
+   * Inscriptions (#30) : décisions d'un administrateur et promotions automatiques (acteur null).
+   * Identifiants et statuts seulement : jamais de pseudo, de réponse ni de motif.
+   */
+  "registration.accepted",
+  "registration.rejected",
+  "registration.removed",
+  "registration.promoted",
+  "registration.settings.changed",
+  "registration.fields.changed",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
