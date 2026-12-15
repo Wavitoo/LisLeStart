@@ -67,7 +67,7 @@ export function Select({
                 className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-field px-3 type-body-m text-fg outline-none data-[highlighted]:bg-lime-soft data-[state=checked]:font-semibold"
               >
                 <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
-                <SelectPrimitive.ItemIndicator aria-hidden="true" className="text-lime">
+                <SelectPrimitive.ItemIndicator aria-hidden="true" className="text-lime-line">
                   ✓
                 </SelectPrimitive.ItemIndicator>
               </SelectPrimitive.Item>

@@ -2,21 +2,26 @@ import type { ReactNode } from "react";
 import { getCurrentUser } from "@/lib/api/server";
 import { AppShell, type NavSection } from "./app-shell";
 
-/*
- * Barre latérale publique (maquette web v2) : seules les pages livrées y figurent. Mes pronostics,
- * Classements et Dashboard viendront avec leurs pages.
- */
+/* Barre latérale publique (maquette web v2). */
 const BROWSE: NavSection = {
   title: "Parcourir",
   items: [
     { href: "/", label: "Accueil", icon: "home" },
     { href: "/tournois", label: "Tournois", icon: "trophy" },
+    { href: "/classements", label: "Classements", icon: "chart" },
+    { href: "/dashboard", label: "Dashboard", icon: "expand" },
   ],
+};
+/** Réglages d'affichage : accessibles même sans compte. */
+const SETTINGS: NavSection = {
+  title: "Préférences",
+  items: [{ href: "/parametres", label: "Paramètres", icon: "eye" }],
 };
 /** Pages liées au compte : affichées seulement une fois connecté. */
 const COMMUNITY: NavSection = {
   title: "Communauté",
   items: [
+    { href: "/pronostics", label: "Mes pronostics", icon: "target" },
     { href: "/groupes", label: "Groupes", icon: "users" },
     { href: "/profil", label: "Badges et titres", icon: "medal" },
   ],
@@ -34,7 +39,11 @@ export async function SiteShell({ children }: { children: ReactNode }) {
       homeHref="/"
       navLabel="Navigation principale"
       sections={
-        !user ? [BROWSE] : user.role === "admin" ? [BROWSE, COMMUNITY, ADMIN] : [BROWSE, COMMUNITY]
+        !user
+          ? [BROWSE, SETTINGS]
+          : user.role === "admin"
+            ? [BROWSE, COMMUNITY, ADMIN, SETTINGS]
+            : [BROWSE, COMMUNITY, SETTINGS]
       }
       user={user}
     >

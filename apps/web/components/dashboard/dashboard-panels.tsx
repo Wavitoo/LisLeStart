@@ -142,7 +142,7 @@ function slotState(match: BracketMatch, slot: BracketMatch["slots"][number]): Sl
 }
 
 const SLOT_STYLES: Record<SlotState, string> = {
-  live: "border-2 border-lime bg-lime-soft text-fg",
+  live: "border-2 border-lime-line bg-lime-soft text-fg",
   winner: "border border-line bg-raised text-fg",
   loser: "border border-line bg-raised text-fg-muted",
   none: "border border-line bg-raised text-fg",

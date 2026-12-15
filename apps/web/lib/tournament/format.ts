@@ -242,3 +242,22 @@ export function tournamentStatus(
   if (now < Date.parse(tournament.startsAt)) return "upcoming";
   return now > Date.parse(tournament.endsAt) ? "done" : "live";
 }
+
+/**
+ * État de pronostic d'un match pour l'utilisateur : « À pronostiquer » tant qu'il est ouvert
+ * (à venir, adversaires connus, absent de la répartition publiée au coup d'envoi), « Pronostiqué »
+ * si j'ai déjà choisi ; null quand le match n'est plus ouvert.
+ */
+export function pickLabel(
+  match: BracketMatch,
+  lockedIds: readonly string[] | null,
+  mine: readonly { matchId: string }[] | null,
+): "À pronostiquer" | "Pronostiqué" | null {
+  const open =
+    (match.status === "scheduled" || match.status === "called") &&
+    match.slots.length === 2 &&
+    match.slots.every((slot) => slotKind(slot) === "participant") &&
+    !lockedIds?.includes(match.id);
+  if (!open) return null;
+  return mine?.some((p) => p.matchId === match.id) ? "Pronostiqué" : "À pronostiquer";
+}

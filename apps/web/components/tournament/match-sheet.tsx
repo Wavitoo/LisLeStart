@@ -9,6 +9,7 @@ import type { TournamentPredictions } from "@/lib/api/predictions-api";
 import { cx } from "@/lib/cx";
 import { plural } from "@/lib/plural";
 import { formatTime, MATCH_STATUS_LABELS } from "@/lib/tournament/format";
+import { PredictForm } from "./predict-form";
 
 const formatScore = ([a, b]: [number, number]) => `${a} – ${b}`;
 const sameScore = (a: [number, number] | null | undefined, b: [number, number]) =>
@@ -273,7 +274,20 @@ export function MatchSheet({
       ?.predictions.find((p) => p.isMe)?.score ?? null;
 
   let body: ReactNode;
-  if (!predictions.crowd) {
+  if (!crowd && (match.status === "scheduled" || match.status === "called")) {
+    // Ouvert : le formulaire d'abord, la répartition restera cachée jusqu'au coup d'envoi.
+    body = (
+      <>
+        <section aria-labelledby={`prono-${match.id}`} className="flex flex-col gap-3">
+          <h3 id={`prono-${match.id}`} className={h3}>
+            Mon pronostic
+          </h3>
+          <PredictForm match={match} predictions={predictions} />
+        </section>
+        <Hidden />
+      </>
+    );
+  } else if (!predictions.crowd) {
     body = (
       <p className="type-body-m text-fg-secondary">
         La répartition du public est indisponible pour le moment.

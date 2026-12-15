@@ -98,13 +98,15 @@ test.describe("Page tournoi : clavier seul", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("main")).toBeFocused();
 
-    // 2. Fil d'Ariane, puis navigation interne : les quatre ancres, dans l'ordre
+    // 2. Fil d'Ariane, lien du dashboard plein écran, puis navigation interne : les quatre ancres
     await page.keyboard.press("Tab");
     await expect(
       page
         .getByRole("navigation", { name: "Fil d'Ariane" })
         .getByRole("link", { name: "Tournois" }),
     ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "Dashboard plein écran" })).toBeFocused();
     const nav = page.getByRole("navigation", { name: "Sections du tournoi" });
     for (const label of ["Arbre", "Participants", "Planning", "Classement"]) {
       await page.keyboard.press("Tab");
@@ -129,7 +131,15 @@ test.describe("Page tournoi : clavier seul", () => {
     });
     expect(outline).toBe("solid 3px rgb(198, 244, 50)");
 
-    // 4. Arbre : la zone de défilement prend le focus et défile aux flèches
+    // 4. Choix du graphique : la phase, puis le type (ouvert sur l'arbre de la phase en cours)
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("combobox", { name: "Phase" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    const arbre = page.getByRole("tab", { name: "Arbre" });
+    await expect(arbre).toBeFocused();
+    await expect(arbre).toHaveAttribute("aria-selected", "true");
+
+    // 5. Arbre : la zone de défilement prend le focus et défile aux flèches
     await page.keyboard.press("Tab");
     const winners = page.getByRole("region", { name: "Tableau principal, défilement horizontal" });
     await expect(winners).toBeFocused();
@@ -139,7 +149,7 @@ test.describe("Page tournoi : clavier seul", () => {
     await page.keyboard.press("ArrowRight");
     await expect.poll(() => winners.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
 
-    // 5. Les matchs ouvrent leur fiche : Tab les parcourt dans l'ordre, puis passe à la zone suivante
+    // 6. Les matchs ouvrent leur fiche : Tab les parcourt dans l'ordre, puis passe à la zone suivante
     const matches = winners.getByRole("button");
     const count = await matches.count();
     expect(count).toBeGreaterThan(0);

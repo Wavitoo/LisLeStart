@@ -23,6 +23,21 @@ import type {
 import { MESSAGES } from "./auth-api";
 import { createMockAdminStore } from "./mock-admin";
 
+/** Réponses des connecteurs (`GET /connectors/:id/search`, `POST /connectors/:id/resolve`). */
+interface ConnectorSearchPage {
+  results: {
+    reference: string;
+    name: string;
+    startsAt: string | null;
+    participants: number | null;
+    url: string | null;
+  }[];
+}
+interface ConnectorPreview {
+  events: { reference: string }[];
+  selected: { event: { reference: string } } | null;
+}
+
 /** Résultat d'une création : le formulaire affiche `message` en haut de page en cas d'échec. */
 export type CreateTournamentResult =
   { ok: true; tournament: CreatedTournament } | { ok: false; message: string };
@@ -35,6 +50,81 @@ export interface MatchScheduleInput {
   durationMinutes: number | null;
   station: string | null;
 }
+
+/** Nouvelle édition d'un tournoi dupliqué (`POST /tournaments/:id/duplicate`). */
+export interface NewEdition {
+  name: string;
+  startsAt: string;
+  endsAt: string;
+}
+
+/** Édition suivante proposée par défaut : même durée, une semaine plus tard, « (copie) » au nom. */
+export function nextEdition(t: { name: string; startsAt: string; endsAt: string }): NewEdition {
+  const week = 7 * 24 * 3600 * 1000;
+  const shift = (iso: string) => new Date(new Date(iso).getTime() + week).toISOString();
+  return { name: `${t.name} (copie)`, startsAt: shift(t.startsAt), endsAt: shift(t.endsAt) };
+}
+
+/**
+ * Score par participant → manches de `POST /matches/:id/result`. En BO1 le score est celui de
+ * l'unique manche (13-9) ; au-delà c'est un nombre de manches gagnées (2-1), rejouées une à une
+ * en finissant par celles du vainqueur (l'API refuse une manche après la victoire).
+ */
+export function toGames(scores: number[], bestOf: number): { scores: [number, number] }[] {
+  const [a = 0, b = 0] = scores;
+  if (bestOf <= 1) return [{ scores: [a, b] }];
+  const won = (first: boolean) => ({ scores: (first ? [1, 0] : [0, 1]) as [number, number] });
+  const winnerFirst = a > b;
+  return [
+    ...Array.from({ length: Math.min(a, b) }, () => won(!winnerFirst)),
+    ...Array.from({ length: Math.max(a, b) }, () => won(winnerFirst)),
+  ];
+}
+
+/** Actions du journal d'audit, mêmes valeurs que `AUDIT_ACTIONS` de l'API (`apps/api/src/audit`). */
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  "tournament.created": "Tournoi créé",
+  "score.entered": "Score saisi",
+  "match.started": "Match lancé",
+  "score.corrected": "Score corrigé",
+  "result.invalidated": "Résultat invalidé (recalcul)",
+  "dispute.decided": "Litige tranché",
+  "pickem.created": "Pick'em créé",
+  "pickem.resolved": "Pick'em résolu",
+  "pickem.cancelled": "Pick'em annulé",
+  "tournament.imported": "Tournoi importé",
+  "tournament.purged": "Tournoi importé purgé",
+  "participant.anonymized": "Participant anonymisé",
+  "sync.enabled": "Synchro activée",
+  "sync.disabled": "Synchro désactivée",
+  "sync.paused": "Synchro en pause",
+  "sync.resumed": "Synchro reprise",
+  "sync.token_rejected": "Jeton start.gg refusé",
+  "sync.finished": "Synchro terminée",
+  "stage.predictionMode.changed": "Mode de pronostic changé",
+};
+
+/** Entrée de `GET /audit` (append-only, plus récente d'abord). */
+export interface AuditEntry {
+  id: string;
+  /** null : action automatique (résolution de Pick'em, synchro start.gg). */
+  actorId: string | null;
+  action: string;
+  /** « type:id », ex. « match:clx… ». */
+  target: string;
+  before: unknown;
+  after: unknown;
+  createdAt: string;
+}
+
+export interface AuditQuery {
+  action?: string;
+  target?: string;
+  /** Id de la dernière entrée reçue, pour la page suivante. */
+  cursor?: string;
+}
+
+export const AUDIT_PAGE_SIZE = 50;
 
 /**
  * Appels du back-office (contrat dans docs/web.md). Deux implémentations derrière la même
@@ -50,7 +140,7 @@ export interface AdminApi {
   listTournaments(): Promise<AdminTournamentSummary[] | null>;
   tournament(id: string): Promise<AdminTournamentDetail | null>;
   createTournament(input: CreateTournamentInput): Promise<CreateTournamentResult>;
-  duplicateTournament(id: string): Promise<WriteResult & { id?: string }>;
+  duplicateTournament(id: string, edition: NewEdition): Promise<WriteResult & { id?: string }>;
   saveTemplate(id: string, name: string): Promise<WriteResult>;
   setRegistrationStatus(
     tournamentId: string,
@@ -64,7 +154,12 @@ export interface AdminApi {
   replaceAbsent(id: string): Promise<WriteResult>;
   setSeeding(id: string, mode: SeedingMode, order: string[]): Promise<WriteResult>;
   scheduleMatch(matchId: string, input: MatchScheduleInput): Promise<WriteResult>;
-  recordResult(matchId: string, input: MatchResultInput): Promise<WriteResult>;
+  /** `correction` : motif obligatoire pour corriger un match déjà terminé. */
+  recordResult(
+    matchId: string,
+    input: MatchResultInput,
+    match: { bestOf: number; correction: string | null },
+  ): Promise<WriteResult>;
   importRows(id: string, kind: FileImportKind, rows: FileImportRow[]): Promise<WriteResult>;
   undoImport(importId: string): Promise<WriteResult>;
 
@@ -75,6 +170,7 @@ export interface AdminApi {
   cancelPickem(questionId: string, reason: string): Promise<WriteResult>;
 
   disputes(): Promise<Dispute[] | null>;
+  auditLog(query: AuditQuery): Promise<AuditEntry[] | null>;
   decideDispute(id: string, input: DisputeDecisionInput): Promise<WriteResult>;
 
   startgg(): Promise<StartggStatusResponse | null>;
@@ -167,6 +263,8 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
         `Statistique « ${input.label} » ajoutée.`,
       ),
 
+    // shortcut: routes /admin/* ci-dessous absentes de l'API (lectures du back-office, inscriptions,
+    // check-in, seeding, planning, import fichier, Pick'em, litiges) ; à brancher quand Martin les publie
     overview: () => read<AdminOverview>("/admin/overview"),
     listTournaments: () => read<AdminTournamentSummary[]>("/admin/tournaments"),
     tournament: (id) => read<AdminTournamentDetail>(`/admin/tournaments/${enc(id)}`),
@@ -188,11 +286,11 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
       return { ok: true, tournament: body as CreatedTournament };
     },
 
-    async duplicateTournament(id) {
+    async duplicateTournament(id, edition) {
       const result = await write(
         "POST",
-        `/admin/tournaments/${enc(id)}/duplicate`,
-        undefined,
+        `/tournaments/${enc(id)}/duplicate`,
+        edition,
         "Tournoi dupliqué.",
       );
       return {
@@ -202,12 +300,7 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
       };
     },
     saveTemplate: (id, name) =>
-      write(
-        "POST",
-        `/admin/tournaments/${enc(id)}/template`,
-        { name },
-        `Modèle « ${name} » enregistré.`,
-      ),
+      write("POST", `/tournaments/${enc(id)}/template`, { name }, `Modèle « ${name} » enregistré.`),
     setRegistrationStatus: (tournamentId, registrationId, status) =>
       write(
         "PATCH",
@@ -220,13 +313,30 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
       write("PUT", `/admin/tournaments/${enc(id)}/seeding`, { mode, order }, "Seeding enregistré."),
     scheduleMatch: (matchId, input) =>
       write("PATCH", `/admin/matches/${enc(matchId)}/schedule`, input),
-    recordResult: (matchId, input) =>
-      write(
-        "POST",
-        `/admin/matches/${enc(matchId)}/result`,
-        input,
-        "Résultat enregistré au journal d'audit.",
-      ),
+    async recordResult(matchId, input, { bestOf, correction }) {
+      if (input.outcome !== "score") {
+        // shortcut: pas de route API pour forfait, disqualification et retard ; à brancher quand Martin la publie
+        return {
+          ok: false,
+          message:
+            "Forfait, disqualification et retard ne sont pas encore gérés par l'API : saisis le score.",
+        };
+      }
+      const games = toGames(input.scores, bestOf);
+      return correction
+        ? write(
+            "POST",
+            `/matches/${enc(matchId)}/result/correct`,
+            { games, reason: correction },
+            "Résultat corrigé : arbre et points recalculés.",
+          )
+        : write(
+            "POST",
+            `/matches/${enc(matchId)}/result`,
+            { games },
+            "Résultat enregistré au journal d'audit.",
+          );
+    },
     importRows: (id, kind, rows) =>
       write(
         "POST",
@@ -239,12 +349,20 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
 
     predictionSettings: (id) =>
       read<PredictionSettings[]>(`/admin/tournaments/${enc(id)}/prediction-settings`),
+    // shortcut: l'API ne stocke que le mode (barème non exposé) ; envoyer points et bonus quand la route existera
     savePredictionSettings: (settings) =>
       write(
         "PUT",
-        `/admin/stages/${enc(settings.stageId)}/prediction-settings`,
-        settings,
-        "Réglages enregistrés.",
+        `/stages/${enc(settings.stageId)}/prediction-mode`,
+        {
+          mode:
+            settings.matchMode && settings.bracketMode
+              ? "BOTH"
+              : settings.bracketMode
+                ? "BRACKET"
+                : "MATCH",
+        },
+        "Mode de pronostic enregistré.",
       ),
     pickem: (id) => read<AdminPickemResponse>(`/admin/tournaments/${enc(id)}/pickem`),
     createPickem: (id, input) =>
@@ -263,6 +381,13 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
       ),
 
     disputes: () => read<Dispute[]>("/admin/disputes"),
+    auditLog(query) {
+      const params = new URLSearchParams({ limit: String(AUDIT_PAGE_SIZE) });
+      for (const key of ["action", "target", "cursor"] as const) {
+        if (query[key]) params.set(key, query[key]);
+      }
+      return read<AuditEntry[]>(`/audit?${params}`);
+    },
     decideDispute: (id, input) =>
       write(
         "POST",
@@ -271,13 +396,34 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
         "Décision enregistrée, recalcul lancé.",
       ),
 
+    // shortcut: pas de route d'état global du connecteur (quota, imports) ; à brancher quand elle existera
     startgg: () => read<StartggStatusResponse>("/admin/startgg"),
-    searchStartgg: (query) => read<StartggSearchResult[]>(`/admin/startgg/search?q=${enc(query)}`),
-    importStartgg: (slug) => write("POST", "/admin/startgg/imports", { slug }, "Import lancé."),
+    async searchStartgg(query) {
+      const page = await read<ConnectorSearchPage>(`/connectors/startgg/search?name=${enc(query)}`);
+      return (
+        page?.results.map((r) => ({
+          slug: r.reference,
+          name: r.name,
+          startsAt: r.startsAt ?? "",
+          entrantCount: r.participants ?? 0,
+          url: r.url ?? "",
+          alreadyImported: false,
+        })) ?? null
+      );
+    },
+    /** `slug` : référence du tournoi trouvée par la recherche ; on importe son événement principal. */
+    async importStartgg(slug) {
+      const preview = await write("POST", "/connectors/startgg/resolve", { reference: slug });
+      if (!preview.ok) return preview;
+      const body = preview.body as ConnectorPreview | undefined;
+      const reference = body?.selected?.event.reference ?? body?.events[0]?.reference;
+      if (!reference) return { ok: false, message: "Ce tournoi n'a aucun événement à importer." };
+      return write("POST", "/connectors/startgg/import", { reference }, "Import terminé.");
+    },
     syncStartgg: (tournamentId) =>
       write(
         "POST",
-        `/admin/startgg/imports/${enc(tournamentId)}/sync`,
+        `/tournaments/${enc(tournamentId)}/sync/run`,
         undefined,
         "Synchronisation lancée.",
       ),

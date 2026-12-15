@@ -28,7 +28,7 @@ export function TournamentCard({
       href={`/tournois/${tournament.id}`}
       className={cx(
         "flex h-full flex-col gap-3.5 rounded-card bg-surface px-5 py-4.5 hover:bg-raised",
-        status === "live" ? "border-2 border-lime" : "border border-line",
+        status === "live" ? "border-2 border-lime-line" : "border border-line",
       )}
     >
       <div className="flex items-center justify-between gap-3">

@@ -4,6 +4,7 @@ import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
 import { useId, type ReactNode } from "react";
 import { cx } from "@/lib/cx";
+import { FieldError } from "./field";
 import { Icon } from "./icon";
 
 /*
@@ -23,6 +24,8 @@ interface RadioGroupProps<T extends string> {
   disabled?: boolean;
   /** Identifiant du premier bouton, cible des liens du récapitulatif d'erreurs. */
   id?: string;
+  /** Message d'erreur affiché sous le groupe et lié par aria-describedby. */
+  error?: string;
 }
 
 export function RadioGroup<T extends string>({
@@ -33,6 +36,7 @@ export function RadioGroup<T extends string>({
   options,
   disabled,
   id,
+  error,
 }: RadioGroupProps<T>) {
   const labelId = useId();
   return (
@@ -42,6 +46,8 @@ export function RadioGroup<T extends string>({
       </p>
       <RadioGroupPrimitive.Root
         aria-labelledby={labelId}
+        aria-describedby={error ? `${labelId}-error` : undefined}
+        aria-invalid={error ? true : undefined}
         name={name}
         value={value}
         onValueChange={(next) => onValueChange(next as T)}
@@ -53,7 +59,7 @@ export function RadioGroup<T extends string>({
             <RadioGroupPrimitive.Item
               id={index === 0 ? id : undefined}
               value={option.value}
-              className="flex size-4.5 shrink-0 items-center justify-center rounded-full border-2 border-line-control data-[state=checked]:border-lime disabled:cursor-not-allowed disabled:border-dashed"
+              className="flex size-4.5 shrink-0 items-center justify-center rounded-full border-2 border-line-control data-[state=checked]:border-lime-line disabled:cursor-not-allowed disabled:border-dashed"
             >
               <RadioGroupPrimitive.Indicator className="size-2 rounded-full bg-lime" />
             </RadioGroupPrimitive.Item>
@@ -61,6 +67,7 @@ export function RadioGroup<T extends string>({
           </label>
         ))}
       </RadioGroupPrimitive.Root>
+      <FieldError id={labelId} message={error} />
     </div>
   );
 }
@@ -93,7 +100,7 @@ export function Checkbox({
         onCheckedChange={(state) => onCheckedChange(state === true)}
         onBlur={onBlur}
         disabled={disabled}
-        className="flex size-5 shrink-0 items-center justify-center rounded-sm border-2 border-line-control data-[state=checked]:border-lime data-[state=checked]:bg-lime disabled:cursor-not-allowed disabled:border-dashed"
+        className="flex size-5 shrink-0 items-center justify-center rounded-sm border-2 border-line-control data-[state=checked]:border-lime-line data-[state=checked]:bg-lime disabled:cursor-not-allowed disabled:border-dashed"
       >
         <CheckboxPrimitive.Indicator
           aria-hidden="true"

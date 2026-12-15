@@ -20,7 +20,9 @@ function BadgeCard({ badge }: { badge: BadgeProgress }) {
         aria-hidden="true"
         className={cx(
           "flex size-14 items-center justify-center rounded-full",
-          earned ? "border-2 border-lime bg-lime-soft text-lime" : "bg-raised text-fg-muted",
+          earned
+            ? "border-2 border-lime-line bg-lime-soft text-lime-line"
+            : "bg-raised text-fg-muted",
         )}
       >
         <TintedIcon name={badgeIcon(badge.id)} size={26} />

@@ -12,6 +12,10 @@ Next.js 15 (App Router), rendu côté serveur. Styles : Tailwind v4 avec les jet
 | `/tournois/[id]/direct`      | public         | Dashboard en direct plein écran, à projeter en salle                                       |
 | `/connexion`, `/inscription` | public         | Connexion et création de compte (joueur ou spectateur)                                     |
 | `/profil`                    | connecté       | Badges et titres : statistiques, badges, choix du titre affiché                            |
+| `/pronostics`                | connecté       | Mes pronostics : matchs à pronostiquer et choix passés (état, points)                      |
+| `/classements`               | public         | Classement des pronostiqueurs : général, tournoi ou groupe (`?portee=`)                    |
+| `/dashboard`                 | public         | Tournois en cours, liens vers leur dashboard plein écran                                   |
+| `/parametres`                | public         | Préférences d'affichage (thème, police dyslexie, taille du texte), cookie `seedline-prefs` |
 | `/admin`                     | administrateur | Vue d'ensemble : direct, à venir, résultats attendus, litiges, imports                     |
 | `/admin/tournois`            | administrateur | Liste filtrable (statut, source, jeu), modifier, dupliquer, ouvrir                         |
 | `/admin/tournois/nouveau`    | administrateur | Création de tournoi                                                                        |
@@ -20,6 +24,7 @@ Next.js 15 (App Router), rendu côté serveur. Styles : Tailwind v4 avec les jet
 | `/admin/pronostics`          | administrateur | Réglages des pronostics par étape, constructeur et suivi des Pick'em                       |
 | `/admin/litiges`             | administrateur | Déclarations contradictoires, preuves, décision                                            |
 | `/admin/imports`             | administrateur | Recherche start.gg, import, état de synchro et limites de requêtes                         |
+| `/admin/audit`               | administrateur | Journal d'audit (`GET /audit`) : filtre par action et cible, avant/après, page suivante    |
 
 ## Gabarit
 

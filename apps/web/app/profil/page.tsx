@@ -25,7 +25,7 @@ function Stat({
   return (
     <div className="flex flex-col gap-1.5 rounded-card border border-line bg-surface px-6 py-4.5">
       <dt className="flex items-center gap-2 type-body-s text-fg-muted">
-        <TintedIcon name={icon} size={18} className="text-lime" />
+        <TintedIcon name={icon} size={18} className="text-lime-line" />
         {label}
       </dt>
       <dd className="font-mono text-[2.125rem] leading-[1.1] font-bold text-fg">{value}</dd>

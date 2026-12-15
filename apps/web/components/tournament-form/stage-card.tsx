@@ -123,7 +123,7 @@ export function StageCard({
       aria-labelledby={headingId}
       className={cx(
         "flex flex-col gap-3 rounded-control border border-line-strong bg-surface p-4.5",
-        isDragging && "relative z-10 border-lime",
+        isDragging && "relative z-10 border-lime-line",
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">

@@ -78,7 +78,7 @@ export function PickemBuilder({
                 aria-describedby={`pickem-${candidate.template}-desc`}
                 className={cx(
                   "group flex items-center gap-3 rounded-control border-2 border-transparent bg-raised px-3 py-2.5 text-left",
-                  "data-[state=checked]:border-lime data-[state=checked]:bg-lime-soft",
+                  "data-[state=checked]:border-lime-line data-[state=checked]:bg-lime-soft",
                   "disabled:cursor-not-allowed disabled:border-dashed disabled:border-line-strong disabled:bg-transparent",
                 )}
               >

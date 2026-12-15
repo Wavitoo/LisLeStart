@@ -107,7 +107,7 @@ export default async function GroupsPage({ searchParams }: Props) {
                 trigger={
                   <button
                     type="button"
-                    className="flex h-full min-h-45 w-full flex-col items-center justify-center gap-2.5 rounded-card border border-dashed border-line-strong py-6 hover:border-lime"
+                    className="flex h-full min-h-45 w-full flex-col items-center justify-center gap-2.5 rounded-card border border-dashed border-line-strong py-6 hover:border-lime-line"
                   >
                     <TintedIcon name="plus" size={28} className="text-lime-text" />
                     <span className="type-body-m-strong text-lime-text">Créer un groupe</span>

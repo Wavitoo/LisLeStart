@@ -1,7 +1,8 @@
 "use client";
 
 import type { BracketStage } from "@lislestart/shared";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import { saveBracketPrediction } from "@/app/tournois/[id]/actions";
 import { Button } from "@/components/ui/button";
 import { RadioGroup } from "@/components/ui/choice";
 import { Heading, type HeadingLevel } from "@/components/ui/heading";
@@ -55,9 +56,22 @@ function PickRow({
  * tours (Tab passe d'un match au suivant, les flèches choisissent le vainqueur). Chaque choix est
  * annoncé avec ses conséquences sur les tours suivants et la progression.
  */
-export function BracketPicker({ stage, level }: { stage: BracketStage; level: HeadingLevel }) {
-  const [picks, setPicks] = useState<Picks>({});
+export function BracketPicker({
+  stage,
+  level,
+  tournamentId,
+  saved = {},
+}: {
+  stage: BracketStage;
+  level: HeadingLevel;
+  tournamentId: string;
+  /** Mon arbre déjà enregistré sur la phase. */
+  saved?: Picks;
+}) {
+  const [picks, setPicks] = useState<Picks>(() => resolvePicks(stage.rounds, saved).picks);
   const [announcement, setAnnouncement] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
   const { rounds } = resolvePicks(stage.rounds, picks);
   const open = rounds.flat().filter((item) => item.open);
   const done = open.filter((item) => item.winnerId).length;
@@ -80,8 +94,32 @@ export function BracketPicker({ stage, level }: { stage: BracketStage; level: He
     );
   };
 
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (done === 0) {
+      setError("Choisis au moins un vainqueur avant de valider ton arbre.");
+      return;
+    }
+    setPending(true);
+    setError("");
+    const result = await saveBracketPrediction(
+      tournamentId,
+      stage.id,
+      Object.entries(picks).map(([matchId, winnerTeamId]) => ({ matchId, winnerTeamId })),
+    );
+    setPending(false);
+    if (result.ok) {
+      const { picked, expected } = result.data.completeness;
+      setAnnouncement(
+        `Arbre enregistré : ${picked} sur ${plural(expected, "match pronostiqué", "matchs pronostiqués")}.`,
+      );
+    } else {
+      setError(result.message);
+    }
+  }
+
   return (
-    <form className="flex flex-col gap-6" onSubmit={(event) => event.preventDefault()}>
+    <form className="flex flex-col gap-6" onSubmit={submit}>
       <p className="type-body-m text-fg-secondary">
         Choisissez le vainqueur de chaque match : Tab passe au match suivant, les flèches changent
         de vainqueur. Les tours suivants se remplissent avec vos choix.
@@ -109,9 +147,14 @@ export function BracketPicker({ stage, level }: { stage: BracketStage; level: He
       <p aria-live="polite" className="sr-only">
         {announcement}
       </p>
+      {error && (
+        <p role="alert" className="type-body-s text-alert-text">
+          {error}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-4">
         <p className="type-mono-s text-fg-secondary">{progress}</p>
-        <Button type="submit" variant="primary" soon>
+        <Button type="submit" variant="primary" loading={pending} loadingLabel="Envoi…">
           Valider mon arbre
         </Button>
       </div>

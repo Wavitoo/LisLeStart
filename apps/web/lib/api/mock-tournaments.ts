@@ -291,6 +291,46 @@ function coupeHiver(): MockTournament {
     return { id: `ch-group-${letter}`, name: `Poule ${letter}`, rows };
   });
 
+  // Matchs des poules, cohérents avec le classement : le mieux classé bat les suivants
+  const pairings: [number, number][][] = [
+    [
+      [0, 1],
+      [2, 3],
+    ],
+    [
+      [0, 2],
+      [1, 3],
+    ],
+    [
+      [0, 3],
+      [1, 2],
+    ],
+  ];
+  const pools: BracketStage = {
+    id: "ch-stage-1",
+    name: "Poules",
+    format: "round_robin",
+    rounds: pairings.map((pairs, r) => ({
+      round: r + 1,
+      label: `Tour ${r + 1}`,
+      matches: groups.flatMap((group, g) =>
+        pairs.map(([i, j], k) => {
+          const a = group.rows[i];
+          const b = group.rows[j];
+          const team = (row: typeof a): Team => ({
+            id: row?.participantId ?? "",
+            name: row?.name ?? "",
+            seed: 0,
+          });
+          return match(`ch-p${r + 1}-${g}-${k}`, g * 2 + k + 1, "done", [
+            slot(team(a), 2),
+            slot(team(b), j - i > 1 ? 0 : 1),
+          ]);
+        }),
+      ),
+    })),
+  };
+
   const scheduledPools: ScheduledMatch[] = groups.slice(0, 2).map((group, index) => {
     const [a, b] = group.rows;
     return {
@@ -331,7 +371,7 @@ function coupeHiver(): MockTournament {
       ],
       finalBestOf: 5,
     },
-    bracket: [finale],
+    bracket: [pools, finale],
     participants: {
       participantMode: "team",
       participants: teams.map((team, index): TournamentParticipant => ({
@@ -372,12 +412,12 @@ function openEchecs(): MockTournament {
         matches: [
           match("oe-q1", 1, "done", [slot(p1), bye()], { bestOf: 1 }),
           match("oe-q2", 2, "scheduled", [slot(p4), slot(p5)], {
-            bestOf: 1,
+            bestOf: 3,
             at: at("14:00"),
             station: "Table 1",
           }),
           match("oe-q3", 3, "scheduled", [slot(p3), slot(p6)], {
-            bestOf: 1,
+            bestOf: 3,
             at: at("14:00"),
             station: "Table 2",
           }),
@@ -454,6 +494,180 @@ function openEchecs(): MockTournament {
   };
 }
 
+// --- Rondes d'échecs du jeudi : ronde suisse, 8 joueurs, 3 rondes (la dernière à jouer) ---
+
+function rondesSuisses(): MockTournament {
+  const players: Team[] = [
+    "Gambit Dame",
+    "Mat du Berger",
+    "Pat Royal",
+    "Fianchetto",
+    "Zugzwang",
+    "Petit Roque",
+    "Échec Perpétuel",
+    "Défense Sicilienne",
+  ].map((name, index) => ({ id: `swiss-${index + 1}`, name, seed: index + 1 }));
+  const p = (n: number) => players[n - 1] as Team;
+  const at = (time: string) => `2026-12-17T${time}:00+01:00`;
+  const won = (a: number, b: number) => [slot(p(a), 1), slot(p(b), 0)];
+  const stage: BracketStage = {
+    id: "rs-stage-1",
+    name: "Rondes suisses",
+    format: "swiss",
+    rounds: [
+      {
+        round: 1,
+        label: "Ronde 1",
+        matches: [
+          match("rs-1-1", 1, "done", won(1, 5), { bestOf: 1 }),
+          match("rs-1-2", 2, "done", won(6, 2), { bestOf: 1 }),
+          match("rs-1-3", 3, "done", won(3, 7), { bestOf: 1 }),
+          match("rs-1-4", 4, "done", won(8, 4), { bestOf: 1 }),
+        ],
+      },
+      {
+        round: 2,
+        label: "Ronde 2",
+        matches: [
+          match("rs-2-1", 1, "done", won(1, 6), { bestOf: 1 }),
+          match("rs-2-2", 2, "done", won(3, 8), { bestOf: 1 }),
+          match("rs-2-3", 3, "done", won(2, 5), { bestOf: 1 }),
+          match("rs-2-4", 4, "done", won(4, 7), { bestOf: 1 }),
+        ],
+      },
+      {
+        round: 3,
+        label: "Ronde 3",
+        matches: [
+          match("rs-3-1", 1, "scheduled", [slot(p(1)), slot(p(3))], {
+            bestOf: 3,
+            at: at("21:00"),
+            station: "Table 1",
+          }),
+          match("rs-3-2", 2, "scheduled", [slot(p(6)), slot(p(8))], {
+            bestOf: 3,
+            at: at("21:00"),
+            station: "Table 2",
+          }),
+          match("rs-3-3", 3, "scheduled", [slot(p(2)), slot(p(4))], {
+            bestOf: 3,
+            at: at("21:00"),
+            station: "Table 3",
+          }),
+          match("rs-3-4", 4, "scheduled", [slot(p(5)), slot(p(7))], {
+            bestOf: 3,
+            at: at("21:00"),
+            station: "Table 4",
+          }),
+        ],
+      },
+    ],
+  };
+  return {
+    detail: {
+      id: "rondes-echecs",
+      name: "Rondes d'échecs du jeudi",
+      game: "Échecs",
+      source: "internal",
+      location: "onsite",
+      startsAt: at("19:00"),
+      endsAt: at("23:00"),
+      participantCount: players.length,
+      participantMode: "solo",
+      capacity: 8,
+      description: null,
+      stages: [{ id: stage.id, name: stage.name, format: "swiss" }],
+      finalBestOf: null,
+    },
+    bracket: [stage],
+    participants: {
+      participantMode: "solo",
+      participants: players.map((player) => ({
+        id: player.id,
+        name: player.name,
+        seed: player.seed,
+        rosterSize: null,
+        checkIn: "checked_in",
+      })),
+    },
+    schedule: scheduleFrom(stage, (round) => round.label),
+    standings: [],
+  };
+}
+
+// --- Grand Prix de kart : FFA, 8 pilotes, 2 manches de 4 puis une finale ---
+
+function grandPrixKart(): MockTournament {
+  const drivers: Team[] = [
+    "Turbo Lapin",
+    "Dérapage",
+    "Pole Position",
+    "Chicane",
+    "Drapeau Vert",
+    "Aspiration",
+    "Tête-à-queue",
+    "Ligne Droite",
+  ].map((name, index) => ({ id: `kart-${index + 1}`, name, seed: index + 1 }));
+  const d = (n: number, points: number | null = null) => slot(drivers[n - 1] as Team, points);
+  const at = (time: string) => `2026-12-19T${time}:00+01:00`;
+  const stage: BracketStage = {
+    id: "gp-stage-1",
+    name: "Courses",
+    format: "free_for_all",
+    rounds: [
+      {
+        round: 1,
+        label: "Manches",
+        matches: [
+          match("gp-h1", 1, "done", [d(1, 10), d(4, 6), d(5, 8), d(8, 4)], { bestOf: 1 }),
+          match("gp-h2", 2, "done", [d(2, 8), d(3, 10), d(6, 4), d(7, 6)], { bestOf: 1 }),
+        ],
+      },
+      {
+        round: 2,
+        label: "Finale",
+        matches: [
+          match("gp-f", 1, "scheduled", [d(1), d(3), d(5), d(2)], {
+            bestOf: 1,
+            at: at("16:00"),
+            station: "Piste",
+          }),
+        ],
+      },
+    ],
+  };
+  return {
+    detail: {
+      id: "grand-prix-kart",
+      name: "Grand Prix de kart",
+      game: "Course de kart",
+      source: "internal",
+      location: "online",
+      startsAt: at("14:00"),
+      endsAt: at("17:00"),
+      participantCount: drivers.length,
+      participantMode: "solo",
+      capacity: 8,
+      description: null,
+      stages: [{ id: stage.id, name: stage.name, format: "free_for_all" }],
+      finalBestOf: null,
+    },
+    bracket: [stage],
+    participants: {
+      participantMode: "solo",
+      participants: drivers.map((driver) => ({
+        id: driver.id,
+        name: driver.name,
+        seed: driver.seed,
+        rosterSize: null,
+        checkIn: "checked_in",
+      })),
+    },
+    schedule: [],
+    standings: [],
+  };
+}
+
 // --- Ligue de babyfoot : inscriptions ouvertes, rien de publié ---
 
 function ligueBabyfoot(): MockTournament {
@@ -481,6 +695,6 @@ function ligueBabyfoot(): MockTournament {
 }
 
 export function mockTournamentData(): Record<string, MockTournament> {
-  const all = [coupeHiver(), openEchecs(), ligueBabyfoot()];
+  const all = [coupeHiver(), openEchecs(), rondesSuisses(), grandPrixKart(), ligueBabyfoot()];
   return Object.fromEntries(all.map((tournament) => [tournament.detail.id, tournament]));
 }

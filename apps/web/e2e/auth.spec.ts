@@ -120,7 +120,7 @@ test.describe("Connexion et inscription : parcours", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Nouveau tournoi" })).toBeVisible();
     // Une fois connecté, /connexion renvoie vers le back-office
     await page.goto("/connexion");
-    await expect(page).toHaveURL(/\/admin\/tournois\/nouveau$/);
+    await expect(page).toHaveURL(/\/admin$/);
   });
 
   test("redirection ouverte refusée : ?suite vers un autre site ramène sur le site", async ({
@@ -131,7 +131,7 @@ test.describe("Connexion et inscription : parcours", () => {
     await page.getByLabel("Email").fill(MOCK_ADMIN_CREDENTIALS.email);
     await passwordInput(page).fill(MOCK_ADMIN_CREDENTIALS.password);
     await page.getByRole("button", { name: "Se connecter" }).click();
-    await expect(page).toHaveURL("http://localhost:3100/admin/tournois/nouveau");
+    await expect(page).toHaveURL("http://localhost:3100/admin");
   });
 
   test("le cookie de session est HttpOnly et SameSite=Lax", async ({ page, context }) => {

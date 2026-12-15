@@ -1,12 +1,14 @@
 import type { BracketMatch, BracketRound, BracketStage } from "@lislestart/shared";
 import { Chip } from "@/components/ui/chip";
 import { Heading, nextLevel, type HeadingLevel } from "@/components/ui/heading";
+import { Icon } from "@/components/ui/icon";
 import type { TournamentPredictions } from "@/lib/api/predictions-api";
 import {
   describeMatch,
   formatTime,
   MATCH_STATUS_LABELS,
   matchName,
+  pickLabel,
   roundsBySide,
   SIDE_LABELS,
 } from "@/lib/tournament/format";
@@ -39,10 +41,19 @@ function MatchStatus({ match }: { match: BracketMatch }) {
   return <span className="type-body-s text-fg-secondary">{MATCH_STATUS_LABELS[match.status]}</span>;
 }
 
+/** Le badge n'a de sens qu'en session : sans compte, la fiche invite à se connecter. */
+export function signedPickLabel(match: BracketMatch, predictions: TournamentPredictions) {
+  if (!predictions.signedIn) return null;
+  const locked = predictions.crowd?.map((c) => c.matchId) ?? null;
+  return pickLabel(match, locked, predictions.mine);
+}
+
 export const NO_PREDICTIONS: TournamentPredictions = {
   crowd: null,
   friends: null,
   signedIn: false,
+  tournamentId: "",
+  mine: null,
 };
 
 /**
@@ -50,7 +61,7 @@ export const NO_PREDICTIONS: TournamentPredictions = {
  * Brise-Glace 0, Les Hiboux gagne ») et qui ouvre la fiche du match (aria-haspopup="dialog"). Le
  * rendu visuel est masqué aux lecteurs d'écran pour ne pas lire deux fois la même information.
  */
-function BracketMatchCard({
+export function BracketMatchCard({
   round,
   match,
   predictions,
@@ -59,6 +70,7 @@ function BracketMatchCard({
   match: BracketMatch;
   predictions: TournamentPredictions;
 }) {
+  const pick = signedPickLabel(match, predictions);
   const trigger = (
     <button
       type="button"
@@ -66,7 +78,10 @@ function BracketMatchCard({
       className="relative w-full rounded-control text-left hover:bg-raised/50"
     >
       {/* Nom tiré du contenu plutôt que d'aria-label, qui devrait reprendre le texte visible (WCAG 2.5.3) */}
-      <span className="sr-only">{describeMatch(round, match)}</span>
+      <span className="sr-only">
+        {describeMatch(round, match)}
+        {pick && `, ${pick.toLowerCase()}`}
+      </span>
       <div aria-hidden="true" className="flex flex-col gap-1.5">
         <div className="flex min-h-8 items-center justify-between gap-2">
           <MatchStatus match={match} />
@@ -75,6 +90,15 @@ function BracketMatchCard({
         {match.slots.map((slot, index) => (
           <TeamSlot key={index} slot={slot} outcome={outcomeOf(match, slot.participantId)} />
         ))}
+        {pick && (
+          <Chip
+            variant="predict"
+            icon={<Icon name={pick === "Pronostiqué" ? "check" : "target"} size={14} />}
+            className="self-start"
+          >
+            {pick}
+          </Chip>
+        )}
       </div>
     </button>
   );
