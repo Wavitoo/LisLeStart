@@ -41,6 +41,11 @@ export interface StoredGame {
   scores: [number, number];
   winnerSlot: 0 | 1;
   stats: Record<string, string | number>;
+  /**
+   * Manche FFA (#42, #43) : participants du 1er au dernier (`MatchGame.result.ranking`). Absent
+   * pour une manche en duel.
+   */
+  ranking?: string[];
 }
 
 export interface StoredMatch {
@@ -244,7 +249,12 @@ function toStoredGame(row: { number: number; result: unknown; stats: unknown }):
   const result = isRecord(row.result) ? row.result : {};
   const scores = Array.isArray(result.scores) ? result.scores : [];
   const stats = isRecord(row.stats) ? row.stats : {};
+  const ranking =
+    Array.isArray(result.ranking) && result.ranking.every((id) => typeof id === "string")
+      ? { ranking: result.ranking as string[] }
+      : {};
   return {
+    ...ranking,
     number: row.number,
     scores: [Number(scores[0] ?? 0), Number(scores[1] ?? 0)],
     winnerSlot: result.winnerSlot === 1 ? 1 : 0,
