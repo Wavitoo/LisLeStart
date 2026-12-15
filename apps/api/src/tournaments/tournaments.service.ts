@@ -26,6 +26,7 @@ import {
   type SaveAsTemplateInput,
   type TournamentSettings,
 } from "./tournaments.schemas";
+import { withoutQualificationSettings } from "../qualification/stage-settings";
 
 const tournamentNotFound = () => new NotFoundException("Tournoi introuvable.");
 const templateNotFound = () => new NotFoundException("Modèle introuvable.");
@@ -52,7 +53,12 @@ function settingsOf(tournament: StoredTournament): TournamentSettings {
     capacity: tournament.capacity,
     description: tournament.description,
     rules: tournament.rules,
-    stages: tournament.stages.map(({ format, settings }) => ({ format, settings })),
+    // Les réglages de qualification et de seeding (#43) visent les phases et les équipes du
+    // tournoi d'origine : ils ne sont jamais recopiés.
+    stages: tournament.stages.map(({ format, settings }) => ({
+      format,
+      settings: withoutQualificationSettings(settings),
+    })),
   });
   if (result.success) return result.data;
   throw new ConflictException({

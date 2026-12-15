@@ -13,10 +13,16 @@ import {
   validateMatchGameStats,
   type ResultPayload,
 } from "@lislestart/engine";
-import type { AuthUser, PredictionMode } from "@lislestart/shared";
+import type {
+  AuthUser,
+  PredictionMode,
+  StageQualificationSettings,
+  StageSeedingMode,
+} from "@lislestart/shared";
 import type { FieldError } from "../app.setup";
 import { AuditService } from "../audit/audit.service";
 import { ConnectorRegistry } from "../connectors/connector.registry";
+import { qualificationFields } from "../qualification/stage-settings";
 import { sourceAttribution, type AttributionFields } from "../connectors/source-attribution";
 import {
   generateMatches,
@@ -68,6 +74,12 @@ export interface StageMatchesView extends AttributionFields {
   predictionMode?: PredictionMode;
   /** Élimination ; une étape importée peut aussi être en poules ou en ronde suisse. */
   format: StageFormatName;
+  /**
+   * Règle de qualification et mode de seeding (#43) : présents seulement sur une phase configurée
+   * par les qualifications ou le seeding (champs absents sinon : réponse inchangée).
+   */
+  qualification?: StageQualificationSettings | null;
+  seedingMode?: StageSeedingMode;
   championId: string | null;
   matches: MatchView[];
 }
@@ -582,6 +594,7 @@ export class MatchesService {
         stageId: stage.id,
         ...modeField(stage),
         format,
+        ...qualificationFields(stage.settings),
         championId: null,
         matches: [],
       };
@@ -591,6 +604,7 @@ export class MatchesService {
       stageId: stage.id,
       ...modeField(stage),
       format,
+      ...qualificationFields(stage.settings),
       championId: resolved.championId,
       matches: stage.matches.map((m) => toView(m, resolved)),
     };

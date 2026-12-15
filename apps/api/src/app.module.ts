@@ -12,6 +12,7 @@ import { GamesModule } from "./games/games.module";
 import { GroupsModule } from "./groups/groups.module";
 import { HealthController } from "./health/health.controller";
 import { MatchesModule } from "./matches/matches.module";
+import { QualificationModule } from "./qualification/qualification.module";
 import { PredictionsModule } from "./predictions/predictions.module";
 import { PrismaModule } from "./prisma/prisma.service";
 import { RealtimeModule } from "./realtime/realtime.module";
@@ -50,6 +51,7 @@ class ConfigModule {}
     GroupsModule,
     TournamentsModule,
     MatchesModule,
+    QualificationModule,
     SyncInfraModule,
     ConnectorRegistryModule,
     ConnectorsModule,

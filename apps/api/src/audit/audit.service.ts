@@ -30,6 +30,12 @@ export const AUDIT_ACTIONS = [
   "sync.finished",
   /** Mode de pronostic d'une phase changé par un administrateur (#53) : ancien et nouveau mode. */
   "stage.predictionMode.changed",
+  /** Règle de qualification d'une phase enregistrée (#43) : places et comptes, aucun nom. */
+  "stage.qualification.changed",
+  /** Mode de seeding d'une phase changé (#43) : mode et nombre d'équipes, aucun nom. */
+  "stage.seeding.changed",
+  /** Matchs d'une phase générés ou regénérés depuis les qualifiés (#43) : comptes seulement. */
+  "stage.generated",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

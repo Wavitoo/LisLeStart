@@ -82,6 +82,8 @@ erDiagram
 | AuditLog           | `actorId`                                                             | Auteur de l'action ; vide pour une action automatique (synchro start.gg)                                 |
 | AuditLog           | `before`, `after`                                                     | État avant et après la modification                                                                      |
 
+`Stage.settings` d'une phase suivante porte aussi, depuis les qualifications (#43), trois clés écrites par l'API et jamais recopiées par une duplication ou un modèle : `qualification` (phase source, règle de qualification, placement, décisions sur les égalités ; type `StageQualificationSettings` de `@lislestart/shared`), `seedingOrder` (seeding manuel, avec `seeding: "manual"`) et `generation` (date, empreinte des résultats de la source, têtes de série de la dernière génération). Aucune migration : voir [tournament-formats.md](tournament-formats.md#qualifications-et-seeding).
+
 ## Contraintes et index
 
 - **Unicité** : `Tournament` (source, externalId) pour que l'import soit idempotent ; `Stage` (tournoi, externalId), `Team` (tournoi, externalId) et `Match` (étape, externalId) pour retrouver chaque objet importé lors de la synchronisation (#57) ; `Stage` (tournoi, ordre) ; `Match` (étape, tour, numéro) ; `MatchGame` (match, numéro) ; `Prediction` (utilisateur, match) ; `BracketPrediction` (utilisateur, phase) ; `PickemAnswer` (question, utilisateur) ; `StatDefinition` (jeu, clé) ; `TournamentTemplate` (nom).
