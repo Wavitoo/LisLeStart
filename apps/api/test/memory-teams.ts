@@ -1,4 +1,4 @@
-import type { TeamMemberRole } from "@lislestart/shared";
+import { validateRoster, type TeamMemberRole } from "@lislestart/shared";
 import type { RegistrationTournament } from "../src/registrations/registrations.repository";
 import {
   AlreadyInTeamError,
@@ -29,7 +29,7 @@ export interface MemoryInvite extends StoredInvite {
   createdById: string;
 }
 
-interface TeamsState extends State {
+export interface TeamsState extends State {
   teamInfo: Record<string, { name: string; teamSizeMin: number; maxSubs: number }>;
   teamMeta: Record<string, TeamMeta>;
   invites: MemoryInvite[];
@@ -80,7 +80,7 @@ export class MemoryTeamsRepository extends MemoryRegistrationsRepository {
   }
 }
 
-class MemoryTeamsTransaction extends MemoryTransaction implements TeamsTransaction {
+export class MemoryTeamsTransaction extends MemoryTransaction implements TeamsTransaction {
   private get t(): TeamsState {
     return this.s as TeamsState;
   }
@@ -205,6 +205,21 @@ class MemoryTeamsTransaction extends MemoryTransaction implements TeamsTransacti
     if (patch.nameKey !== undefined) meta.nameKey = patch.nameKey;
     if (patch.captainId !== undefined) meta.captainId = patch.captainId;
     return this.stored(id)!;
+  }
+
+  override async isTeamComplete(teamId: string) {
+    const team = this.s.teams.find((x) => x.id === teamId);
+    if (!team) return false;
+    const info = await this.teamTournament(team.tournamentId);
+    if (!info) return false;
+    const members = await this.members(teamId);
+    return validateRoster(
+      {
+        starters: members.filter((m) => m.role === "starter").map((m) => m.userId),
+        substitutes: members.filter((m) => m.role === "substitute").map((m) => m.userId),
+      },
+      info,
+    ).complete;
   }
 
   async registrationOfTeam(teamId: string) {

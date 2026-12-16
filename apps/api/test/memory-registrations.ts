@@ -28,6 +28,8 @@ export interface MemoryTeam {
   name: string;
   seed: number | null;
   members: string[];
+  /** Copie de l'état du check-in (#32), comme Team.checkedIn ; absent = faux. */
+  checkedIn?: boolean;
 }
 
 /** Données modifiées par une transaction : copiées au début, gardées seulement si tout réussit. */
@@ -153,6 +155,7 @@ export class MemoryTransaction implements RegistrationsTransaction {
       waitlisted: 0,
       rejected: 0,
       cancelled: 0,
+      no_show: 0,
     };
     for (const r of this.s.registrations)
       if (r.tournamentId === tournamentId) counts[r.status] += 1;
@@ -277,6 +280,31 @@ export class MemoryTransaction implements RegistrationsTransaction {
       .filter((f) => f.tournamentId === tournamentId && (includeArchived || !f.archivedAt))
       .sort((a, b) => a.order - b.order || a.key.localeCompare(b.key))
       .map(({ tournamentId: _, ...f }) => structuredClone(f));
+  }
+
+  /** Équipe solo de #30 : son unique joueur suffit ; les équipes (#31) redéfinissent la règle. */
+  async isTeamComplete(teamId: string) {
+    return this.s.teams.some((t) => t.id === teamId && t.members.length > 0);
+  }
+
+  async setCheckIn(registration: StoredRegistration, at: Date | null) {
+    this.write("setCheckIn");
+    const team = this.s.teams.find((t) => t.id === registration.teamId);
+    if (team) team.checkedIn = at !== null;
+    return this.update(registration.id, { checkedInAt: at });
+  }
+
+  async unreplacedNoShows(tournamentId: string) {
+    const replaced = new Set(this.s.registrations.map((r) => r.replacesRegistrationId));
+    return this.s.registrations
+      .filter(
+        (r) => r.tournamentId === tournamentId && r.status === "no_show" && !replaced.has(r.id),
+      )
+      .sort(
+        (a, b) =>
+          (a.noShowAt?.getTime() ?? 0) - (b.noShowAt?.getTime() ?? 0) || a.id.localeCompare(b.id),
+      )
+      .map((r) => ({ ...r }));
   }
 
   async applyFieldsPlan(tournamentId: string, plan: FieldsPlan, now: Date) {
