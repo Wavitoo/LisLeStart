@@ -12,6 +12,10 @@ erDiagram
   TOURNAMENT ||--o{ PICKEM_QUESTION : "propose"
   TEAM ||--o{ TEAM_MEMBER : "compte"
   USER ||--o{ TEAM_MEMBER : "joue dans"
+  USER |o--o{ TEAM : "est capitaine de"
+  TEAM |o--o{ TEAM_INVITE : "invite par lien"
+  TOURNAMENT ||--o{ TEAM_INVITE : "porte"
+  USER |o--o{ TEAM_INVITE : "crée"
   STAGE ||--o{ MATCH : "contient"
   MATCH ||--o{ MATCH_GAME : "se joue en manches"
   MATCH ||--o{ RESULT_EVENT : "historise"
@@ -28,7 +32,7 @@ erDiagram
   USER ||--o{ FRIEND_GROUP_MEMBER : "rejoint"
   TOURNAMENT ||--o{ REGISTRATION : "reçoit"
   USER ||--o{ REGISTRATION : "s'inscrit"
-  TEAM |o--o{ REGISTRATION : "créée à l'acceptation"
+  TEAM |o--o| REGISTRATION : "inscrite par"
   USER |o--o{ REGISTRATION : "décide"
   TOURNAMENT ||--o{ REGISTRATION_FIELD : "demande"
 ```
@@ -50,7 +54,7 @@ erDiagram
 | Tournament         | `registrationMode`                                                    | Enum `RegistrationMode` : `OPEN`, `VALIDATION`, `CLOSED` (défaut) ; voir [registrations.md](registrations.md)     |
 | Tournament         | `registrationOpensAt`, `registrationClosesAt`                         | Fenêtre d'inscription (ouverture incluse, fermeture exclue) ; null = sans borne                                   |
 | Registration       | `status`                                                              | Enum `RegistrationStatus` : `PENDING`, `ACCEPTED` (prend une place), `WAITLISTED`, `REJECTED`, `CANCELLED`        |
-| Registration       | `teamId`                                                              | Équipe d'un joueur créée à l'acceptation (solo) ; null sinon                                                      |
+| Registration       | `teamId`                                                              | Solo : équipe d'un joueur créée à l'acceptation. Équipe (#31) : renseigné dès la demande. Unique                  |
 | Registration       | `answers`                                                             | Réponses aux champs personnalisés (clé → valeur) ; auteur et administrateurs seulement, effacées à l'annulation   |
 | Registration       | `waitlistedAt`                                                        | Rang dans la liste d'attente : ordre (`waitlistedAt`, `id`)                                                       |
 | Registration       | `decidedAt`, `decidedById`, `reason`                                  | Décision d'un administrateur ; motif d'un refus (500 caractères)                                                  |
@@ -65,7 +69,14 @@ erDiagram
 | Team               | `checkedIn`                                                           | Équipe présente au check-in                                                                                       |
 | Team               | `externalId`                                                          | Identifiant de l'inscrit à la source ; une équipe importée n'a **aucun** `TeamMember`                             |
 | Team               | `sourceRemovedAt`                                                     | Inscrit retiré à la source (synchronisation #57) : renommé « Participant retiré n »                               |
-| TeamMember         | `isCaptain`, `isSub`                                                  | Capitaine ; remplaçant                                                                                            |
+| Team               | `captainId`                                                           | Capitaine (#31), toujours membre ; null pour une équipe importée. Équipe solo : son unique joueur                 |
+| Team               | `nameKey`                                                             | Nom normalisé (espaces réduits, minuscules, sans accents), unique par tournoi ; null pour solo et import          |
+| TeamMember         | `tournamentId`                                                        | Copie du tournoi de l'équipe (clé étrangère composite) : porte l'unicité « une équipe par joueur et par tournoi » |
+| TeamMember         | `role`, `joinedAt`                                                    | Enum `TeamMemberRole` : `STARTER` (titulaire, défaut), `SUBSTITUTE` (remplaçant) ; date d'arrivée                 |
+| TeamInvite         | `tokenHash`                                                           | SHA-256 du jeton d'invitation (le jeton n'est jamais stocké), unique ; voir [teams.md](teams.md)                  |
+| TeamInvite         | `teamId`, `tournamentId`                                              | Équipe (null une fois dissoute : le lien répond 410) ; tournoi (suppression en cascade)                           |
+| TeamInvite         | `role`, `maxUses`, `usesCount`                                        | Rôle donné ; usages permis et consommés (`0 ≤ usesCount ≤ maxUses`)                                               |
+| TeamInvite         | `expiresAt`, `revokedAt`, `createdById`                               | Expiration (horloge du serveur), révocation, capitaine qui l'a créé                                               |
 | Match              | `status`                                                              | Enum `MatchStatus` : `SCHEDULED`, `CALLED`, `LIVE`, `DISPUTED`, `DONE`, `FORFEIT`                                 |
 | Match              | `scheduledAt`                                                         | Début prévu : verrouille les pronostics s'il est atteint avant le début réel                                      |
 | Match              | `startedAt`                                                           | Début réel (`POST /matches/:id/start`), sur l'horloge du serveur : verrouille les pronostics                      |
@@ -101,9 +112,10 @@ erDiagram
 
 ## Contraintes et index
 
-- **Unicité** : `Tournament` (source, externalId) pour que l'import soit idempotent ; `Stage` (tournoi, externalId), `Team` (tournoi, externalId) et `Match` (étape, externalId) pour retrouver chaque objet importé lors de la synchronisation (#57) ; `Stage` (tournoi, ordre) ; `Match` (étape, tour, numéro) ; `MatchGame` (match, numéro) ; `Prediction` (utilisateur, match) ; `BracketPrediction` (utilisateur, phase) ; `PickemAnswer` (question, utilisateur) ; `StatDefinition` (jeu, clé) ; `TournamentTemplate` (nom) ; `Registration` (tournoi, utilisateur) ; `RegistrationField` (tournoi, clé).
-- **Index** sur les clés étrangères les plus utilisées : `Tournament.gameId`, `TournamentTemplate.gameId`, `Team.tournamentId`, `TeamMember.userId`, `Prediction.matchId`, `BracketPrediction.stageId`, `PickemQuestion.tournamentId`, `ResultEvent` (match, date) et (acteur), `AuditLog` (acteur), (cible) et (date), `Registration` (tournoi, statut, date d'attente, id) pour la file, (équipe) et (utilisateur), `RegistrationField` (tournoi, ordre).
+- **Unicité** : `Tournament` (source, externalId) pour que l'import soit idempotent ; `Stage` (tournoi, externalId), `Team` (tournoi, externalId) et `Match` (étape, externalId) pour retrouver chaque objet importé lors de la synchronisation (#57) ; `Stage` (tournoi, ordre) ; `Match` (étape, tour, numéro) ; `MatchGame` (match, numéro) ; `Prediction` (utilisateur, match) ; `BracketPrediction` (utilisateur, phase) ; `PickemAnswer` (question, utilisateur) ; `StatDefinition` (jeu, clé) ; `TournamentTemplate` (nom) ; `Registration` (tournoi, utilisateur) et (équipe) ; `RegistrationField` (tournoi, clé) ; `TeamMember` (tournoi, utilisateur) : un joueur dans une seule équipe par tournoi ; `Team` (tournoi, `nameKey`) ; `TeamInvite` (`tokenHash`).
+- **Index** sur les clés étrangères les plus utilisées : `Tournament.gameId`, `TournamentTemplate.gameId`, `Team.tournamentId`, `TeamMember.userId`, `Prediction.matchId`, `BracketPrediction.stageId`, `PickemQuestion.tournamentId`, `ResultEvent` (match, date) et (acteur), `AuditLog` (acteur), (cible) et (date), `Registration` (tournoi, statut, date d'attente, id) pour la file, (utilisateur), `RegistrationField` (tournoi, ordre), `Team.captainId`, `TeamInvite` (équipe) et (tournoi).
 - **Inscriptions** : `CHECK` sur la fenêtre (ouverture avant fermeture) et sur la file (`WAITLISTED` ⇒ `waitlistedAt` renseigné) ; trigger différé `registration_capacity` (jamais plus d'`ACCEPTED` que `capacity`, filet de sécurité derrière le verrou de l'API).
+- **Équipes (#31)** : clé étrangère composite `TeamMember (teamId, tournamentId)` → `Team (id, tournamentId)` (la copie du tournoi ne peut pas diverger) ; `CHECK` sur les usages d'un lien ; trigger différé `team_roster` (jamais plus de `STARTER` que `teamSize` ni de `SUBSTITUTE` que `maxSubs`, filet de sécurité derrière le verrou de l'API). Dissoudre une équipe met `TeamInvite.teamId` à null (`SET NULL`) au lieu de supprimer ses liens.
 - **Vérifications en base** (`CHECK`) : `Tournament` a `1 ≤ teamSizeMin ≤ teamSize` et `maxSubs ≥ 0`. Le plafond de 20 joueurs et `capacity ≥ 1` sont validés par l'API seulement, pour ne pas bloquer un import.
 - **Suppression** : les données d'un tournoi (étapes, équipes, matchs, manches, `ResultEvent`, pronostics, questions) sont supprimées en cascade avec lui, par la base. C'est ainsi que fonctionne la purge d'un tournoi importé ([guide des connecteurs](connectors/guide.md#vie-privée-et-conservation)) : exception documentée à l'ajout seul de `ResultEvent`, l'audit garde des comptes. Un modèle de tournoi est indépendant des tournois créés à partir de lui ; un jeu utilisé par un tournoi ou un modèle ne peut pas être supprimé. Un utilisateur ayant des pronostics, réponses ou appartenances d'équipe ne peut pas être supprimé.
 
@@ -231,12 +243,14 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 
 - `20261217120000_registrations` (#30) : enums `RegistrationMode`, `RegistrationStatus`, `RegistrationFieldType` ; colonnes `Tournament.registrationMode` (NOT NULL, défaut `CLOSED` : les tournois existants restent fermés aux inscriptions), `registrationOpensAt`, `registrationClosesAt` ; tables `Registration` (unique tournoi + utilisateur, cascade avec le tournoi et l'utilisateur, `SET NULL` avec l'équipe et l'administrateur) et `RegistrationField` (unique tournoi + clé) ; `CHECK` et trigger de capacité. Aucune donnée existante n'est modifiée. Retour arrière manuel en tête du fichier SQL.
 
+- `20261218120000_teams` (#31) : enum `TeamMemberRole` ; `Team.captainId` (FK `User`, `SET NULL`) et `Team.nameKey` ; `TeamMember.tournamentId` (NOT NULL après rattrapage), `role` (défaut `STARTER`) et `joinedAt` ; suppression de `TeamMember.isCaptain` et `isSub` (jamais utilisés par le code, remplacés par `captainId` et `role`) ; table `TeamInvite` ; unicités `TeamMember (tournamentId, userId)`, `Team (tournamentId, nameKey)`, `Team (id, tournamentId)`, `Registration (teamId)` (remplace l'index simple) ; clé étrangère composite ; `CHECK` et trigger `team_roster`. **Rattrapage** dans la migration : tournoi recopié sur chaque membre ; `role` = `SUBSTITUTE` si `isSub` ; capitaine = membre `isCaptain`, sinon l'unique membre (équipes solo de #30), sinon null (équipes importées) ; `nameKey` reste null pour toutes les équipes existantes (solo ou importées), donc **aucune collision de nom possible**. Un joueur dans deux équipes d'un même tournoi, ou une équipe avec deux inscriptions, fait **échouer** la migration avec un message clair (rien n'est supprimé en silence) ; impossible avec les données de #30. Retour arrière manuel en tête du fichier SQL. Vérifiée sur un PostgreSQL embarqué (PGlite) avec des données d'avant #31.
+
 - Créer : `pnpm --filter @lislestart/api db:migrate --name <nom>`.
 - Données de démo : `pnpm --filter @lislestart/api db:seed`.
 - Toujours committer `apps/api/prisma/migrations/`. Ne jamais modifier une migration déjà mergée : en ajouter une nouvelle.
 
 ## Prévu
 
-- Inscriptions par équipe, capitaine et lien d'invitation (#31) ; check-in et remplacement des absents (#32). Les inscriptions solo, la liste d'attente et les champs personnalisés (#30) sont livrés : [registrations.md](registrations.md).
+- Check-in et remplacement des absents (#32) ; forfaits et remplacements en cours de tournoi (#45). Les inscriptions solo, la liste d'attente et les champs personnalisés (#30) sont livrés : [registrations.md](registrations.md) ; les équipes, le capitaine et les invitations par lien (#31) aussi : [teams.md](teams.md).
 - Litiges : sprint 2.
 - Classements général et par tournoi : sprint 4. Les groupes d'amis (`FriendGroup`, `FriendGroupMember`) se créent et se rejoignent par code d'invitation, avec leur classement privé (voir [web.md](web.md)). Les badges sont calculés, sans table.

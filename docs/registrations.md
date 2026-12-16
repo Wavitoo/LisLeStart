@@ -73,7 +73,8 @@ Tests : `test/registrations.service.test.ts` (dépôt en mémoire, transactions 
 
 Quand une inscription devient `accepted`, la même transaction crée une `Team` d'un joueur (nom = pseudo au moment de l'acceptation, `seed` nul, `checkedIn` faux) et son `TeamMember`, référencée par `Registration.teamId`. Quand un accepté annule ou est retiré **avant la génération**, cette équipe est supprimée.
 
-- **Génération (#35)** : inchangée. Elle lit les `Team` du tournoi, donc exactement les inscrits acceptés (plus d'éventuelles équipes du jeu de démonstration).
+- **Génération (#35)** : elle lit les `Team` dont l'inscription est **acceptée** (plus d'éventuelles équipes sans inscription : jeu de démonstration, import). Depuis #31, une équipe existe dès sa demande : le filtre écarte les équipes `pending` et `waitlisted`, et une équipe acceptée incomplète bloque la génération (409 `incomplete_teams`, voir [teams.md](teams.md#équipe-incomplète-et-génération)).
+- **Promotion d'une équipe (#31)** : une inscription qui a déjà un `teamId` passe en `accepted` sans créer de seconde équipe.
 - **Seeding (#43)** : les équipes créées ici ont `seed = null` (ordre d'inscription). Un seeding manuel écrira `Team.seed` ; un retrait avant la génération peut laisser un trou dans les seeds (le moteur vérifie l'unicité, pas la continuité) : #43 devra l'accepter ou renuméroter.
 - Le nom d'équipe est une copie : un pseudo changé ensuite n'est pas répercuté.
 
@@ -158,7 +159,7 @@ Les promotions et décisions y sont identifiables : une future issue de notifica
 
 ## Frontières
 
-- **Équipes (#31)** : un tournoi par équipe (taille maximale > 1) refuse l'inscription solo (409 `team_tournament`). `Registration.teamId` n'est pas unique : plusieurs membres pourront pointer vers la même équipe.
+- **Équipes (#31)** : livrées, voir [teams.md](teams.md). Un tournoi par équipe (taille maximale > 1) refuse toujours l'inscription solo (409 `team_tournament`, code et message inchangés) ; la réponse indique l'alternative dans un champ ajouté, `alternative` (`POST /tournaments/{id}/teams`). L'inscription d'une équipe est une ligne `Registration` (auteur = capitaine, `teamId` renseigné dès la demande) : `Registration.teamId` est **unique**, donc les places se comptent en équipes. Annuler l'inscription d'une équipe (`DELETE …/registrations/me` par le capitaine) la dissout (journal `team.disbanded`), et c'est refusé dès le début du tournoi (409 `roster_locked`).
 - **Check-in (#32)** : reste sur `Team.checkedIn` ; aucun statut d'inscription à ajouter. Le remplacement des absents par la liste d'attente sera à brancher sur la même promotion.
 - **Forfaits (#45)** : seule sortie possible après la génération.
 - Hors périmètre : notifications, import CSV (#47), interface web ou mobile.
@@ -181,7 +182,7 @@ Les promotions et décisions y sont identifiables : une future issue de notifica
 | `POST /tournaments/:id/registrations/:rid/reject` | admin    | `{ reason? }` (500 caractères)                         |
 | `DELETE /tournaments/:id/registrations/:rid`      | admin    | Retrait (statut `rejected`), 204                       |
 
-Codes 409 : corps `{ statusCode, code, message }` ; `code` parmi `imported`, `team_tournament`, `frozen`, `closed`, `not_yet_open`, `ended`, `rejected`, `cancelled`, `not_active`, `invite_only`, `capacity_below_accepted`, `capacity_below_qualifiers`, `fields_locked`. Limite de débit : 10 requêtes par minute sur `POST …/registrations` et `PUT …/registrations/me`, 120 ailleurs.
+Codes 409 : corps `{ statusCode, code, message }` (plus `alternative` pour `team_tournament`) ; `code` parmi `imported`, `team_tournament`, `frozen`, `closed`, `not_yet_open`, `ended`, `rejected`, `cancelled`, `not_active`, `invite_only`, `capacity_below_accepted`, `capacity_below_qualifiers`, `fields_locked`, et `roster_locked` (annulation de l'inscription d'une équipe après le début du tournoi). Limite de débit : 10 requêtes par minute sur `POST …/registrations` et `PUT …/registrations/me`, 120 ailleurs.
 
 Les réponses d'un tournoi (`TournamentDto`) incluent `registration: { mode, opensAt, closesAt }` (ajout rétrocompatible) ; l'état et les places sont dans la synthèse.
 
