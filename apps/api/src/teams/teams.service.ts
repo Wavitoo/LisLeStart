@@ -10,6 +10,7 @@ import {
 } from "@lislestart/shared";
 import { AuditService, type AuditAction } from "../audit/audit.service";
 import { Clock } from "../common/clock";
+import { deadlineOf } from "../check-in/check-in.rules";
 import type { Answers } from "../registrations/registration-fields";
 import type {
   RegistrationTournament,
@@ -21,6 +22,7 @@ import {
   frozen,
   imported,
   isImported,
+  noShow,
   RegistrationsService,
   tournamentNotFound,
   windowConflict,
@@ -86,6 +88,21 @@ export interface TeamView {
   locked: boolean;
   /** Réponses aux champs personnalisés : capitaine et administrateur seulement, sinon null. */
   answers: Answers | null;
+  /** Check-in (#32) : présent seulement si le tournoi a une plage de check-in. */
+  checkIn?: TeamCheckInView;
+}
+
+export interface TeamCheckInView {
+  checkedIn: boolean;
+  /** Échéance de l'équipe acceptée (fermeture, ou échéance personnelle d'un remplaçant). */
+  deadline: Date | null;
+  /** Ce changement de composition a rendu l'équipe incomplète : son check-in est annulé. */
+  cancelledByRosterChange: boolean;
+}
+
+/** Résultat d'un départ ou d'un retrait (204) : le contrôleur le signale dans un en-tête. */
+export interface RosterChangeResult {
+  checkInCancelled: boolean;
 }
 
 export interface TeamListItemView {
@@ -202,6 +219,7 @@ export class TeamsService {
       if (existing && ACTIVE.includes(existing.status)) {
         throw teamConflict("already_registered", "Tu es déjà inscrit à ce tournoi.");
       }
+      if (existing?.status === "no_show") throw noShow();
       const window = checkWindow(t, now);
       if (window !== "ok") throw windowConflict[window]();
 
@@ -382,13 +400,16 @@ export class TeamsService {
         from: member.role,
         to: role,
       });
-      return this.view(tx, { ...ctx, members: await tx.members(ctx.team.id) }, user);
+      const cancelled = await this.afterRosterChange(tx, ctx, user.id);
+      const view = await this.view(tx, { ...ctx, members: await tx.members(ctx.team.id) }, user);
+      if (view.checkIn) view.checkIn.cancelledByRosterChange = cancelled;
+      return view;
     });
   }
 
   /** Retrait par le capitaine ou un administrateur. */
-  async removeMember(teamId: string, userId: string, user: AuthUser): Promise<void> {
-    await this.teams.transaction(async (tx) => {
+  async removeMember(teamId: string, userId: string, user: AuthUser): Promise<RosterChangeResult> {
+    return this.teams.transaction(async (tx) => {
       const ctx = await this.lock(tx, teamId);
       this.assertCaptainOrAdmin(ctx.team, user);
       if (!ctx.members.some((m) => m.userId === userId)) throw memberNotFound();
@@ -396,18 +417,20 @@ export class TeamsService {
       await this.assertUnlocked(tx, ctx.t);
       await tx.removeMember(ctx.team.id, userId);
       await this.record(tx, user.id, "team.member.removed", ctx.team, { userId });
+      return { checkInCancelled: await this.afterRosterChange(tx, ctx, user.id) };
     });
   }
 
   /** Départ d'un membre ; le capitaine transfère d'abord ou dissout. */
-  async leave(teamId: string, user: AuthUser): Promise<void> {
-    await this.teams.transaction(async (tx) => {
+  async leave(teamId: string, user: AuthUser): Promise<RosterChangeResult> {
+    return this.teams.transaction(async (tx) => {
       const ctx = await this.lock(tx, teamId);
       if (!ctx.members.some((m) => m.userId === user.id)) throw memberNotFound();
       if (user.id === ctx.team.captainId) throw captainMustTransfer();
       await this.assertUnlocked(tx, ctx.t);
       await tx.removeMember(ctx.team.id, user.id);
       await this.record(tx, user.id, "team.member.left", ctx.team, { userId: user.id });
+      return { checkInCancelled: await this.afterRosterChange(tx, ctx, user.id) };
     });
   }
 
@@ -505,6 +528,39 @@ export class TeamsService {
     if (await this.isLocked(tx, t)) throw rosterLocked();
   }
 
+  /**
+   * Check-in (#32), dans la transaction d'un changement de composition. Une équipe confirmée
+   * devenue incomplète perd son check-in (renvoie true). Une équipe en attente devenue complète
+   * après la fermeture peut remplacer un absent tout de suite (même promotion que #30).
+   * Sans plage de check-in : rien.
+   */
+  async afterRosterChange(
+    tx: TeamsTransaction,
+    ctx: TeamContext,
+    actorId: string,
+  ): Promise<boolean> {
+    if (!ctx.t.checkIn) return false;
+    const complete = validateRoster(rosterOf(await tx.members(ctx.team.id)), ctx.info).complete;
+    const registration = await tx.registrationOfTeam(ctx.team.id);
+    if (!registration) return false;
+    if (registration.checkedInAt && !complete) {
+      await tx.setCheckIn(registration, null);
+      await this.registrations.record(
+        tx,
+        registration,
+        actorId,
+        "registration.checkInCancelled",
+        ctx.t.id,
+        { after: { teamId: ctx.team.id, cause: "roster_changed" } },
+      );
+      return true;
+    }
+    if (complete && registration.status === "waitlisted") {
+      await this.registrations.fillFreePlaces(tx, ctx.t);
+    }
+    return false;
+  }
+
   async view(tx: TeamsTransaction, ctx: TeamContext, viewer: AuthUser): Promise<TeamView> {
     const { info, team, members } = ctx;
     const roster = rosterOf(members);
@@ -542,6 +598,18 @@ export class TeamsService {
         : null,
       locked: await this.isLocked(tx, ctx.t),
       answers: canReadAnswers && registration ? registration.answers : null,
+      ...(ctx.t.checkIn
+        ? {
+            checkIn: {
+              checkedIn: Boolean(registration?.checkedInAt),
+              deadline:
+                registration?.status === "accepted"
+                  ? deadlineOf(registration, ctx.t.checkIn)
+                  : null,
+              cancelledByRosterChange: false,
+            },
+          }
+        : {}),
     };
   }
 

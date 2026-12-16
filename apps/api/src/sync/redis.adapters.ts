@@ -31,6 +31,8 @@ export class RedisConnections {
   readonly enabled: boolean;
   /** Appelé à chaque (re)connexion : reprise des synchronisations. */
   onReady: (() => void) | null = null;
+  /** Autres abonnés à la (re)connexion (check-in, #32) ; `onReady` reste celui de la synchro. */
+  readonly readyListeners: Array<() => void> = [];
 
   constructor(private readonly url: string) {
     this.enabled = !redisDisabled(url);
@@ -50,6 +52,7 @@ export class RedisConnections {
         this.ready = true;
         this.warned = false;
         this.onReady?.();
+        for (const listener of this.readyListeners) listener();
       });
       this.client.on("end", () => (this.ready = false));
       this.client.on("error", () => {

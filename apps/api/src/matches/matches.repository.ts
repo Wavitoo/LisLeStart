@@ -81,6 +81,8 @@ export interface StageSnapshot {
     readOnly: boolean;
     /** Chemin public de l'événement à la source (tournoi importé), pour le lien d'origine. */
     sourceSlug?: string | null;
+    /** Plage de check-in réglée (#32) ; absent sinon. */
+    hasCheckIn?: boolean;
   };
   /** Triés par tour puis numéro. */
   matches: StoredMatch[];
@@ -191,6 +193,7 @@ export interface MatchesTransaction {
   /**
    * Équipes qui participent : inscription acceptée (#30, #31), ou équipe sans inscription
    * (équipe importée ou du jeu de démonstration). Les équipes en attente n'y sont jamais.
+   * Tournoi avec check-in (#32) : seulement les équipes qui ont fait leur check-in.
    */
   teams(tournamentId: string): Promise<StageTeam[]>;
   /** Équipes acceptées avec moins de `teamSizeMin` titulaires (#31) : la génération est refusée. */
@@ -314,7 +317,14 @@ async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null>
     where: { id: stageId },
     include: {
       tournament: {
-        select: { id: true, gameId: true, source: true, readOnly: true, sourceSlug: true },
+        select: {
+          id: true,
+          gameId: true,
+          source: true,
+          readOnly: true,
+          sourceSlug: true,
+          checkInClosesAt: true,
+        },
       },
       matches: { include: matchInclude, orderBy: [{ round: "asc" }, { number: "asc" }] },
     },
@@ -337,6 +347,8 @@ async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null>
       source: stage.tournament.source.toLowerCase() as StageSnapshot["tournament"]["source"],
       readOnly: stage.tournament.readOnly,
       sourceSlug: stage.tournament.sourceSlug,
+      // Seulement quand une plage existe : la forme de l'instantané ne change pas sinon
+      ...(stage.tournament.checkInClosesAt ? { hasCheckIn: true } : {}),
     },
     matches: stage.matches.map(toStoredMatch),
     events: events.map((e) => ({ ...e, payload: e.payload as unknown })),
@@ -389,11 +401,16 @@ export class PrismaMatchesTransaction implements MatchesTransaction {
     return members.map((m) => m.userId);
   }
 
-  teams(tournamentId: string): Promise<StageTeam[]> {
+  async teams(tournamentId: string): Promise<StageTeam[]> {
+    const tournament = await this.db.tournament.findUnique({
+      where: { id: tournamentId },
+      select: { checkInClosesAt: true },
+    });
     return this.db.team.findMany({
       where: {
         tournamentId,
         OR: [{ registrations: { none: {} } }, { registrations: { some: { status: "ACCEPTED" } } }],
+        ...(tournament?.checkInClosesAt ? { checkedIn: true } : {}),
       },
       select: { id: true, name: true, seed: true },
       orderBy: { id: "asc" },

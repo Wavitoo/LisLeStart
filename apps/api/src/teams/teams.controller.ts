@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Res } from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -17,6 +17,7 @@ import {
 } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import type { AuthUser } from "@lislestart/shared";
+import type { FastifyReply } from "fastify";
 import { CurrentUser, OptionalUser, PublicWithOptionalUser, SESSION_COOKIE } from "../auth/access";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import {
@@ -48,6 +49,22 @@ import {
   type TeamListView,
   type TeamView,
 } from "./teams.service";
+
+/** En-tête d'une réponse 204 dont le changement de composition a annulé le check-in (#32). */
+export const CHECK_IN_CANCELLED_HEADER = "Seedline-Check-In";
+const CHECK_IN_HEADER_DOC =
+  `Si ce départ rend l'équipe incomplète alors qu'elle avait fait son check-in (#32), le ` +
+  `check-in est annulé et la réponse porte l'en-tête ${CHECK_IN_CANCELLED_HEADER}: cancelled.`;
+const CHECK_IN_HEADER = {
+  [CHECK_IN_CANCELLED_HEADER]: {
+    description: "« cancelled » : le check-in de l'équipe vient d'être annulé (équipe incomplète).",
+    schema: { type: "string", enum: ["cancelled"] },
+  },
+};
+
+function signalCheckIn(reply: FastifyReply, result: { checkInCancelled: boolean }): void {
+  if (result.checkInCancelled) void reply.header(CHECK_IN_CANCELLED_HEADER, "cancelled");
+}
 
 export const tooMany = { description: "Trop de requêtes (limite de débit par client)." };
 export const unauthorized = { description: "Pas de session valide." };
@@ -216,7 +233,10 @@ export class TeamsController {
     summary: "Quitte l'équipe",
     description: `Le capitaine doit d'abord transférer le capitanat ou dissoudre l'équipe. ${locked}`,
   })
-  @ApiNoContentResponse({ description: "J'ai quitté l'équipe." })
+  @ApiNoContentResponse({
+    description: "J'ai quitté l'équipe. " + CHECK_IN_HEADER_DOC,
+    headers: CHECK_IN_HEADER,
+  })
   @ApiUnauthorizedResponse(unauthorized)
   @ApiNotFoundResponse({ description: "Équipe introuvable, ou je n'en suis pas membre." })
   @ApiConflictResponse({
@@ -224,8 +244,12 @@ export class TeamsController {
     description: "imported, captain_must_transfer, roster_locked.",
   })
   @ApiTooManyRequestsResponse(tooMany)
-  leave(@Param("id") id: string, @CurrentUser() user: AuthUser): Promise<void> {
-    return this.teams.leave(id, user);
+  async leave(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthUser,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<void> {
+    signalCheckIn(reply, await this.teams.leave(id, user));
   }
 
   @Patch(":id/members/:userId")
@@ -234,7 +258,10 @@ export class TeamsController {
   @memberParam
   @ApiOperation({
     summary: "Change le rôle d'un membre (titulaire ou remplaçant)",
-    description: `Composition revalidée (titulaires ≤ teamSize, remplaçants ≤ maxSubs). ${locked}`,
+    description:
+      `Composition revalidée (titulaires ≤ teamSize, remplaçants ≤ maxSubs). ${locked} ` +
+      "Check-in (#32) : si l'équipe devient incomplète, son check-in est annulé " +
+      "(checkIn.cancelledByRosterChange).",
   })
   @ApiBody({ type: MemberRoleDto })
   @ApiOkResponse({ type: TeamDto })
@@ -265,7 +292,10 @@ export class TeamsController {
     summary: "Retire un membre",
     description: `Le capitaine ne peut pas être retiré (transfert d'abord). ${locked}`,
   })
-  @ApiNoContentResponse({ description: "Membre retiré." })
+  @ApiNoContentResponse({
+    description: "Membre retiré. " + CHECK_IN_HEADER_DOC,
+    headers: CHECK_IN_HEADER,
+  })
   @ApiUnauthorizedResponse(unauthorized)
   @ApiForbiddenResponse(captainOrAdmin)
   @ApiNotFoundResponse({ description: "Équipe introuvable, ou joueur non membre." })
@@ -274,12 +304,13 @@ export class TeamsController {
     description: "imported, captain_must_transfer, roster_locked.",
   })
   @ApiTooManyRequestsResponse(tooMany)
-  removeMember(
+  async removeMember(
     @Param("id") id: string,
     @Param("userId") userId: string,
     @CurrentUser() user: AuthUser,
+    @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<void> {
-    return this.teams.removeMember(id, userId, user);
+    signalCheckIn(reply, await this.teams.removeMember(id, userId, user));
   }
 
   @Post(":id/captain")

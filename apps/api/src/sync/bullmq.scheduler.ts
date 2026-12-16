@@ -14,7 +14,6 @@ import type { RedisConnections } from "./redis.adapters";
 import { SchedulerUnavailableError, SyncScheduler, type SyncHandler } from "./sync.ports";
 
 const QUEUE = "seedline-startgg-sync";
-const schedulerId = (tournamentId: string) => `sync-${tournamentId}`;
 
 export class BullMqSyncScheduler extends SyncScheduler {
   private readonly logger = new Logger("SyncScheduler");
@@ -22,8 +21,20 @@ export class BullMqSyncScheduler extends SyncScheduler {
   private worker: Worker | null = null;
   private handler: SyncHandler | null = null;
 
-  constructor(private readonly redis: RedisConnections) {
+  /**
+   * `queue` : file BullMQ ; le check-in (#32) a la sienne (`seedline-checkin`), avec le même
+   * fonctionnement. Les identifiants de tâche sont préfixés par `prefix`.
+   */
+  constructor(
+    private readonly redis: RedisConnections,
+    private readonly queueName: string = QUEUE,
+    private readonly prefix: string = "sync",
+  ) {
     super();
+  }
+
+  private schedulerId(tournamentId: string): string {
+    return `${this.prefix}-${tournamentId}`;
   }
 
   available(): boolean {
@@ -37,7 +48,7 @@ export class BullMqSyncScheduler extends SyncScheduler {
   async schedule(tournamentId: string, everyMs: number, firstRunAt: Date): Promise<void> {
     const queue = this.ensureQueue();
     await queue.upsertJobScheduler(
-      schedulerId(tournamentId),
+      this.schedulerId(tournamentId),
       { every: Math.round(everyMs), startDate: firstRunAt },
       {
         name: "pass",
@@ -49,7 +60,7 @@ export class BullMqSyncScheduler extends SyncScheduler {
   }
 
   async unschedule(tournamentId: string): Promise<void> {
-    await this.ensureQueue().removeJobScheduler(schedulerId(tournamentId));
+    await this.ensureQueue().removeJobScheduler(this.schedulerId(tournamentId));
   }
 
   async trigger(tournamentId: string): Promise<void> {
@@ -58,7 +69,14 @@ export class BullMqSyncScheduler extends SyncScheduler {
     await queue.add(
       "manual",
       { tournamentId },
-      { jobId: `manual-${tournamentId}`, removeOnComplete: true, removeOnFail: 50 },
+      {
+        jobId:
+          this.prefix === "sync"
+            ? `manual-${tournamentId}`
+            : `${this.prefix}-manual-${tournamentId}`,
+        removeOnComplete: true,
+        removeOnFail: 50,
+      },
     );
     this.ensureWorker();
   }
@@ -72,7 +90,7 @@ export class BullMqSyncScheduler extends SyncScheduler {
 
   private ensureQueue(): Queue {
     if (!this.redis.enabled || !this.redis.isReady()) throw new SchedulerUnavailableError();
-    this.queue ??= new Queue(QUEUE, { connection: this.redis.bullOptions() });
+    this.queue ??= new Queue(this.queueName, { connection: this.redis.bullOptions() });
     return this.queue;
   }
 
@@ -80,7 +98,7 @@ export class BullMqSyncScheduler extends SyncScheduler {
     if (this.worker || !this.handler) return;
     const handler = this.handler;
     this.worker = new Worker(
-      QUEUE,
+      this.queueName,
       async (job) => {
         const id = (job.data as { tournamentId?: unknown }).tournamentId;
         if (typeof id === "string") await handler(id);

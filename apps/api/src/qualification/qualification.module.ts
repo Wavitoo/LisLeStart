@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { CheckInModule } from "../check-in/check-in.module";
 import { MatchesModule } from "../matches/matches.module";
 import { QualificationController } from "./qualification.controller";
 import { PrismaQualificationRepository, QualificationRepository } from "./qualification.repository";
@@ -9,7 +10,7 @@ import { QualificationService } from "./qualification.service";
  * d'une phase, par le recalcul unique des matchs (AuditService et Clock : modules globaux).
  */
 @Module({
-  imports: [MatchesModule],
+  imports: [MatchesModule, CheckInModule],
   controllers: [QualificationController],
   providers: [
     QualificationService,

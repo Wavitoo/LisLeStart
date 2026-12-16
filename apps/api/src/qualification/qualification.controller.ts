@@ -339,7 +339,9 @@ export class QualificationController {
       "PHASE_SOURCE_NON_TERMINEE, EGALITE_A_TRANCHER, PHASE_COMMENCEE, TOURNOI_IMPORTE, " +
       "FORMAT_INCOMPATIBLE, QUALIFICATION_ABSENTE, SEEDING_INVALIDE, " +
       "PRONOSTICS_SUR_MATCHS_SUPPRIMES ou invalidation_required. Première phase : " +
-      "incomplete_teams (#31) si une équipe acceptée n'a pas assez de titulaires (liste dans teams).",
+      "incomplete_teams (#31) si une équipe acceptée n'a pas assez de titulaires (liste dans " +
+      "teams) ; check_in_pending (#32) si une inscription acceptée sans check-in a une échéance " +
+      "à venir (liste dans pending ; relancer avec confirmExcludeUnchecked: true pour l'exclure).",
     examples: {
       source: {
         summary: "Phase source non terminée",
@@ -360,6 +362,11 @@ export class QualificationController {
     @Body(new ZodValidationPipe(generateInputSchema)) body: GenerateInputBody,
     @CurrentUser() user: AuthUser,
   ): Promise<StageGenerationView> {
-    return this.qualification.generate(stageId, body.confirmInvalidation, user);
+    return this.qualification.generate(
+      stageId,
+      body.confirmInvalidation,
+      user,
+      body.confirmExcludeUnchecked,
+    );
   }
 }

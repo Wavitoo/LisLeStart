@@ -5,6 +5,7 @@ import {
   type RegistrationMode,
   type RegistrationStatus,
 } from "@prisma/client";
+import { validateRoster } from "@lislestart/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import type {
   Answers,
@@ -18,6 +19,14 @@ import type {
   RegistrationModeName,
   RegistrationStatusName,
 } from "./registrations.schemas";
+
+/** Plage de check-in d'un tournoi (#32) : début inclus, fin exclue (horloge du serveur). */
+export interface CheckInSettings {
+  opensAt: Date;
+  closesAt: Date;
+  /** Délai laissé à un remplaçant promu, en minutes. */
+  graceMinutes: number;
+}
 
 /** Ce que les inscriptions lisent d'un tournoi. */
 export interface RegistrationTournament {
@@ -34,6 +43,8 @@ export interface RegistrationTournament {
   closesAt: Date | null;
   /** Qualifiés de la première étape : la capacité doit rester au-dessus. */
   firstStageQualifiers: number | null;
+  /** Check-in (#32) ; null (ou absent) : pas de check-in, comportement de #30 inchangé. */
+  checkIn?: CheckInSettings | null;
 }
 
 export interface StoredRegistration {
@@ -47,6 +58,13 @@ export interface StoredRegistration {
   decidedAt: Date | null;
   decidedById: string | null;
   reason: string | null;
+  /** Check-in (#32) : heure de confirmation ; null = pas confirmé. */
+  checkedInAt?: Date | null;
+  /** Échéance personnelle d'un remplaçant promu ; null = fermeture du check-in. */
+  checkInDeadlineAt?: Date | null;
+  noShowAt?: Date | null;
+  /** Inscription absente que celle-ci remplace. */
+  replacesRegistrationId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -68,7 +86,17 @@ export interface NewRegistration {
 export type RegistrationPatch = Partial<
   Pick<
     StoredRegistration,
-    "status" | "teamId" | "answers" | "waitlistedAt" | "decidedAt" | "decidedById" | "reason"
+    | "status"
+    | "teamId"
+    | "answers"
+    | "waitlistedAt"
+    | "decidedAt"
+    | "decidedById"
+    | "reason"
+    | "checkedInAt"
+    | "checkInDeadlineAt"
+    | "noShowAt"
+    | "replacesRegistrationId"
   >
 >;
 
@@ -122,6 +150,15 @@ export interface RegistrationsTransaction {
   /** Champs triés par ordre ; archivés compris si demandé. */
   fields(tournamentId: string, includeArchived: boolean): Promise<StoredField[]>;
   applyFieldsPlan(tournamentId: string, plan: FieldsPlan, now: Date): Promise<void>;
+  /**
+   * Check-in (#32) : l'équipe a-t-elle assez de joueurs pour jouer (validateRoster) ? Toujours
+   * vrai pour une inscription sans équipe (solo en attente : son équipe naît à l'acceptation).
+   */
+  isTeamComplete(teamId: string): Promise<boolean>;
+  /** Fixe l'heure de check-in de l'inscription et recopie l'état sur Team.checkedIn. */
+  setCheckIn(registration: StoredRegistration, at: Date | null): Promise<StoredRegistration>;
+  /** Inscriptions NO_SHOW encore jamais remplacées, dans l'ordre (noShowAt, id). */
+  unreplacedNoShows(tournamentId: string): Promise<StoredRegistration[]>;
 }
 
 /** Accès aux inscriptions ; remplacé par un faux en mémoire dans les tests de bout en bout. */
@@ -160,6 +197,11 @@ export function toStoredRegistration(row: RegistrationRow): StoredRegistration {
     decidedAt: row.decidedAt,
     decidedById: row.decidedById,
     reason: row.reason,
+    // Check-in (#32) : renseignés seulement quand ils existent, pour garder la forme de #30
+    ...(row.checkedInAt ? { checkedInAt: row.checkedInAt } : {}),
+    ...(row.checkInDeadlineAt ? { checkInDeadlineAt: row.checkInDeadlineAt } : {}),
+    ...(row.noShowAt ? { noShowAt: row.noShowAt } : {}),
+    ...(row.replacesRegistrationId ? { replacesRegistrationId: row.replacesRegistrationId } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -192,6 +234,9 @@ const tournamentSelect = {
   registrationMode: true,
   registrationOpensAt: true,
   registrationClosesAt: true,
+  checkInOpensAt: true,
+  checkInClosesAt: true,
+  replacementGraceMinutes: true,
   stages: { orderBy: { order: "asc" }, take: 1, select: { settings: true } },
 } as const satisfies Prisma.TournamentSelect;
 
@@ -226,6 +271,16 @@ export class PrismaRegistrationsTransaction implements RegistrationsTransaction 
       opensAt: row.registrationOpensAt,
       closesAt: row.registrationClosesAt,
       firstStageQualifiers: typeof qualifiers === "number" ? qualifiers : null,
+      // Absent sans plage : la forme lue par #30 et #31 reste la même
+      ...(row.checkInOpensAt && row.checkInClosesAt
+        ? {
+            checkIn: {
+              opensAt: row.checkInOpensAt,
+              closesAt: row.checkInClosesAt,
+              graceMinutes: row.replacementGraceMinutes,
+            },
+          }
+        : {}),
     };
   }
 
@@ -249,6 +304,7 @@ export class PrismaRegistrationsTransaction implements RegistrationsTransaction 
       waitlisted: 0,
       rejected: 0,
       cancelled: 0,
+      no_show: 0,
     };
     for (const group of groups) {
       counts[group.status.toLowerCase() as RegistrationStatusName] = group._count._all;
@@ -390,6 +446,42 @@ export class PrismaRegistrationsTransaction implements RegistrationsTransaction 
       orderBy: [{ order: "asc" }, { key: "asc" }],
     });
     return rows.map(toStoredField);
+  }
+
+  async isTeamComplete(teamId: string): Promise<boolean> {
+    const team = await this.db.team.findUnique({
+      where: { id: teamId },
+      select: {
+        tournament: { select: { teamSizeMin: true, teamSize: true, maxSubs: true } },
+        members: { select: { userId: true, role: true } },
+      },
+    });
+    if (!team) return false;
+    return validateRoster(
+      {
+        starters: team.members.filter((m) => m.role === "STARTER").map((m) => m.userId),
+        substitutes: team.members.filter((m) => m.role === "SUBSTITUTE").map((m) => m.userId),
+      },
+      team.tournament,
+    ).complete;
+  }
+
+  async setCheckIn(registration: StoredRegistration, at: Date | null): Promise<StoredRegistration> {
+    if (registration.teamId) {
+      await this.db.team.updateMany({
+        where: { id: registration.teamId },
+        data: { checkedIn: at !== null },
+      });
+    }
+    return this.update(registration.id, { checkedInAt: at });
+  }
+
+  async unreplacedNoShows(tournamentId: string): Promise<StoredRegistration[]> {
+    const rows = await this.db.registration.findMany({
+      where: { tournamentId, status: "NO_SHOW", replacedBy: { is: null } },
+      orderBy: [{ noShowAt: "asc" }, { id: "asc" }],
+    });
+    return rows.map(toStoredRegistration);
   }
 
   async applyFieldsPlan(tournamentId: string, plan: FieldsPlan, now: Date): Promise<void> {

@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { CheckInModule } from "../check-in/check-in.module";
 import { MatchStartController } from "./match-start.controller";
 import { MatchStartRepository, PrismaMatchStartRepository } from "./match-start.repository";
 import { MatchStartService } from "./match-start.service";
@@ -12,6 +13,8 @@ import { StageRecomputeService } from "./stage-recompute.service";
  * historique et recalcul (AuditService et Clock viennent des modules globaux).
  */
 @Module({
+  // Garde-fou du check-in (#32) avant la génération de la première phase
+  imports: [CheckInModule],
   controllers: [StageMatchesController, MatchesController, MatchStartController],
   providers: [
     MatchesService,

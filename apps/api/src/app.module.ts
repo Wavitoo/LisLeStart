@@ -5,6 +5,7 @@ import { AccessGuard } from "./auth/access";
 import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
 import { BadgesModule } from "./badges/badges.module";
+import { CheckInModule } from "./check-in/check-in.module";
 import { ClockModule } from "./common/clock";
 import { ConnectorRegistryModule, ConnectorsModule } from "./connectors/connectors.module";
 import { APP_CONFIG, loadConfig } from "./config";
@@ -54,6 +55,7 @@ class ConfigModule {}
     TournamentsModule,
     RegistrationsModule,
     TeamsModule,
+    CheckInModule,
     MatchesModule,
     QualificationModule,
     SyncInfraModule,

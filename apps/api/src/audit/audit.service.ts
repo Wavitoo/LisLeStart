@@ -59,6 +59,17 @@ export const AUDIT_ACTIONS = [
   "team.captain.transferred",
   "team.invitation.created",
   "team.invitation.revoked",
+  /**
+   * Check-in (#32) : identifiants, statuts, dates et comptes seulement, jamais de pseudo.
+   * Acteur null pour le traitement automatique (absents, remplaçants promus).
+   */
+  "tournament.checkin.settings.changed",
+  "tournament.checkin.processed",
+  "registration.checkedIn",
+  "registration.checkInCancelled",
+  "registration.noShow",
+  "registration.replaced",
+  "registration.reinstated",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
