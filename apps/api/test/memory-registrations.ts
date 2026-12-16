@@ -253,7 +253,18 @@ class MemoryTransaction implements RegistrationsTransaction {
 
   async updateSettings(tournamentId: string, settings: RegistrationSettingsUpdate) {
     this.write("updateSettings");
-    Object.assign(this.s.tournaments[tournamentId]!, settings);
+    if (
+      tournamentId === "__proto__" ||
+      tournamentId === "constructor" ||
+      tournamentId === "prototype"
+    ) {
+      throw new Error("Invalid tournament id");
+    }
+    if (!Object.hasOwn(this.s.tournaments, tournamentId)) {
+      throw new Error("Tournament not found");
+    }
+    const tournament = this.s.tournaments[tournamentId]!;
+    Object.assign(tournament, settings);
   }
 
   async fields(tournamentId: string, includeArchived: boolean): Promise<StoredField[]> {
