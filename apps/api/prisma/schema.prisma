@@ -91,7 +91,7 @@ enum RegistrationMode {
   CLOSED
 }
 
-/// Statut d'une inscription (#30). Le check-in (#32) reste sur Team.checkedIn.
+/// Statut d'une inscription (#30). Check-in (#32) : Registration.checkedInAt (Team.checkedIn suit).
 enum RegistrationStatus {
   /// En attente de la décision d'un administrateur (mode VALIDATION) ; ne prend pas de place
   PENDING
@@ -103,6 +103,8 @@ enum RegistrationStatus {
   REJECTED
   /// Annulé par son auteur : réponses effacées, réinscription possible en fin de file
   CANCELLED
+  /// Absent au check-in (#32) : place libérée pour la liste d'attente ; équipe et historique gardés
+  NO_SHOW
 }
 
 /// Type d'un champ personnalisé du formulaire d'inscription (#30)
@@ -179,41 +181,47 @@ model StatDefinition {
 }
 
 model Tournament {
-  id                   String              @id @default(cuid())
-  name                 String
-  gameId               String
-  game                 Game                @relation(fields: [gameId], references: [id])
-  source               Source              @default(INTERNAL)
-  externalId           String? // identifiant stable de l'événement à la source (start.gg : id numérique)
+  id                      String              @id @default(cuid())
+  name                    String
+  gameId                  String
+  game                    Game                @relation(fields: [gameId], references: [id])
+  source                  Source              @default(INTERNAL)
+  externalId              String? // identifiant stable de l'événement à la source (start.gg : id numérique)
   /// Chemin public de l'événement à la source (start.gg : « tournament/x/event/y »), pour le lien
-  sourceSlug           String?
-  startsAt             DateTime
-  endsAt               DateTime
-  location             LocationType // ONLINE | ONSITE | MIXED
-  isPublic             Boolean             @default(true)
-  teamSizeMin          Int                 @default(1) // titulaires minimum par équipe (1 en solo)
-  teamSize             Int                 @default(1) // taille maximale d'une équipe, titulaires compris (1 = solo)
-  maxSubs              Int                 @default(0) // remplaçants maximum (0 en solo)
-  capacity             Int
-  description          String?
-  rules                String?
-  readOnly             Boolean             @default(false)
+  sourceSlug              String?
+  startsAt                DateTime
+  endsAt                  DateTime
+  location                LocationType // ONLINE | ONSITE | MIXED
+  isPublic                Boolean             @default(true)
+  teamSizeMin             Int                 @default(1) // titulaires minimum par équipe (1 en solo)
+  teamSize                Int                 @default(1) // taille maximale d'une équipe, titulaires compris (1 = solo)
+  maxSubs                 Int                 @default(0) // remplaçants maximum (0 en solo)
+  capacity                Int
+  description             String?
+  rules                   String?
+  readOnly                Boolean             @default(false)
   /// Inscriptions (#30) : CLOSED par défaut, y compris pour les tournois existants
-  registrationMode     RegistrationMode    @default(CLOSED)
+  registrationMode        RegistrationMode    @default(CLOSED)
   /// Fenêtre d'inscription (horloge du serveur) : début inclus, fin exclue ; null = sans borne
-  registrationOpensAt  DateTime?
-  registrationClosesAt DateTime?
-  stages               Stage[]
-  teams                Team[]
-  questions            PickemQuestion[]
-  sync                 TournamentSync?
-  registrations        Registration[]
-  registrationFields   RegistrationField[]
-  teamInvites          TeamInvite[]
-  createdAt            DateTime            @default(now())
+  registrationOpensAt     DateTime?
+  registrationClosesAt    DateTime?
+  /// Plage de check-in (#32), horloge du serveur : début inclus, fin exclue ; null = sans check-in
+  checkInOpensAt          DateTime?
+  checkInClosesAt         DateTime?
+  /// Délai laissé à un remplaçant promu pour faire son check-in, borné par le début du tournoi
+  replacementGraceMinutes Int                 @default(10)
+  stages                  Stage[]
+  teams                   Team[]
+  questions               PickemQuestion[]
+  sync                    TournamentSync?
+  registrations           Registration[]
+  registrationFields      RegistrationField[]
+  teamInvites             TeamInvite[]
+  createdAt               DateTime            @default(now())
 
   @@unique([source, externalId])
   @@index([gameId])
+  @@index([checkInClosesAt])
 }
 
 /// Réglages réutilisables d'un tournoi interne (sans nom ni dates), instanciables à volonté
@@ -456,27 +464,37 @@ model FriendGroupMember {
 /// Inscription d'un utilisateur à un tournoi (#30). Une ligne par personne et par tournoi :
 /// une réinscription après annulation réactive la même ligne. Places : seuls les ACCEPTED comptent.
 model Registration {
-  id           String             @id @default(cuid())
-  tournamentId String
-  tournament   Tournament         @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
-  userId       String
-  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                     String             @id @default(cuid())
+  tournamentId           String
+  tournament             Tournament         @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  userId                 String
+  user                   User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Équipe d'un joueur créée à l'acceptation (solo) ; sert aussi aux équipes de #31
-  teamId       String?
-  team         Team?              @relation(fields: [teamId], references: [id], onDelete: SetNull)
-  status       RegistrationStatus
+  teamId                 String?
+  team                   Team?              @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  status                 RegistrationStatus
   /// Réponses aux champs personnalisés (clé du champ → valeur) : lisibles par l'auteur et
   /// l'administrateur seulement, jamais dans l'audit ni dans une réponse publique
-  answers      Json               @default("{}")
+  answers                Json               @default("{}")
   /// Rang dans la liste d'attente : ordre (waitlistedAt, id)
-  waitlistedAt DateTime?
-  decidedAt    DateTime?
-  decidedById  String?
-  decidedBy    User?              @relation("RegistrationDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  waitlistedAt           DateTime?
+  decidedAt              DateTime?
+  decidedById            String?
+  decidedBy              User?              @relation("RegistrationDecider", fields: [decidedById], references: [id], onDelete: SetNull)
   /// Motif d'un refus, 500 caractères au plus
-  reason       String?            @db.VarChar(500)
-  createdAt    DateTime           @default(now())
-  updatedAt    DateTime           @updatedAt
+  reason                 String?            @db.VarChar(500)
+  /// Check-in (#32) : heure de confirmation ; null = pas (ou plus) confirmé
+  checkedInAt            DateTime?
+  /// Échéance personnelle d'un remplaçant promu après la fermeture du check-in ; null = closesAt
+  checkInDeadlineAt      DateTime?
+  /// Passage en NO_SHOW (absent à son échéance)
+  noShowAt               DateTime?
+  /// Inscription absente que celle-ci remplace (une seule fois : unique), pour l'audit
+  replacesRegistrationId String?            @unique
+  replaces               Registration?      @relation("RegistrationReplacement", fields: [replacesRegistrationId], references: [id], onDelete: SetNull)
+  replacedBy             Registration?      @relation("RegistrationReplacement")
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
 
   @@unique([tournamentId, userId])
   /// Une seule inscription par équipe (#31) ; plusieurs null permis

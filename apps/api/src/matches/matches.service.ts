@@ -21,6 +21,7 @@ import type {
 } from "@lislestart/shared";
 import type { FieldError } from "../app.setup";
 import { AuditService } from "../audit/audit.service";
+import { CheckInGate } from "../check-in/check-in.gate";
 import { ConnectorRegistry } from "../connectors/connector.registry";
 import { qualificationFields } from "../qualification/stage-settings";
 import { sourceAttribution, type AttributionFields } from "../connectors/source-attribution";
@@ -186,6 +187,10 @@ export class MatchesService {
     @Optional()
     @Inject(ConnectorRegistry)
     private readonly connectors: ConnectorRegistry | null = null,
+    /** Garde-fou du check-in (#32) ; absent dans les tests unitaires. */
+    @Optional()
+    @Inject(CheckInGate)
+    private readonly checkIn: CheckInGate | null = null,
   ) {}
 
   async listStage(stageId: string): Promise<StageMatchesView> {
@@ -225,7 +230,19 @@ export class MatchesService {
     return this.matches.listEvents({ stageId });
   }
 
-  async generate(stageId: string): Promise<StageMatchesView> {
+  async generate(
+    stageId: string,
+    options: { confirmExcludeUnchecked?: boolean; actorId?: string | null } = {},
+  ): Promise<StageMatchesView> {
+    // Check-in (#32) : traitement et garde-fou AVANT la transaction de génération (verrou du
+    // tournoi puis de l'étape, jamais l'inverse). Sans plage de check-in : rien ne change.
+    const before = await this.matches.findStage(stageId);
+    if (before?.tournament.hasCheckIn && before.order === 1 && this.checkIn) {
+      await this.checkIn.beforeGeneration(before.tournament.id, {
+        confirmExcludeUnchecked: options.confirmExcludeUnchecked ?? false,
+        actorId: options.actorId ?? null,
+      });
+    }
     try {
       return await this.matches.transaction(async (tx) => {
         if (!(await tx.lockStage(stageId))) throw stageNotFound();

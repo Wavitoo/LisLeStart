@@ -14,13 +14,14 @@ Toutes les règles (fenêtre de dates, places, gel, permissions) sont vérifiée
 
 Fenêtre facultative : `registrationOpensAt` (incluse) et `registrationClosesAt` (exclue, au plus tard au début du tournoi). Une borne nulle n'a pas de limite. Hors fenêtre : 409 `not_yet_open` ou `ended`.
 
-| Statut       | Sens                                                                         | Prend une place |
-| ------------ | ---------------------------------------------------------------------------- | --------------- |
-| `pending`    | En attente de la décision d'un administrateur                                | non             |
-| `accepted`   | Place obtenue ; une équipe d'un joueur est créée                             | **oui**         |
-| `waitlisted` | Admis, en attente d'une place ; promu automatiquement dans l'ordre d'arrivée | non             |
-| `rejected`   | Refusé ou retiré par un administrateur ; pas de nouvelle demande possible    | non             |
-| `cancelled`  | Annulé par son auteur ; réponses effacées ; peut se réinscrire (fin de file) | non             |
+| Statut       | Sens                                                                           | Prend une place |
+| ------------ | ------------------------------------------------------------------------------ | --------------- |
+| `pending`    | En attente de la décision d'un administrateur                                  | non             |
+| `accepted`   | Place obtenue ; une équipe d'un joueur est créée                               | **oui**         |
+| `waitlisted` | Admis, en attente d'une place ; promu automatiquement dans l'ordre d'arrivée   | non             |
+| `rejected`   | Refusé ou retiré par un administrateur ; pas de nouvelle demande possible      | non             |
+| `cancelled`  | Annulé par son auteur ; réponses effacées ; peut se réinscrire (fin de file)   | non             |
+| `no_show`    | Absent au check-in (#32) ; équipe gardée ; ni réinscription ni nouvelle équipe | non             |
 
 ```mermaid
 stateDiagram-v2
@@ -39,6 +40,8 @@ stateDiagram-v2
   cancelled --> pending : se réinscrire (fin de file)
   cancelled --> accepted : se réinscrire
   cancelled --> waitlisted : se réinscrire
+  accepted --> no_show : check-in manqué (#32, place libérée)
+  no_show --> accepted : remis par un administrateur (place libre)
 ```
 
 Une seule ligne `Registration` par personne et par tournoi (unicité `tournamentId` + `userId`) : se réinscrire réactive la même ligne, avec une nouvelle date d'attente. Une deuxième demande d'une inscription active renvoie **200** avec l'état actuel (idempotence) ; une demande après un refus renvoie 409 `rejected`.
@@ -160,7 +163,7 @@ Les promotions et décisions y sont identifiables : une future issue de notifica
 ## Frontières
 
 - **Équipes (#31)** : livrées, voir [teams.md](teams.md). Un tournoi par équipe (taille maximale > 1) refuse toujours l'inscription solo (409 `team_tournament`, code et message inchangés) ; la réponse indique l'alternative dans un champ ajouté, `alternative` (`POST /tournaments/{id}/teams`). L'inscription d'une équipe est une ligne `Registration` (auteur = capitaine, `teamId` renseigné dès la demande) : `Registration.teamId` est **unique**, donc les places se comptent en équipes. Annuler l'inscription d'une équipe (`DELETE …/registrations/me` par le capitaine) la dissout (journal `team.disbanded`), et c'est refusé dès le début du tournoi (409 `roster_locked`).
-- **Check-in (#32)** : reste sur `Team.checkedIn` ; aucun statut d'inscription à ajouter. Le remplacement des absents par la liste d'attente sera à brancher sur la même promotion.
+- **Check-in (#32)** : livré, voir [check-in.md](check-in.md). Statut `no_show` ajouté ; `Registration.checkedInAt` fait foi et `Team.checkedIn` le recopie. Sur un tournoi avec plage de check-in, la promotion de cette page suit l'heure : inchangée avant la fermeture, promotion de remplacement (équipe complète, échéance personnelle) entre la fermeture et le début, aucune promotion ensuite. Sans plage : rien ne change.
 - **Forfaits (#45)** : seule sortie possible après la génération.
 - Hors périmètre : notifications, import CSV (#47), interface web ou mobile.
 
@@ -182,7 +185,7 @@ Les promotions et décisions y sont identifiables : une future issue de notifica
 | `POST /tournaments/:id/registrations/:rid/reject` | admin    | `{ reason? }` (500 caractères)                         |
 | `DELETE /tournaments/:id/registrations/:rid`      | admin    | Retrait (statut `rejected`), 204                       |
 
-Codes 409 : corps `{ statusCode, code, message }` (plus `alternative` pour `team_tournament`) ; `code` parmi `imported`, `team_tournament`, `frozen`, `closed`, `not_yet_open`, `ended`, `rejected`, `cancelled`, `not_active`, `invite_only`, `capacity_below_accepted`, `capacity_below_qualifiers`, `fields_locked`, et `roster_locked` (annulation de l'inscription d'une équipe après le début du tournoi). Limite de débit : 10 requêtes par minute sur `POST …/registrations` et `PUT …/registrations/me`, 120 ailleurs.
+Codes 409 : corps `{ statusCode, code, message }` (plus `alternative` pour `team_tournament`) ; `code` parmi `imported`, `team_tournament`, `frozen`, `closed`, `not_yet_open`, `ended`, `rejected`, `cancelled`, `not_active`, `invite_only`, `capacity_below_accepted`, `capacity_below_qualifiers`, `fields_locked`, `no_show` (#32 : absent au check-in, pas de nouvelle demande), et `roster_locked` (annulation de l'inscription d'une équipe après le début du tournoi). Limite de débit : 10 requêtes par minute sur `POST …/registrations` et `PUT …/registrations/me`, 120 ailleurs.
 
 Les réponses d'un tournoi (`TournamentDto`) incluent `registration: { mode, opensAt, closesAt }` (ajout rétrocompatible) ; l'état et les places sont dans la synthèse.
 

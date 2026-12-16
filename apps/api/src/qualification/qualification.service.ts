@@ -1,8 +1,10 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import {
@@ -31,6 +33,7 @@ import type {
   StaleReason,
 } from "@lislestart/shared";
 import type { FieldError } from "../app.setup";
+import { CheckInGate } from "../check-in/check-in.gate";
 import { AuditService } from "../audit/audit.service";
 import { Clock } from "../common/clock";
 import {
@@ -120,6 +123,10 @@ export class QualificationService {
     private readonly audit: AuditService,
     private readonly recomputer: StageRecomputeService,
     private readonly clock: Clock,
+    /** Garde-fou du check-in (#32) ; absent dans les tests qui construisent le service. */
+    @Optional()
+    @Inject(CheckInGate)
+    private readonly checkIn: CheckInGate | null = null,
   ) {}
 
   /** PUT /stages/:stageId/qualification */
@@ -369,7 +376,19 @@ export class QualificationService {
     stageId: string,
     confirmInvalidation: boolean,
     actor: AuthUser,
+    confirmExcludeUnchecked = false,
   ): Promise<StageGenerationView> {
+    // Check-in (#32) : traitement et garde-fou avant la transaction de génération de la première
+    // phase (verrou du tournoi, puis de l'étape, jamais l'inverse). Sans plage : rien.
+    if (this.checkIn) {
+      const stage = await this.repo.transaction((tx) => tx.matches.loadStage(stageId));
+      if (stage?.tournament.hasCheckIn && stage.order === 1 && stage.matches.length === 0) {
+        await this.checkIn.beforeGeneration(stage.tournament.id, {
+          confirmExcludeUnchecked,
+          actorId: actor.id,
+        });
+      }
+    }
     return this.write(async (tx) => {
       const target = await this.lockTarget(tx, stageId);
       const format = this.assertWritable(target);

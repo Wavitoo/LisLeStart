@@ -21,6 +21,7 @@ La documentation fait partie du produit : elle s'écrit au fil du projet, dans l
 | Formats de tournoi                        | [tournament-formats.md](tournament-formats.md) |
 | Inscriptions et liste d'attente           | [registrations.md](registrations.md)           |
 | Équipes, capitaine et invitations         | [teams.md](teams.md)                           |
+| Check-in et remplacement des absents      | [check-in.md](check-in.md)                     |
 | Pronostics et Pick'em                     | [predictions.md](predictions.md)               |
 | Temps réel (Socket.IO)                    | [realtime.md](realtime.md)                     |
 | Sécurité                                  | [security.md](security.md)                     |

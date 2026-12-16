@@ -204,6 +204,15 @@ export class GenerateInputDto {
     description: "Confirme la regénération si des pronostics deviennent invalides (409 sinon).",
   })
   confirmInvalidation?: boolean;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      "Première phase d'un tournoi avec check-in (#32) : true déclare absentes (NO_SHOW, sans " +
+      "promotion) les inscriptions acceptées sans check-in dont l'échéance court encore ; " +
+      "sinon 409 check_in_pending avec leur liste.",
+  })
+  confirmExcludeUnchecked?: boolean;
 }
 
 export class InvalidatedCountsDto {

@@ -28,6 +28,8 @@ interface MemoryTournament {
   readOnly: boolean;
   /** Public par défaut. */
   isPublic?: boolean;
+  /** Plage de check-in réglée (#32) : seules les équipes `checkedIn` participent. */
+  hasCheckIn?: boolean;
 }
 
 interface MemoryStage {
@@ -87,7 +89,7 @@ const byRound = (a: StoredMatch, b: StoredMatch) => a.round - b.round || a.numbe
 export class MemoryMatchesRepository extends MatchesRepository {
   readonly tournaments = new Map<string, MemoryTournament>();
   readonly stages = new Map<string, MemoryStage>();
-  readonly teams: (StageTeam & { tournamentId: string })[] = [];
+  readonly teams: (StageTeam & { tournamentId: string; checkedIn?: boolean })[] = [];
   readonly members: { teamId: string; userId: string }[] = [];
   /** Équipes incomplètes par tournoi (#31) ; aucune par défaut. */
   readonly incomplete = new Map<string, IncompleteTeam[]>();
@@ -219,7 +221,11 @@ export class MemoryMatchesRepository extends MatchesRepository {
         this.members.filter((m) => teamIds.includes(m.teamId)).map((m) => m.userId),
       teams: async (tournamentId) =>
         this.teams
-          .filter((t) => t.tournamentId === tournamentId)
+          .filter(
+            (t) =>
+              t.tournamentId === tournamentId &&
+              (!this.tournaments.get(tournamentId)?.hasCheckIn || t.checkedIn === true),
+          )
           .map(({ id, name, seed }) => ({ id, name, seed })),
       incompleteTeams: async (tournamentId) => this.incomplete.get(tournamentId) ?? [],
       createMatches: async (stageId: string, matches: NewMatch[]) => {

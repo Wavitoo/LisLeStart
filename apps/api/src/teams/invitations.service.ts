@@ -190,6 +190,8 @@ export class InvitationsService {
         role: invite.role,
         invitationId: invite.id,
       });
+      // Check-in (#32) : une équipe en attente devenue complète peut remplacer un absent
+      await this.teamsService.afterRosterChange(tx, ctx, user.id);
       const members = await tx.members(ctx.team.id);
       return this.teamsService.view(tx, { ...ctx, members }, user);
     });

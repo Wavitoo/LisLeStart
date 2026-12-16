@@ -16,6 +16,7 @@ import {
   TournamentsRepository,
   type NewTemplate,
   type RegistrationCopy,
+  type TournamentCheckIn,
   type StoredTemplate,
   type StoredTournament,
 } from "./tournaments.repository";
@@ -89,6 +90,17 @@ function registrationCopyOf(source: StoredTournament, startsAt: Date): Registrat
   };
 }
 
+/** Plage de check-in d'une nouvelle édition (#32) : décalée d'autant que le début du tournoi. */
+function checkInCopyOf(source: StoredTournament, startsAt: Date): TournamentCheckIn | null {
+  if (!source.checkIn || source.source !== "internal" || source.readOnly) return null;
+  const shift = startsAt.getTime() - source.startsAt.getTime();
+  return {
+    opensAt: new Date(source.checkIn.opensAt.getTime() + shift),
+    closesAt: new Date(source.checkIn.closesAt.getTime() + shift),
+    graceMinutes: source.checkIn.graceMinutes,
+  };
+}
+
 /** Création de tournois : à partir de zéro, d'un tournoi existant (interne ou importé) ou d'un modèle. */
 @Injectable()
 export class TournamentsService {
@@ -111,12 +123,14 @@ export class TournamentsService {
   ): Promise<StoredTournament> {
     const source = await this.findTournament(id);
     const registration = registrationCopyOf(source, edition.startsAt);
+    const checkIn = checkInCopyOf(source, edition.startsAt);
     return this.insert(
       {
         ...settingsOf(source),
         ...edition,
         gameId: source.game.id,
         ...(registration ? { registration } : {}),
+        ...(checkIn ? { checkIn } : {}),
       },
       actor,
       { from: "duplicate", tournamentId: id },
@@ -172,7 +186,7 @@ export class TournamentsService {
 
   /** Crée le tournoi et son entrée d'audit dans la même transaction. */
   private async insert(
-    input: CreateTournamentInput & { registration?: RegistrationCopy },
+    input: CreateTournamentInput & { registration?: RegistrationCopy; checkIn?: TournamentCheckIn },
     actor: AuthUser,
     origin: Origin,
   ): Promise<StoredTournament> {

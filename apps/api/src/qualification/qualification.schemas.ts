@@ -179,6 +179,10 @@ export const generateInputSchema = z
       confirmInvalidation: z
         .boolean({ error: "confirmInvalidation est un booléen (true ou false)." })
         .default(false),
+      /** Check-in (#32) : déclarer absentes les inscriptions dont l'échéance court encore. */
+      confirmExcludeUnchecked: z
+        .boolean({ error: "confirmExcludeUnchecked est un booléen (true ou false)." })
+        .default(false),
     },
     unknownField,
   )

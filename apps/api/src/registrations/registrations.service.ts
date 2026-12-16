@@ -9,6 +9,8 @@ import type { FieldError } from "../app.setup";
 import { AuditService, type AuditAction } from "../audit/audit.service";
 import { Clock } from "../common/clock";
 import { toZodFieldErrors } from "../common/zod-validation.pipe";
+import { CHECK_IN_LIMITS } from "../check-in/check-in.limits";
+import { promotionRule } from "../check-in/check-in.rules";
 import {
   buildAnswersSchema,
   planFieldsReplacement,
@@ -21,6 +23,7 @@ import {
   RegistrationExistsError,
   RegistrationsRepository,
   type RegistrationTournament,
+  type RegistrationPatch,
   type RegistrationsTransaction,
   type RegistrationWithName,
   type StoredRegistration,
@@ -114,7 +117,8 @@ export type RegistrationConflictCode =
   | "invite_only"
   | "capacity_below_accepted"
   | "capacity_below_qualifiers"
-  | "fields_locked";
+  | "fields_locked"
+  | "no_show";
 
 const conflict = (code: RegistrationConflictCode, message: string, errors?: FieldError[]) =>
   new ConflictException({ statusCode: 409, code, message, ...(errors ? { errors } : {}) });
@@ -144,6 +148,14 @@ export const windowConflict: Record<"closed" | "not_yet_open" | "ended", () => C
   };
 
 const ACTIVE: readonly RegistrationStatusName[] = ["pending", "accepted", "waitlisted"];
+
+/** Absent au check-in (#32) : ni réinscription, ni nouvelle équipe ; l'administrateur peut le remettre. */
+export const noShow = () =>
+  conflict(
+    "no_show",
+    "Tu as été déclaré absent au check-in de ce tournoi : ta place est passée à la liste " +
+      "d'attente. Seul un administrateur peut te remettre, s'il reste une place.",
+  );
 
 export const isImported = (t: RegistrationTournament) => t.source !== "internal" || t.readOnly;
 const target = (tournamentId: string) => `tournament:${tournamentId}`;
@@ -368,6 +380,13 @@ export class RegistrationsService {
       if (registration.status === "cancelled") {
         throw conflict("cancelled", "Cette inscription a été annulée par son auteur.");
       }
+      if (registration.status === "no_show") {
+        throw conflict(
+          "no_show",
+          "Cette inscription est absente au check-in : pour la remettre, utilise POST " +
+            `/tournaments/${tournamentId}/teams/{teamId}/check-in (s'il reste une place).`,
+        );
+      }
 
       const now = this.clock.now();
       const placed = await this.admit(tx, t, registration, now, {
@@ -431,6 +450,7 @@ export class RegistrationsService {
             "Ton inscription à ce tournoi a été refusée : une nouvelle demande n'est pas possible.",
           );
         }
+        if (existing?.status === "no_show") throw noShow();
         if (await tx.isGenerated(tournamentId)) throw frozen();
         const now = this.clock.now();
         const window = checkWindow(t, now);
@@ -509,7 +529,8 @@ export class RegistrationsService {
       if (!t) throw tournamentNotFound();
       const registration = await tx.findByUser(tournamentId, user.id);
       if (!registration) throw notRegistered();
-      if (registration.status === "cancelled") return; // déjà annulée
+      // Déjà annulée ; absente au check-in (#32) : sa place est déjà libérée, rien à annuler
+      if (registration.status === "cancelled" || registration.status === "no_show") return;
       if (registration.status === "rejected") {
         throw conflict("rejected", "Ton inscription a été refusée : il n'y a rien à annuler.");
       }
@@ -565,6 +586,18 @@ export class RegistrationsService {
     now: Date,
     decision: { decidedAt?: Date; decidedById?: string },
   ): Promise<StoredRegistration> {
+    const rule = promotionRule(t.checkIn, t.startsAt, now);
+    if (rule.kind !== "standard") {
+      // Check-in fermé (#32) : on passe par la file, puis par la promotion des remplaçants
+      // (équipe complète, échéance personnelle) ; à partir du début, plus de promotion
+      const waiting = await tx.update(registration.id, {
+        status: "waitlisted",
+        waitlistedAt: now,
+        ...decision,
+      });
+      if (rule.kind === "replacement") await this.promoteReplacements(tx, t, rule.deadline);
+      return (await tx.findById(t.id, registration.id)) ?? waiting;
+    }
     const counts = await tx.counts(t.id);
     if (freePlaces(t.capacity, counts.accepted) > counts.waitlisted) {
       return this.place(tx, t, registration, decision);
@@ -580,7 +613,10 @@ export class RegistrationsService {
     tx: RegistrationsTransaction,
     t: RegistrationTournament,
     registration: StoredRegistration,
-    extra: { decidedAt?: Date; decidedById?: string },
+    extra: Pick<
+      RegistrationPatch,
+      "decidedAt" | "decidedById" | "checkInDeadlineAt" | "replacesRegistrationId"
+    >,
   ): Promise<StoredRegistration> {
     if (registration.teamId) {
       return tx.update(registration.id, { status: "accepted", waitlistedAt: null, ...extra });
@@ -601,6 +637,12 @@ export class RegistrationsService {
    * l'action qui a libéré la place ; chaque promotion est tracée (acteur null : automatique).
    */
   async fillFreePlaces(tx: RegistrationsTransaction, t: RegistrationTournament): Promise<number> {
+    // Check-in (#32) : après la fermeture, la place va à un remplaçant ; dès le début, à personne
+    const rule = promotionRule(t.checkIn, t.startsAt, this.clock.now());
+    if (rule.kind === "none") return 0;
+    if (rule.kind === "replacement") {
+      return (await this.promoteReplacements(tx, t, rule.deadline)).promoted;
+    }
     const counts = await tx.counts(t.id);
     const free = freePlaces(t.capacity, counts.accepted);
     if (free === 0) return 0;
@@ -612,6 +654,48 @@ export class RegistrationsService {
       });
     }
     return next.length;
+  }
+
+  /**
+   * Remplacement des absents (#32), par le même `place` que la promotion de #30 : places libres
+   * = capacité moins les ACCEPTED ; la file est parcourue dans l'ordre d'arrivée (waitlistedAt,
+   * puis identifiant) ; une équipe incomplète est sautée et garde son rang. Chaque promue reçoit
+   * l'échéance `deadline` et le lien vers la plus ancienne absence pas encore remplacée.
+   */
+  async promoteReplacements(
+    tx: RegistrationsTransaction,
+    t: RegistrationTournament,
+    deadline: Date,
+  ): Promise<{ promoted: number; skippedIncomplete: number }> {
+    const counts = await tx.counts(t.id);
+    let free = freePlaces(t.capacity, counts.accepted);
+    let promoted = 0;
+    let skippedIncomplete = 0;
+    if (free === 0) return { promoted, skippedIncomplete };
+    const queue = await tx.firstWaitlisted(t.id, CHECK_IN_LIMITS.waitlistScanLimit);
+    const absences = await tx.unreplacedNoShows(t.id);
+    for (const registration of queue) {
+      if (free === 0) break;
+      if (registration.teamId && !(await tx.isTeamComplete(registration.teamId))) {
+        skippedIncomplete += 1;
+        continue;
+      }
+      const replaces = absences.shift()?.id ?? null;
+      await this.place(tx, t, registration, {
+        checkInDeadlineAt: deadline,
+        replacesRegistrationId: replaces,
+      });
+      await this.record(tx, registration, null, "registration.replaced", t.id, {
+        after: {
+          status: "accepted",
+          replacesRegistrationId: replaces,
+          checkInDeadlineAt: deadline.toISOString(),
+        },
+      });
+      free -= 1;
+      promoted += 1;
+    }
+    return { promoted, skippedIncomplete };
   }
 
   private async decideAgainst(
@@ -700,7 +784,7 @@ export class RegistrationsService {
   }
 
   /** Entrée d'audit : identifiants et statuts seulement (ni pseudo, ni réponse, ni motif). */
-  private record(
+  record(
     tx: RegistrationsTransaction,
     registration: StoredRegistration | null,
     actorId: string | null,

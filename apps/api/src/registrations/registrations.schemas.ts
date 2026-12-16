@@ -10,6 +10,8 @@ export const REGISTRATION_STATUSES = [
   "waitlisted",
   "rejected",
   "cancelled",
+  /** Absent au check-in (#32) : place libérée, équipe et historique conservés. */
+  "no_show",
 ] as const;
 
 export type RegistrationModeName = (typeof REGISTRATION_MODES)[number];

@@ -226,6 +226,7 @@ export class RegistrationConflictDto {
       "capacity_below_accepted",
       "capacity_below_qualifiers",
       "fields_locked",
+      "no_show",
     ],
     example: "closed",
   })

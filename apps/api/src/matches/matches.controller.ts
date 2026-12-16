@@ -14,6 +14,11 @@ import {
 } from "@nestjs/swagger";
 import type { AuthUser } from "@lislestart/shared";
 import { CurrentUser, Roles, SESSION_COOKIE } from "../auth/access";
+import {
+  generateMatchesInputSchema,
+  type GenerateMatchesInput,
+} from "../check-in/check-in.schemas";
+import { GenerateMatchesDto } from "../check-in/dto/check-in.dto";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import {
   CorrectResultDto,
@@ -56,7 +61,8 @@ export class StageMatchesController {
   @ApiOperation({
     summary: "Génère les matchs d'une étape à élimination",
     description:
-      "Crée tout l'arbre (élimination simple ou double) à partir des équipes acceptées, triées " +
+      "Crée tout l'arbre (élimination simple ou double) à partir des équipes acceptées (et, avec " +
+      "un check-in, confirmées), triées " +
       "par tête de série. Les exempts sont résolus : statut done, sans manche, le participant " +
       "présent est déjà placé au tour suivant. Première étape du tournoi seulement.",
   })
@@ -66,10 +72,25 @@ export class StageMatchesController {
     description:
       `Matchs déjà générés, tournoi importé ou en lecture seule, étape autre que la première, ` +
       `moins de 2 équipes ou têtes de série en double. Équipe acceptée sans assez de ` +
-      `titulaires (#31) : code incomplete_teams, avec la liste des équipes (teams). ${unsupported}`,
+      `titulaires (#31) : code incomplete_teams, avec la liste des équipes (teams). Tournoi avec ` +
+      `check-in (#32) : code check_in_pending tant qu'une inscription acceptée sans check-in a une ` +
+      `échéance à venir (liste dans pending). ${unsupported}`,
   })
-  generate(@Param("stageId") stageId: string): Promise<StageMatchesView> {
-    return this.matches.generate(stageId);
+  // Codes documentés figés par le test OpenAPI de #35 : le 400 (corps invalide) est décrit ici
+  @ApiBody({
+    type: GenerateMatchesDto,
+    required: false,
+    description: "Facultatif. Un champ inconnu ou non booléen est refusé (400).",
+  })
+  generate(
+    @Param("stageId") stageId: string,
+    @Body(new ZodValidationPipe(generateMatchesInputSchema)) body: GenerateMatchesInput,
+    @CurrentUser() user: AuthUser,
+  ): Promise<StageMatchesView> {
+    return this.matches.generate(stageId, {
+      confirmExcludeUnchecked: body.confirmExcludeUnchecked,
+      actorId: user.id,
+    });
   }
 
   @Get(":stageId/matches")

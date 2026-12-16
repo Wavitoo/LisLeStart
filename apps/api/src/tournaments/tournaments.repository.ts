@@ -32,6 +32,13 @@ export interface RegistrationCopy extends TournamentRegistration {
   copyFieldsFrom: string;
 }
 
+/** Plage de check-in (#32) : copiée (décalée) à la duplication ; réglée par PUT …/check-in-settings. */
+export interface TournamentCheckIn {
+  opensAt: Date;
+  closesAt: Date;
+  graceMinutes: number;
+}
+
 export interface StoredTournament extends Omit<TournamentSettings, "stages"> {
   id: string;
   name: string;
@@ -43,6 +50,8 @@ export interface StoredTournament extends Omit<TournamentSettings, "stages"> {
   stages: StoredStage[];
   /** Absent des faux dépôts des tests antérieurs à #30. */
   registration?: TournamentRegistration;
+  /** Check-in (#32) ; absent sans plage. */
+  checkIn?: TournamentCheckIn;
   createdAt: Date;
 }
 
@@ -61,6 +70,8 @@ export interface NewTournament extends TournamentSettings {
   endsAt: Date;
   /** Duplication (#30) : mode, fenêtre décalée et champs du tournoi source. */
   registration?: RegistrationCopy;
+  /** Duplication (#32) : plage de check-in décalée comme le début du tournoi. */
+  checkIn?: TournamentCheckIn;
 }
 
 export interface NewTemplate {
@@ -156,6 +167,15 @@ export function toStoredTournament(row: TournamentRow): StoredTournament {
       opensAt: row.registrationOpensAt ?? null,
       closesAt: row.registrationClosesAt ?? null,
     },
+    ...(row.checkInOpensAt && row.checkInClosesAt
+      ? {
+          checkIn: {
+            opensAt: row.checkInOpensAt,
+            closesAt: row.checkInClosesAt,
+            graceMinutes: row.replacementGraceMinutes,
+          },
+        }
+      : {}),
     createdAt: row.createdAt,
   };
 }
@@ -238,6 +258,13 @@ export class PrismaTournamentsRepository extends TournamentsRepository {
                   registrationMode: tournament.registration.mode.toUpperCase() as RegistrationMode,
                   registrationOpensAt: tournament.registration.opensAt,
                   registrationClosesAt: tournament.registration.closesAt,
+                }
+              : {}),
+            ...(tournament.checkIn
+              ? {
+                  checkInOpensAt: tournament.checkIn.opensAt,
+                  checkInClosesAt: tournament.checkIn.closesAt,
+                  replacementGraceMinutes: tournament.checkIn.graceMinutes,
                 }
               : {}),
             stages: {

@@ -168,7 +168,8 @@ validateRoster({ starters, substitutes }, { teamSizeMin, teamSize, maxSubs });
 La génération de la **première phase** (`POST /stages/{id}/matches/generate`, #35, et `POST /stages/{id}/generate`, #43) :
 
 - ne prend que les équipes dont l'inscription est **acceptée**, plus les équipes sans inscription (importées, jeu de démonstration). Les équipes `pending` ou `waitlisted` n'entrent jamais dans l'arbre ;
-- est **refusée** (409 `incomplete_teams`) si une équipe acceptée a moins de `teamSizeMin` titulaires, avec la liste `teams: [{ id, name, starters, required }]`. L'administrateur décide : laisser l'équipe se compléter, la refuser ou la retirer (routes de #30). Rien n'est retiré automatiquement.
+- est **refusée** (409 `incomplete_teams`) si une équipe acceptée a moins de `teamSizeMin` titulaires, avec la liste `teams: [{ id, name, starters, required }]`. L'administrateur décide : laisser l'équipe se compléter, la refuser ou la retirer (routes de #30). Rien n'est retiré automatiquement ;
+- avec une plage de check-in (#32) : traite d'abord le check-in, refuse (409 `check_in_pending`) tant qu'une échéance court, sauf `confirmExcludeUnchecked: true`, puis ne prend que les équipes **confirmées**. Voir [check-in.md](check-in.md#interaction-avec-la-génération).
 
 ## Verrou de composition
 
@@ -245,7 +246,7 @@ POST /invitations/accept
 ## Liens avec les autres issues
 
 - **#30 Inscriptions** : places, file, promotions, champs et décisions réutilisés tels quels (voir plus haut).
-- **#32 Check-in** : reste sur `Team.checkedIn`, au niveau de l'équipe. Le remplacement des équipes absentes par la file réutilisera la même promotion.
+- **#32 Check-in** : livré, voir [check-in.md](check-in.md). Seul le capitaine fait le check-in de l'équipe (un simple membre : 403), et l'équipe doit être **complète** (`validateRoster`). Un changement de composition qui la rend incomplète annule son check-in (champ `checkIn.cancelledByRosterChange`, ou en-tête `Seedline-Check-In: cancelled` sur une réponse 204). Après la fermeture, une équipe en attente incomplète est sautée par le remplacement et garde son rang ; devenue complète, elle est promue tout de suite s'il reste une place. Une équipe absente (`no_show`) est gardée avec ses membres.
 - **#45 Forfaits et remplacements** : seule façon de changer une composition verrouillée.
 - **#29 Tournois** : règle de changement des tailles prête (`checkRosterSettingsChange`), à brancher sur la future route de mise à jour.
 
