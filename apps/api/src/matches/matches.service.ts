@@ -55,6 +55,7 @@ import {
   StageRecomputeService,
   toJson,
 } from "./stage-recompute.service";
+import { assertTeamsComplete } from "./incomplete-teams";
 
 /**
  * Match tel que renvoyé par l'API : la ligne en base, enrichie de l'état calculé par le moteur.
@@ -241,6 +242,7 @@ export class MatchesService {
           );
         }
         const teams = await tx.teams(stage.tournament.id);
+        assertTeamsComplete(await tx.incompleteTeams(stage.tournament.id));
         const rows = engineCall(() => generateMatches(format, teams, stage.settings));
         await tx.createMatches(stageId, rows);
         const created = await tx.loadStage(stageId);

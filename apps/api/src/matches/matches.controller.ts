@@ -56,7 +56,7 @@ export class StageMatchesController {
   @ApiOperation({
     summary: "Génère les matchs d'une étape à élimination",
     description:
-      "Crée tout l'arbre (élimination simple ou double) à partir des équipes inscrites, triées " +
+      "Crée tout l'arbre (élimination simple ou double) à partir des équipes acceptées, triées " +
       "par tête de série. Les exempts sont résolus : statut done, sans manche, le participant " +
       "présent est déjà placé au tour suivant. Première étape du tournoi seulement.",
   })
@@ -65,7 +65,8 @@ export class StageMatchesController {
   @ApiConflictResponse({
     description:
       `Matchs déjà générés, tournoi importé ou en lecture seule, étape autre que la première, ` +
-      `moins de 2 équipes ou têtes de série en double. ${unsupported}`,
+      `moins de 2 équipes ou têtes de série en double. Équipe acceptée sans assez de ` +
+      `titulaires (#31) : code incomplete_teams, avec la liste des équipes (teams). ${unsupported}`,
   })
   generate(@Param("stageId") stageId: string): Promise<StageMatchesView> {
     return this.matches.generate(stageId);

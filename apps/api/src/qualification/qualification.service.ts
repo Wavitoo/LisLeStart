@@ -63,6 +63,7 @@ import {
   type StageInfo,
 } from "./qualification.repository";
 import { sourceShape, sourceStanding } from "./source-ranking";
+import { assertTeamsComplete } from "../matches/incomplete-teams";
 
 const stageNotFound = () => new NotFoundException("Phase introuvable.");
 
@@ -388,6 +389,10 @@ export class QualificationService {
     actor: AuthUser,
   ): Promise<StageGenerationView> {
     const teams = await tx.matches.teams(target.tournament.id);
+    // Première phase : ses participants sont les équipes acceptées, qui doivent être complètes
+    if (target.order === 1) {
+      assertTeamsComplete(await tx.matches.incompleteTeams(target.tournament.id));
+    }
     const seeded = await this.resolveSeeds(tx, target, teams);
     const rows = engineCall(() => generateMatches(format, seeded.teams, target.settings));
     const { regenerated, invalidated } = await this.writeMatches(

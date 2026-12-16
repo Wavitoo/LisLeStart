@@ -44,7 +44,7 @@ Un pronostic n'est accepté que tant que le match est ouvert, et c'est l'**API**
 
 ## Journal d'audit
 
-`AuditService.record()` (module global) enregistre l'auteur, l'action, la cible, l'état avant, l'état après et la date, de préférence dans la transaction de l'action décrite. Actions : `tournament.created`, `match.started`, `score.entered`, `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`, `pickem.cancelled`. Lecture réservée aux administrateurs : `GET /audit` (filtres `target` et `action`, pagination par curseur).
+`AuditService.record()` (module global) enregistre l'auteur, l'action, la cible, l'état avant, l'état après et la date, de préférence dans la transaction de l'action décrite. Actions : `tournament.created`, `match.started`, `score.entered`, `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`, `pickem.cancelled` ; équipes (#31) : `team.created`, `team.disbanded`, `team.member.joined`, `team.member.left`, `team.member.removed`, `team.member.roleChanged`, `team.captain.transferred`, `team.invitation.created`, `team.invitation.revoked` (identifiants seulement, jamais de jeton ni de pseudo). Liste complète : `AUDIT_ACTIONS` dans `apps/api/src/audit/audit.service.ts`. Lecture réservée aux administrateurs : `GET /audit` (filtres `target` et `action`, pagination par curseur).
 
 Ajout seul, garanti à deux niveaux : le service n'expose ni modification ni suppression, et un trigger PostgreSQL (migration `audit_log_append_only`) refuse `UPDATE`, `DELETE` et `TRUNCATE` sur `AuditLog`, quel que soit le code qui les tente. Un compte qui a des entrées ne peut pas être supprimé (clé étrangère `RESTRICT`).
 
@@ -53,6 +53,7 @@ L'historique des résultats (`ResultEvent`, ADR 0005) est lui aussi en ajout seu
 ## Secrets
 
 - Jamais dans le dépôt ni dans l'historique : `.env` ignoré, Gitleaks en pre-commit et en CI.
+- Jetons d'invitation dans une équipe (#31) : 256 bits aléatoires, **seul leur hachage SHA-256 est stocké**, renvoyés une seule fois (réponse `no-store`), envoyés dans le corps des requêtes (jamais dans une URL de l'API), absents des journaux, de l'audit et des messages d'erreur ; usage consommé par une mise à jour conditionnelle atomique ; limite de débit stricte. Côté web : jeton après `#` et `Referrer-Policy: no-referrer` sur la page d'invitation. Voir [teams.md](teams.md#sécurité-du-jeton).
 - Jeton start.gg : variable `STARTGG_API_TOKEN` uniquement, fournie par les secrets de l'hébergeur. Il n'est jamais journalisé ni renvoyé (`SecretToken`), et la CI n'en a pas besoin : les tests utilisent des mocks hors ligne. L'URL collée par un administrateur n'est jamais appelée : seul le chemin est extrait, et l'hôte doit être `start.gg` ou `www.start.gg`. Les requêtes partent toujours vers l'adresse fixe de l'API, sans suivre de redirection. Voir le [guide des connecteurs](connectors/guide.md#gestion-du-jeton).
 
 ## Dépendances : correctifs et exceptions

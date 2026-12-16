@@ -46,6 +46,19 @@ export const AUDIT_ACTIONS = [
   "stage.seeding.changed",
   /** Matchs d'une phase générés ou regénérés depuis les qualifiés (#43) : comptes seulement. */
   "stage.generated",
+  /**
+   * Équipes (#31) : identifiants (équipe, tournoi, membre, invitation), rôle et statut seulement.
+   * Jamais de jeton d'invitation ni son hachage, de pseudo, de nom d'équipe ni de réponse.
+   */
+  "team.created",
+  "team.disbanded",
+  "team.member.joined",
+  "team.member.left",
+  "team.member.removed",
+  "team.member.roleChanged",
+  "team.captain.transferred",
+  "team.invitation.created",
+  "team.invitation.revoked",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

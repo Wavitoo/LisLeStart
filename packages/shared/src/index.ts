@@ -1153,3 +1153,5 @@ export interface StageSeedingView {
   /** Renseigné quand la phase était déjà générée : elle est regénérée dans la même transaction. */
   generation: StageGenerationView | null;
 }
+
+export * from "./roster.js";

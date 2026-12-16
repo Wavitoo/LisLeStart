@@ -15,6 +15,7 @@ import {
   type StageTeam,
   type StoredGame,
   type StoredMatch,
+  type IncompleteTeam,
   type StoredMatchPrediction,
   type StoredResultEvent,
 } from "../src/matches/matches.repository";
@@ -88,6 +89,8 @@ export class MemoryMatchesRepository extends MatchesRepository {
   readonly stages = new Map<string, MemoryStage>();
   readonly teams: (StageTeam & { tournamentId: string })[] = [];
   readonly members: { teamId: string; userId: string }[] = [];
+  /** Équipes incomplètes par tournoi (#31) ; aucune par défaut. */
+  readonly incomplete = new Map<string, IncompleteTeam[]>();
   readonly statistics = new Map<string, StatDefinitionInput[]>();
   state: Mutable = { matches: [], events: [], predictions: [] };
 
@@ -218,6 +221,7 @@ export class MemoryMatchesRepository extends MatchesRepository {
         this.teams
           .filter((t) => t.tournamentId === tournamentId)
           .map(({ id, name, seed }) => ({ id, name, seed })),
+      incompleteTeams: async (tournamentId) => this.incomplete.get(tournamentId) ?? [],
       createMatches: async (stageId: string, matches: NewMatch[]) => {
         if (state.matches.some((m) => m.stageId === stageId)) throw new ConcurrentWriteError();
         for (const m of matches) {

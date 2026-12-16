@@ -164,6 +164,14 @@ export interface StoredBracketPrediction {
 /** Levée quand une écriture concurrente a déjà créé les matchs ou modifié un match. */
 export class ConcurrentWriteError extends Error {}
 
+/** Équipe acceptée qui n'a pas assez de titulaires pour jouer (#31). */
+export interface IncompleteTeam {
+  id: string;
+  name: string;
+  starters: number;
+  required: number;
+}
+
 /**
  * Opérations disponibles dans une transaction de saisie. Tout ce qui est écrit par la transaction
  * (manches, matchs, événement, journal d'audit via `db`) est annulé si une étape échoue.
@@ -180,8 +188,13 @@ export interface MatchesTransaction {
   statDefinitions(gameId: string): Promise<StatDefinitionInput[]>;
   /** Identifiants des joueurs (titulaires et remplaçants) des équipes données. */
   playerIds(teamIds: string[]): Promise<string[]>;
-  /** Équipes inscrites au tournoi. */
+  /**
+   * Équipes qui participent : inscription acceptée (#30, #31), ou équipe sans inscription
+   * (équipe importée ou du jeu de démonstration). Les équipes en attente n'y sont jamais.
+   */
   teams(tournamentId: string): Promise<StageTeam[]>;
+  /** Équipes acceptées avec moins de `teamSizeMin` titulaires (#31) : la génération est refusée. */
+  incompleteTeams(tournamentId: string): Promise<IncompleteTeam[]>;
   /** @throws ConcurrentWriteError si l'étape a déjà ces matchs. */
   createMatches(stageId: string, matches: NewMatch[]): Promise<void>;
   /** Remplace les manches du match (état dérivé, reconstruit depuis l'historique). */
@@ -378,10 +391,38 @@ export class PrismaMatchesTransaction implements MatchesTransaction {
 
   teams(tournamentId: string): Promise<StageTeam[]> {
     return this.db.team.findMany({
-      where: { tournamentId },
+      where: {
+        tournamentId,
+        OR: [{ registrations: { none: {} } }, { registrations: { some: { status: "ACCEPTED" } } }],
+      },
       select: { id: true, name: true, seed: true },
       orderBy: { id: "asc" },
     });
+  }
+
+  async incompleteTeams(tournamentId: string): Promise<IncompleteTeam[]> {
+    const tournament = await this.db.tournament.findUnique({
+      where: { id: tournamentId },
+      select: { teamSizeMin: true },
+    });
+    if (!tournament) return [];
+    const rows = await this.db.team.findMany({
+      where: { tournamentId, registrations: { some: { status: "ACCEPTED" } } },
+      select: {
+        id: true,
+        name: true,
+        _count: { select: { members: { where: { role: "STARTER" } } } },
+      },
+      orderBy: { id: "asc" },
+    });
+    return rows
+      .filter((row) => row._count.members < tournament.teamSizeMin)
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        starters: row._count.members,
+        required: tournament.teamSizeMin,
+      }));
   }
 
   async createMatches(stageId: string, matches: NewMatch[]): Promise<void> {

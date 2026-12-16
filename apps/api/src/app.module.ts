@@ -19,6 +19,7 @@ import { RealtimeModule } from "./realtime/realtime.module";
 import { RegistrationsModule } from "./registrations/registrations.module";
 import { SyncInfraModule } from "./sync/sync-infra.module";
 import { SyncModule } from "./sync/sync.module";
+import { TeamsModule } from "./teams/teams.module";
 import { TournamentsModule } from "./tournaments/tournaments.module";
 
 /** Les gardes globales s'appliquent aussi à Socket.IO, où il n'y a ni IP ni en-têtes HTTP. */
@@ -52,6 +53,7 @@ class ConfigModule {}
     GroupsModule,
     TournamentsModule,
     RegistrationsModule,
+    TeamsModule,
     MatchesModule,
     QualificationModule,
     SyncInfraModule,
