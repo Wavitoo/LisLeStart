@@ -83,6 +83,39 @@ enum PredictionMode {
   BOTH
 }
 
+/// Inscriptions d'un tournoi interne (#30) : fermées, ouvertes (acceptées dans la limite des places)
+/// ou sur validation par un administrateur
+enum RegistrationMode {
+  OPEN
+  VALIDATION
+  CLOSED
+}
+
+/// Statut d'une inscription (#30). Le check-in (#32) reste sur Team.checkedIn.
+enum RegistrationStatus {
+  /// En attente de la décision d'un administrateur (mode VALIDATION) ; ne prend pas de place
+  PENDING
+  /// Place obtenue : une équipe d'un joueur est créée (teamId)
+  ACCEPTED
+  /// Admis, en attente d'une place : promu automatiquement dans l'ordre d'arrivée
+  WAITLISTED
+  /// Refusé ou retiré par un administrateur : pas de nouvelle demande possible
+  REJECTED
+  /// Annulé par son auteur : réponses effacées, réinscription possible en fin de file
+  CANCELLED
+}
+
+/// Type d'un champ personnalisé du formulaire d'inscription (#30)
+enum RegistrationFieldType {
+  SHORT_TEXT
+  LONG_TEXT
+  NUMBER
+  SINGLE_CHOICE
+  MULTIPLE_CHOICE
+  BOOLEAN
+  URL
+}
+
 /// État de la synchronisation d'un tournoi importé (#57)
 enum SyncStatus {
   INACTIVE
@@ -94,22 +127,25 @@ enum SyncStatus {
 }
 
 model User {
-  id                 String              @id @default(cuid())
-  email              String              @unique
-  displayName        String
-  passwordHash       String
-  role               Role                @default(SPECTATOR)
+  id                    String              @id @default(cuid())
+  email                 String              @unique
+  displayName           String
+  passwordHash          String
+  role                  Role                @default(SPECTATOR)
   /// Badge obtenu affiché comme titre à côté du pseudo (identifiant calculé, voir src/badges)
-  titleBadgeId       String?
-  createdAt          DateTime            @default(now())
-  memberships        TeamMember[]
-  predictions        Prediction[]
-  answers            PickemAnswer[]
-  auditEntries       AuditLog[]
-  resultEvents       ResultEvent[]
-  ownedGroups        FriendGroup[]
-  friendGroups       FriendGroupMember[]
-  bracketPredictions BracketPrediction[]
+  titleBadgeId          String?
+  createdAt             DateTime            @default(now())
+  memberships           TeamMember[]
+  predictions           Prediction[]
+  answers               PickemAnswer[]
+  auditEntries          AuditLog[]
+  resultEvents          ResultEvent[]
+  ownedGroups           FriendGroup[]
+  friendGroups          FriendGroupMember[]
+  bracketPredictions    BracketPrediction[]
+  registrations         Registration[]
+  /// Décisions d'inscription prises comme administrateur (#30)
+  registrationDecisions Registration[]      @relation("RegistrationDecider")
 }
 
 model Game {
@@ -134,30 +170,37 @@ model StatDefinition {
 }
 
 model Tournament {
-  id          String           @id @default(cuid())
-  name        String
-  gameId      String
-  game        Game             @relation(fields: [gameId], references: [id])
-  source      Source           @default(INTERNAL)
-  externalId  String? // identifiant stable de l'événement à la source (start.gg : id numérique)
+  id                   String              @id @default(cuid())
+  name                 String
+  gameId               String
+  game                 Game                @relation(fields: [gameId], references: [id])
+  source               Source              @default(INTERNAL)
+  externalId           String? // identifiant stable de l'événement à la source (start.gg : id numérique)
   /// Chemin public de l'événement à la source (start.gg : « tournament/x/event/y »), pour le lien
-  sourceSlug  String?
-  startsAt    DateTime
-  endsAt      DateTime
-  location    LocationType // ONLINE | ONSITE | MIXED
-  isPublic    Boolean          @default(true)
-  teamSizeMin Int              @default(1) // titulaires minimum par équipe (1 en solo)
-  teamSize    Int              @default(1) // taille maximale d'une équipe, titulaires compris (1 = solo)
-  maxSubs     Int              @default(0) // remplaçants maximum (0 en solo)
-  capacity    Int
-  description String?
-  rules       String?
-  readOnly    Boolean          @default(false)
-  stages      Stage[]
-  teams       Team[]
-  questions   PickemQuestion[]
-  sync        TournamentSync?
-  createdAt   DateTime         @default(now())
+  sourceSlug           String?
+  startsAt             DateTime
+  endsAt               DateTime
+  location             LocationType // ONLINE | ONSITE | MIXED
+  isPublic             Boolean             @default(true)
+  teamSizeMin          Int                 @default(1) // titulaires minimum par équipe (1 en solo)
+  teamSize             Int                 @default(1) // taille maximale d'une équipe, titulaires compris (1 = solo)
+  maxSubs              Int                 @default(0) // remplaçants maximum (0 en solo)
+  capacity             Int
+  description          String?
+  rules                String?
+  readOnly             Boolean             @default(false)
+  /// Inscriptions (#30) : CLOSED par défaut, y compris pour les tournois existants
+  registrationMode     RegistrationMode    @default(CLOSED)
+  /// Fenêtre d'inscription (horloge du serveur) : début inclus, fin exclue ; null = sans borne
+  registrationOpensAt  DateTime?
+  registrationClosesAt DateTime?
+  stages               Stage[]
+  teams                Team[]
+  questions            PickemQuestion[]
+  sync                 TournamentSync?
+  registrations        Registration[]
+  registrationFields   RegistrationField[]
+  createdAt            DateTime            @default(now())
 
   @@unique([source, externalId])
   @@index([gameId])
@@ -195,17 +238,18 @@ model Stage {
 }
 
 model Team {
-  id              String       @id @default(cuid())
+  id              String         @id @default(cuid())
   tournamentId    String
-  tournament      Tournament   @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  tournament      Tournament     @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
   name            String
   seed            Int?
-  checkedIn       Boolean      @default(false)
+  checkedIn       Boolean        @default(false)
   /// Identifiant de l'inscrit à la source (tournoi importé) ; null pour une équipe interne
   externalId      String?
   /// Retiré de la source (synchronisation #57) : nom remplacé, ligne gardée pour les pronostics
   sourceRemovedAt DateTime?
   members         TeamMember[]
+  registrations   Registration[]
 
   @@unique([tournamentId, externalId])
   @@index([tournamentId])
@@ -359,6 +403,61 @@ model FriendGroupMember {
 
   @@id([groupId, userId])
   @@index([userId])
+}
+
+/// Inscription d'un utilisateur à un tournoi (#30). Une ligne par personne et par tournoi :
+/// une réinscription après annulation réactive la même ligne. Places : seuls les ACCEPTED comptent.
+model Registration {
+  id           String             @id @default(cuid())
+  tournamentId String
+  tournament   Tournament         @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Équipe d'un joueur créée à l'acceptation (solo) ; sert aussi aux équipes de #31
+  teamId       String?
+  team         Team?              @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  status       RegistrationStatus
+  /// Réponses aux champs personnalisés (clé du champ → valeur) : lisibles par l'auteur et
+  /// l'administrateur seulement, jamais dans l'audit ni dans une réponse publique
+  answers      Json               @default("{}")
+  /// Rang dans la liste d'attente : ordre (waitlistedAt, id)
+  waitlistedAt DateTime?
+  decidedAt    DateTime?
+  decidedById  String?
+  decidedBy    User?              @relation("RegistrationDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  /// Motif d'un refus, 500 caractères au plus
+  reason       String?            @db.VarChar(500)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  @@unique([tournamentId, userId])
+  @@index([tournamentId, status, waitlistedAt, id])
+  @@index([teamId])
+  @@index([userId])
+}
+
+/// Champ personnalisé du formulaire d'inscription d'un tournoi (#30). La clé ne change jamais ;
+/// un champ retiré après des inscriptions est archivé et ses réponses restent.
+model RegistrationField {
+  id           String                @id @default(cuid())
+  tournamentId String
+  tournament   Tournament            @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  key          String
+  label        String
+  helpText     String?
+  type         RegistrationFieldType
+  required     Boolean               @default(false)
+  /// Choix [{ key, label }] (choix unique ou multiples) ; la réponse stocke la clé
+  choices      Json?
+  /// Bornes : longueur (textes, lien), valeur (nombre) ou nombre de cases (choix multiples)
+  min          Int?
+  max          Int?
+  order        Int
+  archivedAt   DateTime?
+  createdAt    DateTime              @default(now())
+
+  @@unique([tournamentId, key])
+  @@index([tournamentId, order])
 }
 
 /// Journal d'audit en ajout seul

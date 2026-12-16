@@ -15,6 +15,7 @@ import {
   TournamentGameNotFoundError,
   TournamentsRepository,
   type NewTemplate,
+  type RegistrationCopy,
   type StoredTemplate,
   type StoredTournament,
 } from "./tournaments.repository";
@@ -70,6 +71,24 @@ function settingsOf(tournament: StoredTournament): TournamentSettings {
   });
 }
 
+/**
+ * Inscriptions d'une nouvelle édition (#30) : même mode, fenêtre décalée d'autant que le début du
+ * tournoi, mêmes champs actifs ; jamais les inscriptions ni les réponses. Un tournoi importé est
+ * toujours fermé aux inscriptions : sa copie l'est aussi.
+ */
+function registrationCopyOf(source: StoredTournament, startsAt: Date): RegistrationCopy | null {
+  if (!source.registration) return null;
+  const shift = startsAt.getTime() - source.startsAt.getTime();
+  const moved = (date: Date | null) => (date ? new Date(date.getTime() + shift) : null);
+  const internal = source.source === "internal" && !source.readOnly;
+  return {
+    mode: internal ? source.registration.mode : "closed",
+    opensAt: moved(source.registration.opensAt),
+    closesAt: moved(source.registration.closesAt),
+    copyFieldsFrom: source.id,
+  };
+}
+
 /** Création de tournois : à partir de zéro, d'un tournoi existant (interne ou importé) ou d'un modèle. */
 @Injectable()
 export class TournamentsService {
@@ -91,10 +110,17 @@ export class TournamentsService {
     actor: AuthUser,
   ): Promise<StoredTournament> {
     const source = await this.findTournament(id);
-    return this.insert({ ...settingsOf(source), ...edition, gameId: source.game.id }, actor, {
-      from: "duplicate",
-      tournamentId: id,
-    });
+    const registration = registrationCopyOf(source, edition.startsAt);
+    return this.insert(
+      {
+        ...settingsOf(source),
+        ...edition,
+        gameId: source.game.id,
+        ...(registration ? { registration } : {}),
+      },
+      actor,
+      { from: "duplicate", tournamentId: id },
+    );
   }
 
   async saveAsTemplate(id: string, { name }: SaveAsTemplateInput): Promise<StoredTemplate> {
@@ -146,7 +172,7 @@ export class TournamentsService {
 
   /** Crée le tournoi et son entrée d'audit dans la même transaction. */
   private async insert(
-    input: CreateTournamentInput,
+    input: CreateTournamentInput & { registration?: RegistrationCopy },
     actor: AuthUser,
     origin: Origin,
   ): Promise<StoredTournament> {

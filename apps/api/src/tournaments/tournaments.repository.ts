@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import type { PredictionMode } from "@lislestart/shared";
-import { Prisma, type LocationType, type StageFormat } from "@prisma/client";
+import { Prisma, type LocationType, type RegistrationMode, type StageFormat } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   tournamentSettingsSchema,
@@ -19,6 +19,19 @@ export interface StoredStage {
   predictionMode?: PredictionMode;
 }
 
+/** Mode et fenêtre d'inscription (#30) ; état et places : GET …/registrations/summary. */
+export interface TournamentRegistration {
+  mode: "open" | "validation" | "closed";
+  opensAt: Date | null;
+  closesAt: Date | null;
+}
+
+/** Réglages d'inscription d'une nouvelle édition (#30) : copie, jamais les inscriptions. */
+export interface RegistrationCopy extends TournamentRegistration {
+  /** Tournoi dont on recopie les champs personnalisés actifs. */
+  copyFieldsFrom: string;
+}
+
 export interface StoredTournament extends Omit<TournamentSettings, "stages"> {
   id: string;
   name: string;
@@ -28,6 +41,8 @@ export interface StoredTournament extends Omit<TournamentSettings, "stages"> {
   startsAt: Date;
   endsAt: Date;
   stages: StoredStage[];
+  /** Absent des faux dépôts des tests antérieurs à #30. */
+  registration?: TournamentRegistration;
   createdAt: Date;
 }
 
@@ -44,6 +59,8 @@ export interface NewTournament extends TournamentSettings {
   gameId: string;
   startsAt: Date;
   endsAt: Date;
+  /** Duplication (#30) : mode, fenêtre décalée et champs du tournoi source. */
+  registration?: RegistrationCopy;
 }
 
 export interface NewTemplate {
@@ -133,6 +150,12 @@ export function toStoredTournament(row: TournamentRow): StoredTournament {
       settings: stage.settings as StageInput["settings"],
       ...(stage.predictionMode ? { predictionMode: stage.predictionMode } : {}),
     })),
+    registration: {
+      // Lignes simulées des tests antérieurs à #30 : pas de colonne, donc fermées
+      mode: (row.registrationMode ?? "CLOSED").toLowerCase() as TournamentRegistration["mode"],
+      opensAt: row.registrationOpensAt ?? null,
+      closesAt: row.registrationClosesAt ?? null,
+    },
     createdAt: row.createdAt,
   };
 }
@@ -150,6 +173,33 @@ export function toStoredTemplate(row: TemplateRow): StoredTemplate {
     config: config.data,
     createdAt: row.createdAt,
   };
+}
+
+/** Recopie les champs d'inscription actifs d'un tournoi (duplication, #30) ; jamais les réponses. */
+async function copyRegistrationFields(
+  db: Prisma.TransactionClient,
+  fromId: string,
+  toId: string,
+): Promise<void> {
+  const fields = await db.registrationField.findMany({
+    where: { tournamentId: fromId, archivedAt: null },
+    orderBy: [{ order: "asc" }, { key: "asc" }],
+  });
+  if (fields.length === 0) return;
+  await db.registrationField.createMany({
+    data: fields.map((field, index) => ({
+      tournamentId: toId,
+      key: field.key,
+      label: field.label,
+      helpText: field.helpText,
+      type: field.type,
+      required: field.required,
+      choices: field.choices ?? Prisma.DbNull,
+      min: field.min,
+      max: field.max,
+      order: index + 1,
+    })),
+  });
 }
 
 @Injectable()
@@ -183,6 +233,13 @@ export class PrismaTournamentsRepository extends TournamentsRepository {
             capacity: tournament.capacity,
             description: tournament.description,
             rules: tournament.rules,
+            ...(tournament.registration
+              ? {
+                  registrationMode: tournament.registration.mode.toUpperCase() as RegistrationMode,
+                  registrationOpensAt: tournament.registration.opensAt,
+                  registrationClosesAt: tournament.registration.closesAt,
+                }
+              : {}),
             stages: {
               create: tournament.stages.map((stage, index) => ({
                 order: index + 1,
@@ -193,6 +250,9 @@ export class PrismaTournamentsRepository extends TournamentsRepository {
           },
           include: tournamentInclude,
         });
+        if (tournament.registration) {
+          await copyRegistrationFields(db, tournament.registration.copyFieldsFrom, row.id);
+        }
         const stored = toStoredTournament(row);
         await afterCreate(stored, db);
         return stored;
