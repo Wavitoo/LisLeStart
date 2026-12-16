@@ -338,7 +338,8 @@ export class QualificationController {
     description:
       "PHASE_SOURCE_NON_TERMINEE, EGALITE_A_TRANCHER, PHASE_COMMENCEE, TOURNOI_IMPORTE, " +
       "FORMAT_INCOMPATIBLE, QUALIFICATION_ABSENTE, SEEDING_INVALIDE, " +
-      "PRONOSTICS_SUR_MATCHS_SUPPRIMES ou invalidation_required.",
+      "PRONOSTICS_SUR_MATCHS_SUPPRIMES ou invalidation_required. Première phase : " +
+      "incomplete_teams (#31) si une équipe acceptée n'a pas assez de titulaires (liste dans teams).",
     examples: {
       source: {
         summary: "Phase source non terminée",

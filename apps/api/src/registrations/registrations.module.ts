@@ -10,5 +10,7 @@ import { RegistrationsService } from "./registrations.service";
     RegistrationsService,
     { provide: RegistrationsRepository, useClass: PrismaRegistrationsRepository },
   ],
+  // Les équipes (#31) réutilisent les places, la liste d'attente et les promotions
+  exports: [RegistrationsService],
 })
 export class RegistrationsModule {}

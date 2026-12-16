@@ -116,6 +116,12 @@ enum RegistrationFieldType {
   URL
 }
 
+/// Rôle d'un membre d'équipe (#31) : titulaire ou remplaçant, bornés par Tournament.teamSize et maxSubs
+enum TeamMemberRole {
+  STARTER
+  SUBSTITUTE
+}
+
 /// État de la synchronisation d'un tournoi importé (#57)
 enum SyncStatus {
   INACTIVE
@@ -146,6 +152,9 @@ model User {
   registrations         Registration[]
   /// Décisions d'inscription prises comme administrateur (#30)
   registrationDecisions Registration[]      @relation("RegistrationDecider")
+  /// Équipes dont l'utilisateur est capitaine (#31)
+  captainOf             Team[]              @relation("TeamCaptain")
+  createdTeamInvites    TeamInvite[]
 }
 
 model Game {
@@ -200,6 +209,7 @@ model Tournament {
   sync                 TournamentSync?
   registrations        Registration[]
   registrationFields   RegistrationField[]
+  teamInvites          TeamInvite[]
   createdAt            DateTime            @default(now())
 
   @@unique([source, externalId])
@@ -242,6 +252,12 @@ model Team {
   tournamentId    String
   tournament      Tournament     @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
   name            String
+  /// Nom normalisé (espaces réduits, minuscules, sans accents) des équipes créées par un
+  /// capitaine (#31) ; null pour les équipes solo (nom = pseudo) et importées
+  nameKey         String?
+  /// Capitaine (#31) : toujours un membre de l'équipe ; null pour une équipe importée
+  captainId       String?
+  captain         User?          @relation("TeamCaptain", fields: [captainId], references: [id], onDelete: SetNull)
   seed            Int?
   checkedIn       Boolean        @default(false)
   /// Identifiant de l'inscrit à la source (tournoi importé) ; null pour une équipe interne
@@ -250,21 +266,53 @@ model Team {
   sourceRemovedAt DateTime?
   members         TeamMember[]
   registrations   Registration[]
+  invites         TeamInvite[]
 
   @@unique([tournamentId, externalId])
+  @@unique([tournamentId, nameKey])
+  /// Cible de la clé étrangère composite de TeamMember (tournoi recopié, jamais divergent)
+  @@unique([id, tournamentId])
   @@index([tournamentId])
+  @@index([captainId])
 }
 
+/// Membre d'une équipe. Un joueur appartient à une seule équipe par tournoi (#31).
 model TeamMember {
-  teamId    String
-  team      Team    @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User    @relation(fields: [userId], references: [id])
-  isCaptain Boolean @default(false)
-  isSub     Boolean @default(false)
+  teamId       String
+  /// Copie du tournoi de l'équipe (clé étrangère composite) : porte l'unicité par tournoi
+  tournamentId String
+  team         Team           @relation(fields: [teamId, tournamentId], references: [id, tournamentId], onDelete: Cascade)
+  userId       String
+  user         User           @relation(fields: [userId], references: [id])
+  role         TeamMemberRole @default(STARTER)
+  joinedAt     DateTime       @default(now())
 
   @@id([teamId, userId])
+  @@unique([tournamentId, userId])
   @@index([userId])
+}
+
+/// Lien d'invitation dans une équipe (#31), à usage limité. Le jeton n'est jamais stocké : seul
+/// son hachage SHA-256 l'est. Équipe dissoute : teamId passe à null (le lien répond 410).
+model TeamInvite {
+  id           String         @id @default(cuid())
+  teamId       String?
+  team         Team?          @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  tournamentId String
+  tournament   Tournament     @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  /// SHA-256 du jeton, en hexadécimal
+  tokenHash    String         @unique
+  role         TeamMemberRole
+  maxUses      Int
+  usesCount    Int            @default(0)
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdById  String?
+  createdBy    User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime       @default(now())
+
+  @@index([teamId])
+  @@index([tournamentId])
 }
 
 model Match {
@@ -431,8 +479,9 @@ model Registration {
   updatedAt    DateTime           @updatedAt
 
   @@unique([tournamentId, userId])
+  /// Une seule inscription par équipe (#31) ; plusieurs null permis
+  @@unique([teamId])
   @@index([tournamentId, status, waitlistedAt, id])
-  @@index([teamId])
   @@index([userId])
 }
 

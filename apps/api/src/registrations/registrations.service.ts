@@ -119,32 +119,33 @@ export type RegistrationConflictCode =
 const conflict = (code: RegistrationConflictCode, message: string, errors?: FieldError[]) =>
   new ConflictException({ statusCode: 409, code, message, ...(errors ? { errors } : {}) });
 
-const tournamentNotFound = () => new NotFoundException("Tournoi introuvable.");
+export const tournamentNotFound = () => new NotFoundException("Tournoi introuvable.");
 const registrationNotFound = () => new NotFoundException("Inscription introuvable.");
 const notRegistered = () => new NotFoundException("Tu n'es pas inscrit à ce tournoi.");
 
-const imported = () =>
+export const imported = () =>
   conflict(
     "imported",
     "Ce tournoi est importé d'une source externe (lecture seule) : on ne s'y inscrit pas ici.",
   );
 
-const frozen = () =>
+export const frozen = () =>
   conflict(
     "frozen",
     "Les matchs de ce tournoi sont générés : les inscriptions sont figées. Pour te retirer, " +
       "déclare un forfait auprès de l'organisation (issue #45).",
   );
 
-const windowConflict: Record<"closed" | "not_yet_open" | "ended", () => ConflictException> = {
-  closed: () => conflict("closed", "Les inscriptions à ce tournoi sont fermées."),
-  not_yet_open: () => conflict("not_yet_open", "Les inscriptions ne sont pas encore ouvertes."),
-  ended: () => conflict("ended", "Les inscriptions sont terminées."),
-};
+export const windowConflict: Record<"closed" | "not_yet_open" | "ended", () => ConflictException> =
+  {
+    closed: () => conflict("closed", "Les inscriptions à ce tournoi sont fermées."),
+    not_yet_open: () => conflict("not_yet_open", "Les inscriptions ne sont pas encore ouvertes."),
+    ended: () => conflict("ended", "Les inscriptions sont terminées."),
+  };
 
 const ACTIVE: readonly RegistrationStatusName[] = ["pending", "accepted", "waitlisted"];
 
-const isImported = (t: RegistrationTournament) => t.source !== "internal" || t.readOnly;
+export const isImported = (t: RegistrationTournament) => t.source !== "internal" || t.readOnly;
 const target = (tournamentId: string) => `tournament:${tournamentId}`;
 
 function toFieldView(field: StoredField): FieldView {
@@ -403,11 +404,21 @@ export class RegistrationsService {
         if (!t) throw tournamentNotFound();
         if (isImported(t)) throw imported();
         if (t.teamSize > 1) {
-          throw conflict(
-            "team_tournament",
-            "Ce tournoi se joue par équipe : l'inscription par équipe (capitaine, invitations) " +
+          // Code et message inchangés (#30) ; l'alternative est indiquée dans un champ ajouté (#31)
+          throw new ConflictException({
+            statusCode: 409,
+            code: "team_tournament",
+            message:
+              "Ce tournoi se joue par équipe : l'inscription par équipe (capitaine, invitations) " +
               "arrive avec l'issue #31.",
-          );
+            alternative: {
+              action: "create_team",
+              method: "POST",
+              path: `/tournaments/${tournamentId}/teams`,
+              message:
+                "Crée une équipe (tu en deviens capitaine), ou rejoins-en une par un lien d'invitation.",
+            },
+          });
         }
 
         const existing = await tx.findByUser(tournamentId, user.id);
@@ -503,9 +514,22 @@ export class RegistrationsService {
         throw conflict("rejected", "Ton inscription a été refusée : il n'y a rien à annuler.");
       }
       if (await tx.isGenerated(tournamentId)) throw frozen();
+      // Équipe (#31) : annuler la dissout, donc même verrou que la composition (début du tournoi)
+      if (t.teamSize > 1 && registration.teamId && this.clock.now() >= t.startsAt) {
+        throw new ConflictException({
+          statusCode: 409,
+          code: "roster_locked",
+          message:
+            "Le tournoi a commencé : la composition de l'équipe est verrouillée. Pour te " +
+            "retirer, déclare un forfait auprès de l'organisation (issue #45).",
+        });
+      }
 
       const wasAccepted = registration.status === "accepted";
-      if (registration.teamId) await tx.deleteTeam(registration.teamId);
+      if (registration.teamId) {
+        await this.recordDisbanded(tx, t, registration, user.id, "registration.cancelled");
+        await tx.deleteTeam(registration.teamId);
+      }
       // Minimisation : les réponses partent avec l'annulation
       await tx.update(registration.id, {
         status: "cancelled",
@@ -517,7 +541,7 @@ export class RegistrationsService {
     });
   }
 
-  // --- Règles internes ----------------------------------------------------------------------
+  // --- Règles internes (admit, fillFreePlaces, validateAnswers, myView : aussi pour #31) -----
 
   /** Verrouille le tournoi ; 404 s'il n'existe pas, 409 s'il est importé. */
   private async lockEditable(
@@ -534,7 +558,7 @@ export class RegistrationsService {
    * Admet une demande : ACCEPTED (avec son équipe solo) s'il reste une place que personne
    * n'attend déjà, sinon WAITLISTED en fin de file.
    */
-  private async admit(
+  async admit(
     tx: RegistrationsTransaction,
     t: RegistrationTournament,
     registration: StoredRegistration,
@@ -548,13 +572,19 @@ export class RegistrationsService {
     return tx.update(registration.id, { status: "waitlisted", waitlistedAt: now, ...decision });
   }
 
-  /** ACCEPTED + équipe d'un joueur (nom = pseudo, seed nul), dans la même transaction. */
+  /**
+   * ACCEPTED, dans la même transaction. Inscription solo : crée l'équipe d'un joueur (nom =
+   * pseudo, seed nul). Inscription d'une équipe (#31) : elle a déjà son équipe, jamais de seconde.
+   */
   private async place(
     tx: RegistrationsTransaction,
     t: RegistrationTournament,
     registration: StoredRegistration,
     extra: { decidedAt?: Date; decidedById?: string },
   ): Promise<StoredRegistration> {
+    if (registration.teamId) {
+      return tx.update(registration.id, { status: "accepted", waitlistedAt: null, ...extra });
+    }
     const name = (await tx.displayName(registration.userId)) ?? "Joueur";
     const teamId = await tx.createSoloTeam(t.id, registration.userId, name);
     return tx.update(registration.id, {
@@ -570,10 +600,7 @@ export class RegistrationsService {
    * (ordre d'arrivée : waitlistedAt, puis identifiant) devient ACCEPTED. Même transaction que
    * l'action qui a libéré la place ; chaque promotion est tracée (acteur null : automatique).
    */
-  private async fillFreePlaces(
-    tx: RegistrationsTransaction,
-    t: RegistrationTournament,
-  ): Promise<number> {
+  async fillFreePlaces(tx: RegistrationsTransaction, t: RegistrationTournament): Promise<number> {
     const counts = await tx.counts(t.id);
     const free = freePlaces(t.capacity, counts.accepted);
     if (free === 0) return 0;
@@ -605,7 +632,10 @@ export class RegistrationsService {
       if (await tx.isGenerated(tournamentId)) throw frozen();
 
       const wasAccepted = registration.status === "accepted";
-      if (registration.teamId) await tx.deleteTeam(registration.teamId);
+      if (registration.teamId) {
+        await this.recordDisbanded(tx, t, registration, actor.id, action);
+        await tx.deleteTeam(registration.teamId);
+      }
       const updated = await tx.update(registration.id, {
         status: "rejected",
         teamId: null,
@@ -623,7 +653,7 @@ export class RegistrationsService {
     });
   }
 
-  private async validateAnswers(
+  async validateAnswers(
     tx: RegistrationsTransaction,
     tournamentId: string,
     raw: unknown,
@@ -639,6 +669,34 @@ export class RegistrationsService {
         field: e.field ? `answers.${e.field}` : "answers",
       })),
     });
+  }
+
+  /**
+   * Équipe d'un tournoi par équipes (#31) supprimée avec son inscription (annulation, refus,
+   * retrait) : tracée comme une dissolution. Rien pour l'équipe d'un joueur d'un tournoi solo.
+   */
+  private async recordDisbanded(
+    tx: RegistrationsTransaction,
+    t: RegistrationTournament,
+    registration: StoredRegistration,
+    actorId: string,
+    cause: string,
+  ): Promise<void> {
+    if (t.teamSize <= 1 || !registration.teamId) return;
+    await this.audit.record(
+      {
+        actorId,
+        action: "team.disbanded",
+        target: `team:${registration.teamId}`,
+        after: {
+          teamId: registration.teamId,
+          tournamentId: t.id,
+          registrationId: registration.id,
+          cause,
+        },
+      },
+      tx.db,
+    );
   }
 
   /** Entrée d'audit : identifiants et statuts seulement (ni pseudo, ni réponse, ni motif). */
@@ -692,7 +750,7 @@ export class RegistrationsService {
     };
   }
 
-  private async myView(
+  async myView(
     tx: RegistrationsTransaction,
     registration: StoredRegistration,
   ): Promise<MyRegistrationView> {

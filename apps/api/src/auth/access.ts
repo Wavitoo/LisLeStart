@@ -1,4 +1,5 @@
 import {
+  applyDecorators,
   createParamDecorator,
   ForbiddenException,
   Injectable,
@@ -23,9 +24,23 @@ export const SESSION_COOKIE = "sid";
 
 const IS_PUBLIC = "auth:public";
 const ROLES = "auth:roles";
+const IDENTIFY = "auth:identify";
 
 /** Route accessible sans être connecté. Par défaut, toute route exige une session. */
 export const Public = () => SetMetadata(IS_PUBLIC, true);
+
+/**
+ * Route publique qui reconnaît quand même l'utilisateur connecté, s'il y en a un (par exemple
+ * pour montrer plus à un administrateur). Lire l'utilisateur avec `@OptionalUser()`.
+ */
+export const PublicWithOptionalUser = () =>
+  applyDecorators(SetMetadata(IS_PUBLIC, true), SetMetadata(IDENTIFY, true));
+
+/** Utilisateur connecté sur une route `@PublicWithOptionalUser()` ; undefined sinon. */
+export const OptionalUser = createParamDecorator(
+  (_: unknown, ctx: ExecutionContext): AuthUser | undefined =>
+    ctx.switchToHttp().getRequest<FastifyRequest>().user,
+);
 
 /** Route réservée à certains rôles (vérifié côté serveur, après l'authentification). */
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES, roles);
@@ -55,12 +70,16 @@ export class AccessGuard implements CanActivate {
     if (context.getType() !== "http") return true;
 
     const targets = [context.getHandler(), context.getClass()];
-    if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets)) return true;
-
     const request = context.switchToHttp().getRequest<FastifyRequest>();
-    const sessionId = request.cookies[SESSION_COOKIE];
-    const userId = sessionId ? await this.sessions.touch(sessionId) : null;
-    const user = userId ? await this.users.findById(userId) : null;
+    if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets)) {
+      if (this.reflector.getAllAndOverride<boolean>(IDENTIFY, targets)) {
+        const known = await this.identify(request);
+        if (known) request.user = toAuthUser(known);
+      }
+      return true;
+    }
+
+    const user = await this.identify(request);
     if (!user) throw new UnauthorizedException("Connecte-toi pour continuer.");
     request.user = toAuthUser(user);
 
@@ -69,6 +88,12 @@ export class AccessGuard implements CanActivate {
       throw new ForbiddenException("Tu n'as pas les droits pour cette action.");
     }
     return true;
+  }
+
+  private async identify(request: FastifyRequest) {
+    const sessionId = request.cookies[SESSION_COOKIE];
+    const userId = sessionId ? await this.sessions.touch(sessionId) : null;
+    return userId ? this.users.findById(userId) : null;
   }
 }
 

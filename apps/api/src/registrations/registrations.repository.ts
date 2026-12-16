@@ -356,7 +356,13 @@ export class PrismaRegistrationsTransaction implements RegistrationsTransaction 
 
   async createSoloTeam(tournamentId: string, userId: string, name: string): Promise<string> {
     const team = await this.db.team.create({
-      data: { tournamentId, name, members: { create: { userId } } },
+      // Le joueur est capitaine et titulaire de son équipe d'un joueur (#31)
+      data: {
+        tournamentId,
+        name,
+        captainId: userId,
+        members: { create: { userId, role: "STARTER" } },
+      },
       select: { id: true },
     });
     return team.id;

@@ -236,6 +236,17 @@ export class RegistrationConflictDto {
     example: [{ field: "fields.2.required", message: "…" }],
   })
   errors?: Array<{ field: string; message: string }>;
+  @ApiPropertyOptional({
+    description: "team_tournament (#31) : l'alternative, créer une équipe.",
+    example: {
+      action: "create_team",
+      method: "POST",
+      path: "/tournaments/clx0tournoi0000000000001/teams",
+      message:
+        "Crée une équipe (tu en deviens capitaine), ou rejoins-en une par un lien d'invitation.",
+    },
+  })
+  alternative?: { action: string; method: string; path: string; message: string };
 }
 
 export class RegistrationSettingsViewDto {

@@ -31,7 +31,7 @@ export interface MemoryTeam {
 }
 
 /** Données modifiées par une transaction : copiées au début, gardées seulement si tout réussit. */
-interface State {
+export interface State {
   tournaments: Record<string, RegistrationTournament>;
   generated: string[];
   registrations: StoredRegistration[];
@@ -91,7 +91,7 @@ export class MemoryRegistrationsRepository extends RegistrationsRepository {
   transaction<T>(fn: (tx: RegistrationsTransaction) => Promise<T>): Promise<T> {
     const run = async () => {
       const draft = structuredClone(this.state);
-      const result = await fn(new MemoryTransaction(draft, this.names, this));
+      const result = await fn(this.newTransaction(draft));
       this.state = draft;
       return result;
     };
@@ -99,15 +99,20 @@ export class MemoryRegistrationsRepository extends RegistrationsRepository {
     this.queue = next.catch(() => undefined);
     return next;
   }
+
+  /** Transaction sur une copie de l'état ; remplacée par les équipes (#31, memory-teams.ts). */
+  protected newTransaction(draft: State): RegistrationsTransaction {
+    return new MemoryTransaction(draft, this.names, this);
+  }
 }
 
-class MemoryTransaction implements RegistrationsTransaction {
+export class MemoryTransaction implements RegistrationsTransaction {
   readonly db: Prisma.TransactionClient;
 
   constructor(
-    private readonly s: State,
-    private readonly names: Map<string, string>,
-    private readonly repo: MemoryRegistrationsRepository,
+    protected readonly s: State,
+    protected readonly names: Map<string, string>,
+    protected readonly repo: MemoryRegistrationsRepository,
   ) {
     this.db = {
       auditLog: {
@@ -120,11 +125,11 @@ class MemoryTransaction implements RegistrationsTransaction {
     } as unknown as Prisma.TransactionClient;
   }
 
-  private write(operation: string) {
+  protected write(operation: string) {
     this.repo.beforeWrite?.(operation);
   }
 
-  private id(prefix: string) {
+  protected id(prefix: string) {
     this.s.next += 1;
     return `${prefix}-${pad(this.s.next)}`;
   }
