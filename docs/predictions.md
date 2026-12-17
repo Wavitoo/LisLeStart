@@ -255,11 +255,18 @@ Pronostiquables en arbre comme un tournoi interne (simulation par les liens). Si
 - Formats sans arbre (poules, suisse, FFA) : pas de pronostic d'arbre ; pas de pronostic de classement final (hors périmètre).
 - Phases non générées : refus 409 tant que la phase n'est pas générée depuis ses qualifiés (#43).
 - Regénération d'une phase ou nouveau seeding (#43) : les identifiants de match sont conservés ; si des choix deviennent invalides, refus 409 `invalidation_required` (comptes de pronostics d'arbre et de match touchés) tant que `confirmInvalidation` n'est pas fourni ; avec, les choix sont signalés dans `warnings`, jamais supprimés. Voir [tournament-formats.md](tournament-formats.md#interactions-avec-les-corrections-49-et-les-pronostics-darbre-53).
-- Points à valider : règle « juste si l'équipe gagne ce match » ; cumul par addition en mode `BOTH` (double comptage assumé) ; forfait = 0 ; refus `PRONOSTICS_EXISTANTS` plutôt que pronostics ignorés.
+- Points à valider : règle « juste si l'équipe gagne ce match » ; cumul par addition en mode `BOTH` (double comptage assumé) ; forfait importé = 0 (forfait interne et victoire d'office : voir [#45](#forfaits-et-disqualifications-45)) ; refus `PRONOSTICS_EXISTANTS` plutôt que pronostics ignorés.
 
 ### Saisie d'un arbre complet (web)
 
 L'onglet « Pronostiquer » de l'arbre d'un tournoi (élimination simple) propose un groupe de boutons radio par match, tour après tour. Au clavier, Tab passe au match suivant et les flèches choisissent le vainqueur. Chaque vainqueur choisi remplit le match du tour suivant. Si on change d'avis, les pronostics des tours suivants qui dépendaient de l'ancien choix sont effacés. Le lecteur d'écran annonce chaque choix, ce qui a été effacé et la progression (`aria-live="polite"`). La logique est dans `apps/web/lib/tournament/bracket-picks.ts`. L'endpoint est désormais disponible : `PUT /stages/:stageId/bracket-prediction` (contrat `{ matchId, winnerTeamId }`, voir ci-dessus).
+
+### Forfaits et disqualifications (#45)
+
+- **Pronostic de match** : un forfait interne ou une victoire d'office (adversaire disqualifié) se note comme un match joué : le bon vainqueur gagne les **points du tour**, **jamais** le bonus de score exact (le score est une convention, pas un résultat). Un double forfait et les forfaits **importés** (start.gg) restent `cancelled` : aucun point.
+- **Pronostic d'arbre** : un match gagné d'office est noté comme un match joué (issue `walkover`) ; un choix qui désigne une équipe disqualifiée reste enregistré, marqué `disqualified: true` dans le détail, et ne rapporte plus rien sur les matchs qu'elle ne joue pas.
+- **Verrou** : un match qui passe au statut `forfeit` reçoit `startedAt` (horloge du serveur) s'il n'en avait pas : ses pronostics sont verrouillés.
+- L'aperçu de disqualification compte les pronostics de match et d'arbre concernés.
 
 ## Répartition du public et pronostics des amis
 

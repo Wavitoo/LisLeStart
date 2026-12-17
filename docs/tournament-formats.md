@@ -781,6 +781,85 @@ L'API ne génère et ne saisit pas encore ces formats (#163). Le classement sour
 - Les égalités entre poules se comparent sur des moyennes : si les poules n'ont pas la même taille, l'avertissement invite à vérifier.
 - Pas de tirage au sort ; pas d'inscriptions, check-in ni liste d'attente (#30 à #32).
 
+## Forfaits, disqualifications et retards (#45)
+
+Trois décisions de l'administrateur, toutes **en ajout seul** et **rejouées** comme les résultats (ADR 0005) :
+
+| Décision             | Ce que c'est                                                  | Stockage                                                                                                                                   | Effet                                                                                                  |
+| -------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| **Forfait**          | Une équipe (ou les deux) ne joue pas **un match**             | `ResultEvent` (`ENTERED`, ou `CORRECTED` si le match était décidé) avec `payload.outcome` = `forfeit` / `double_forfeit` et `forfeitingId` | Le match est décidé sans manche, statut `forfeit`                                                      |
+| **Disqualification** | L'équipe est exclue d'**une phase** ou de **tout le tournoi** | `CompetitionEvent` `DISQUALIFIED` (`payload.policy` = `keep` ou `void`), annulable par `REINSTATED`                                        | Tous ses matchs restants sont perdus d'office ; elle est classée dernière et exclue des qualifications |
+| **Retard**           | Signalement informatif                                        | `CompetitionEvent` `LATE` (horloge du serveur)                                                                                             | **Aucun** effet sur le résultat ; visible dans `lateness[]` du match                                   |
+
+L'état est **dérivé** : `deriveDisqualifications` (moteur pur) rejoue les événements d'équipe (portée tournoi prioritaire, `REINSTATED` retire la disqualification de même portée), puis `applyResults`, `applyDoubleResults`, `computeStandings`, `computeSwissStandings` et `computeFfaStandings` reçoivent les disqualifiés en option. Sans événement, le comportement est **identique** à avant #45.
+
+### Convention de score d'un forfait
+
+Réglage `settings.forfeitScore` de la phase, `min_win` par défaut : le vainqueur reçoit le nombre de manches pour gagner (2 en BO3), l'autre 0. Aucune manche n'est créée ; en poules et en suisse, un forfait compte comme une **victoire aux points** mais **hors** écart de manches (aucune manche gagnée ni perdue).
+
+### Les deux politiques de disqualification
+
+- **CONSERVER (`keep`)** : les matchs **déjà joués** restent tels quels ; chaque match **non joué** est gagné d'office par l'adversaire (« victoire d'office », `outcome: walkover`).
+- **ANNULER (`void`)** : **tous** les matchs de l'équipe sont ignorés, joués ou non, comme si elle n'avait jamais participé. Refusée en **400** sur une phase à élimination (un match d'arbre joué ne se rejoue pas) ; réservée aux poules, à la suisse et au FFA.
+
+### Impact par format
+
+| Format             | Forfait                                    | Double forfait                                                                                                            | Disqualification                                                                                                                      |
+| ------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Élimination simple | L'adversaire avance                        | Les deux sont éliminées ; l'emplacement suivant est « vide décidé » (`isVoid`), l'adversaire suivant gagne d'office       | CONSERVER seulement ; prochain match non joué gagné d'office                                                                          |
+| Élimination double | Le perdant descend comme après une défaite | La mieux classée (plus petite tête de série) avance, l'autre descend (ou est éliminée si elle est déjà chez les perdants) | CONSERVER seulement ; un perdant disqualifié descend, son match non joué chez les perdants est gagné d'office                         |
+| Poules             | Victoire aux points, sans manche           | Une défaite pour chacune                                                                                                  | CONSERVER ou ANNULER ; classée dernière                                                                                               |
+| Ronde suisse       | Victoire aux points, sans manche           | Une défaite pour chacune                                                                                                  | Retirée des appariements suivants (nombre impair → exempt, jamais de revanche) ; CONSERVER : score figé, ANNULER : ses matchs ignorés |
+| FFA                | — (pas de duel)                            | —                                                                                                                         | CONSERVER : manches jouées gardées, absente des suivantes ; ANNULER : retirée de chaque manche, les autres remontent                  |
+
+### Exemple chiffré : poule de 4, barème 3/1/0
+
+Matchs joués : A bat B 2-0, D bat C 2-1, A bat C 2-1, B bat D 2-0, A bat D 2-0. Il reste C–B. **B est disqualifiée.**
+
+| Rang | CONSERVER                                      | ANNULER                |
+| ---- | ---------------------------------------------- | ---------------------- |
+| 1    | A — 9 pts, +5                                  | A — 6 pts, +3          |
+| 2    | D — 3 pts, −3 (bat C en confrontation directe) | D — 3 pts, −1          |
+| 3    | C — 3 pts (victoire d'office contre B), −2     | C — 0 pt, −2           |
+| 4    | B — 3 pts, disqualifiée                        | B — 0 pt, disqualifiée |
+
+En CONSERVER, la victoire de B sur D compte toujours : B a 3 points mais reste classée dernière, et C gagne d'office le match qui restait. En ANNULER, tout ce qu'a joué B disparaît : seuls les matchs entre A, C et D comptent.
+
+### Exemple chiffré : ronde suisse, 4 équipes, 3 rondes
+
+R1 : A bat B, C bat D. R2 : A bat C, D bat B. R3 : C bat B, A exempte. **D est retirée à partir de la ronde 3.**
+
+| Équipe    | CONSERVER (points, Buchholz) | ANNULER (points, Buchholz) |
+| --------- | ---------------------------- | -------------------------- |
+| A         | 9, 6                         | 9, 3                       |
+| C         | 6, 12                        | 3, 9                       |
+| B         | 0, 18                        | 0, 12                      |
+| D (disq.) | 3 (figé), 6                  | 0, 0                       |
+
+En CONSERVER, le Buchholz compte D avec son **score figé** (3 points). En ANNULER, les deux matchs de D disparaissent : C perd sa victoire contre D et B sa défaite contre D. Le disqualifié est toujours classé **dernier**, quels que soient ses points.
+
+### Qualifications (#43)
+
+Le classement final d'une phase **exclut** les disqualifiés (`excludeFromRanking`) : le suivant monte. L'empreinte des résultats inclut les disqualifications ; une phase cible déjà générée devient **périmée** (`source_results_changed`) et n'est **jamais** modifiée automatiquement : les réponses listent `staleStages`.
+
+### Corrections (#49) et invalidation
+
+Un forfait sur un match déjà décidé est une **correction** : même simulation, 409 `invalidation_required` si des résultats en aval tombent, puis `confirmInvalidation: true`. Une correction par manches (`POST /matches/:id/result/correct`) peut remplacer un forfait saisi. Une victoire d'office due à une disqualification ne se corrige pas : on **réintègre** l'équipe. Un match qui devient gagné d'office est signalé par le code `decided_by_walkover`.
+
+### Routes (administrateur)
+
+- `POST /matches/:id/forfeit` `{ forfeitingTeamId | both: true, reason?, confirmInvalidation? }`
+- `POST /matches/:id/late` `{ teamId, note?, expectedDelayMinutes? }`
+- `GET /tournaments/:id/teams/:teamId/disqualification-preview?scope=stage|tournament&stageId=&policy=keep|void` : **aucune écriture**
+- `POST /tournaments/:id/teams/:teamId/disqualify` `{ scope, stageId?, policy, reason, confirmInvalidation? }`
+- `POST /tournaments/:id/teams/:teamId/reinstate` `{ scope, stageId?, reason?, confirmInvalidation? }`
+
+Toutes : un second appel identique renvoie `alreadyApplied: true` sans rien écrire ; 409 `tournoi_importe` pour un tournoi importé (la source fait foi : ses forfaits restent `cancelled` côté pronostics). Le forfait en poules, suisse ou FFA par l'API répond **409** tant que l'API ne gère pas ces matchs (#163) ; le moteur, lui, est prêt et testé.
+
+### Journal d'audit
+
+`match.forfeit`, `team.disqualified`, `team.reinstated`, `match.late`, `team.members.swapped` : identifiants (acteur, tournoi, phase, équipe, match, événement), portée et politique. **Jamais** de pseudo, de motif ni de note.
+
 ## À documenter par format
 
 - Génération des matchs et des tours.

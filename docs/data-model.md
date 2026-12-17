@@ -36,6 +36,10 @@ erDiagram
   USER |o--o{ REGISTRATION : "décide"
   TOURNAMENT ||--o{ REGISTRATION_FIELD : "demande"
   REGISTRATION |o--o| REGISTRATION : "remplace (check-in)"
+  TOURNAMENT ||--o{ COMPETITION_EVENT : "trace"
+  TEAM ||--o{ COMPETITION_EVENT : "concerne"
+  STAGE |o--o{ COMPETITION_EVENT : "portée"
+  MATCH |o--o{ COMPETITION_EVENT : "retard"
 ```
 
 ## Dictionnaire des champs
@@ -56,6 +60,7 @@ erDiagram
 | Tournament         | `registrationOpensAt`, `registrationClosesAt`                         | Fenêtre d'inscription (ouverture incluse, fermeture exclue) ; null = sans borne                                                                 |
 | Tournament         | `checkInOpensAt`, `checkInClosesAt`                                   | Plage de check-in (#32), ouverture incluse, fermeture exclue, ≤ début ; null = pas de check-in ([check-in.md](check-in.md))                     |
 | Tournament         | `replacementGraceMinutes`                                             | Délai laissé à un remplaçant promu pour son check-in (défaut 10, de 1 à 120)                                                                    |
+| CompetitionEvent   | `type`, `stageId`, `matchId`, `payload`                               | #45, ajout seul : `DISQUALIFIED` (`payload.policy` `keep`/`void`, `stageId` null = tout le tournoi), `REINSTATED`, `LATE` (`matchId`)           |
 | Registration       | `status`                                                              | Enum `RegistrationStatus` : `PENDING`, `ACCEPTED` (prend une place), `WAITLISTED`, `REJECTED`, `CANCELLED`, `NO_SHOW` (absent au check-in, #32) |
 | Registration       | `teamId`                                                              | Solo : équipe d'un joueur créée à l'acceptation. Équipe (#31) : renseigné dès la demande. Unique                                                |
 | Registration       | `answers`                                                             | Réponses aux champs personnalisés (clé → valeur) ; auteur et administrateurs seulement, effacées à l'annulation                                 |
@@ -239,7 +244,7 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 
 - Les résultats sont stockés comme `ResultEvent` ; l'état est recalculé depuis cet historique (ADR 0005).
 - Le verrouillage des pronostics s'appuie sur le plus tôt de `Match.startedAt` et `Match.scheduledAt`, comparé à l'horloge du serveur (`getPredictionLock`, voir [predictions.md](predictions.md#verrouillage-des-pronostics-54)).
-- `AuditLog` est en ajout seul, garanti par un trigger PostgreSQL (`UPDATE`, `DELETE` et `TRUNCATE` refusés) ; supprimer un utilisateur qui a des entrées est refusé (`ON DELETE RESTRICT`). `ResultEvent` est en ajout seul côté application.
+- `AuditLog` est en ajout seul, garanti par un trigger PostgreSQL (`UPDATE`, `DELETE` et `TRUNCATE` refusés) ; supprimer un utilisateur qui a des entrées est refusé (`ON DELETE RESTRICT`). `ResultEvent` est en ajout seul côté application. `CompetitionEvent` (#45) aussi, avec en plus un trigger qui refuse tout `UPDATE` (les `DELETE` restent possibles pour la cascade d'un tournoi supprimé).
 
 ## Migrations
 
@@ -253,6 +258,8 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 - `20261218120000_teams` (#31) : enum `TeamMemberRole` ; `Team.captainId` (FK `User`, `SET NULL`) et `Team.nameKey` ; `TeamMember.tournamentId` (NOT NULL après rattrapage), `role` (défaut `STARTER`) et `joinedAt` ; suppression de `TeamMember.isCaptain` et `isSub` (jamais utilisés par le code, remplacés par `captainId` et `role`) ; table `TeamInvite` ; unicités `TeamMember (tournamentId, userId)`, `Team (tournamentId, nameKey)`, `Team (id, tournamentId)`, `Registration (teamId)` (remplace l'index simple) ; clé étrangère composite ; `CHECK` et trigger `team_roster`. **Rattrapage** dans la migration : tournoi recopié sur chaque membre ; `role` = `SUBSTITUTE` si `isSub` ; capitaine = membre `isCaptain`, sinon l'unique membre (équipes solo de #30), sinon null (équipes importées) ; `nameKey` reste null pour toutes les équipes existantes (solo ou importées), donc **aucune collision de nom possible**. Un joueur dans deux équipes d'un même tournoi, ou une équipe avec deux inscriptions, fait **échouer** la migration avec un message clair (rien n'est supprimé en silence) ; impossible avec les données de #30. Retour arrière manuel en tête du fichier SQL. Vérifiée sur un PostgreSQL embarqué (PGlite) avec des données d'avant #31.
 
 - `20261219120000_check_in` (#32) : valeur `NO_SHOW` de l'enum `RegistrationStatus` (`ALTER TYPE … ADD VALUE`, jamais utilisée dans la même migration : PostgreSQL l'interdit dans la transaction qui l'ajoute) ; colonnes `Tournament.checkInOpensAt`, `checkInClosesAt` (nulles : aucun tournoi existant n'a de check-in) et `replacementGraceMinutes` (NOT NULL, défaut 10, sans effet sans plage) ; colonnes `Registration.checkedInAt`, `checkInDeadlineAt`, `noShowAt` et `replacesRegistrationId` (unique, FK `Registration`, `SET NULL`) ; index `Tournament.checkInClosesAt`. Aucune donnée existante n'est modifiée. SQL identique à celui que génère Prisma (`prisma migrate diff`). Retour arrière manuel en tête du fichier SQL (avec recréation de l'enum sans `NO_SHOW`, les absents redevenant `CANCELLED`).
+
+- `20261220120000_competition_events` (#45) : enum `CompetitionEventType` (`DISQUALIFIED`, `REINSTATED`, `LATE`) et table `CompetitionEvent` (tournoi, phase facultative, équipe, match facultatif, auteur ; cascade avec le tournoi, la phase, l'équipe et le match, `RESTRICT` côté auteur), index par tournoi et par équipe, trigger `competition_event_no_update`. Aucune donnée existante n'est modifiée : pas d'`ALTER TYPE` sur `MatchStatus` (`FORFEIT` existait déjà). SQL généré par `prisma migrate diff`. Retour arrière manuel en tête du fichier SQL.
 
 - Créer : `pnpm --filter @lislestart/api db:migrate --name <nom>`.
 - Données de démo : `pnpm --filter @lislestart/api db:seed`.
