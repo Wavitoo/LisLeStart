@@ -130,6 +130,25 @@ Un second appel renvoie 409 et ne modifie pas `startedAt`.
 
 Code : `packages/engine/src/prediction-lock.ts`, `apps/api/src/predictions/match-predictions.service.ts`, `apps/api/src/matches/match-start.*.ts`. Tests : `packages/engine/src/prediction-lock.test.ts`, `apps/api/test/prediction-lock.e2e.test.ts`, `prediction-lock.postgres.test.ts`, `prediction-writes.guard.test.ts`.
 
+### Planification et verrou (#46)
+
+**Invariant : un changement d'horaire ne rouvre jamais un pronostic verrouillé.** Sans précaution, reculer un match de 14:00 à 16:00 à 14:10 rouvrirait ses pronostics alors que le public a pu voir le début du match. #46 ajoute donc une colonne **`Match.lockedAt`**, un verrou **figé** et monotone :
+
+- le verrou effectif devient `min(startedAt, scheduledAt, lockedAt)` (moteur : `predictionLockOf`) ;
+- **avant** toute écriture de `scheduledAt` (match, tour, décalage, lot), le serveur appelle `freezePredictionLock({ now, match })` (moteur, pur) : si le verrou actuel est **déjà atteint**, il est recopié dans `lockedAt`, qui ne recule plus jamais.
+
+| Heure du serveur | Action de l'admin | `scheduledAt` | `lockedAt` | Pronostics                          |
+| ---------------- | ----------------- | ------------- | ---------- | ----------------------------------- |
+| 13:00            | fixe 14:00        | 14:00         | —          | ouverts jusqu'à 14:00               |
+| 13:30            | recule à 16:00    | 16:00         | —          | ouverts jusqu'à 16:00 (pas atteint) |
+| 13:40            | avance à 14:00    | 14:00         | —          | ouverts jusqu'à 14:00               |
+| 14:10            | recule à 16:00    | 16:00         | **14:00**  | **fermés** (figé à 14:00)           |
+| 14:20            | retire l'horaire  | null          | 14:00      | fermés                              |
+
+Un horaire **avancé** avance le verrou (c'est `scheduledAt`, toujours lu). Les pronostics d'arbre (#53) suivent la même règle : la phase se verrouille au plus tôt des verrous de ses matchs. L'appel d'un match ([schedule.md](schedule.md)) ne change rien au verrou ; seul le lancement (#54) fixe `startedAt`. Les matchs existants ont `lockedAt` null : leur verrou est exactement celui de #54.
+
+Tests : `packages/engine/src/prediction-lock-frozen.test.ts`, `apps/api/test/notifications.e2e.test.ts` (« invariant »).
+
 ### Matchs importés (#56)
 
 Un tournoi importé depuis start.gg est en **lecture seule**, mais on peut pronostiquer dessus ([guide des connecteurs](connectors/guide.md#comportement-dun-tournoi-importé)).
