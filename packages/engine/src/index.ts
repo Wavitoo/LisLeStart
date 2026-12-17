@@ -221,3 +221,20 @@ export {
   type TeamEventInput,
   type TeamEventType,
 } from "./sanctions.js";
+export {
+  DeclarationError,
+  normalizeDeclaredResult,
+  reconcileDeclarations,
+  type AgreedDuelGame,
+  type AgreedFfaGame,
+  type AgreedResult,
+  type DeclarationDifference,
+  type DeclarationErrorCode,
+  type DeclarationInput,
+  type DeclaredDuelGame,
+  type DeclaredFfaGame,
+  type DeclaredResult,
+  type DeclaredStatValue,
+  type ReconcileSpec,
+  type Reconciliation,
+} from "./result-declarations.js";
