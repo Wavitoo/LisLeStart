@@ -1,11 +1,20 @@
-import { ConflictException, Injectable, InternalServerErrorException } from "@nestjs/common";
+import {
+  ConflictException,
+  Injectable,
+  InternalServerErrorException,
+  Optional,
+} from "@nestjs/common";
 import {
   BracketError,
   BracketPredictionError,
+  deriveDisqualifications,
   replayResultEvents,
   ResultEventError,
+  TeamEventError,
+  type Disqualification,
 } from "@lislestart/engine";
 import { AuditService } from "../audit/audit.service";
+import { Clock } from "../common/clock";
 import {
   BracketMismatchError,
   invalidations,
@@ -24,6 +33,7 @@ import {
   type StageFormatName,
   type StageSnapshot,
   type StoredResultEvent,
+  type StoredTeamEvent,
 } from "./matches.repository";
 import { planPredictionPoints, stageScoring } from "./prediction-points";
 
@@ -35,6 +45,7 @@ export function engineCall<T>(compute: () => T): T {
     if (
       error instanceof BracketError ||
       error instanceof ResultEventError ||
+      error instanceof TeamEventError ||
       error instanceof BracketPredictionError
     ) {
       throw new ConflictException(error.message);
@@ -58,26 +69,50 @@ export function resolveStageHistory(
   stage: StageSnapshot,
   format: EliminationFormat,
   extra: readonly StoredResultEvent[] = [],
+  extraTeamEvents: readonly StoredTeamEvent[] = [],
 ): StageResolution {
   return engineCall(() => {
     const { effective } = replayResultEvents(
       [...stage.events, ...extra].map((e) => ({ ...e, occurredAt: e.createdAt })),
       { matchIds: stage.matches.map((m) => m.id) },
     );
-    return resolveFromEvents(format, stage.matches, effective, stage.settings);
+    // Élimination : une disqualification garde toujours les matchs joués (ANNULER est refusée)
+    const disqualified = new Set(stageDisqualifications(stage, extraTeamEvents).keys());
+    return resolveFromEvents(format, stage.matches, effective, stage.settings, disqualified);
   });
+}
+
+/**
+ * Disqualifications en vigueur pour l'étape (#45), dérivées de tous les événements d'équipe du
+ * tournoi (ADR 0005). `extra` : événements pas encore écrits, pour un aperçu. Pur.
+ * @throws TeamEventError (moteur) si un événement est invalide.
+ */
+export function stageDisqualifications(
+  stage: StageSnapshot,
+  extra: readonly StoredTeamEvent[] = [],
+): Map<string, Disqualification> {
+  const events = [...(stage.teamEvents ?? []), ...extra];
+  if (events.length === 0) return new Map();
+  return deriveDisqualifications(
+    events.map((e) => ({ ...e, occurredAt: e.createdAt })),
+    { stageId: stage.id },
+  );
 }
 
 /**
  * État de l'étape quelle que soit son origine : étape interne, l'arbre du moteur ; étape
  * importée, la structure de la source (`imported-bracket.ts`, jamais régénérée). Pur.
  */
-export function resolveAnyStage(stage: StageSnapshot, format: StageFormatName): StageResolution {
+export function resolveAnyStage(
+  stage: StageSnapshot,
+  format: StageFormatName,
+  extraTeamEvents: readonly StoredTeamEvent[] = [],
+): StageResolution {
   if (isImportedStage(stage)) return engineCall(() => resolveImportedStage(stage));
   if (!isEliminationFormat(format)) {
     throw new ConflictException("Format d'étape pas encore pris en charge par le recalcul.");
   }
-  return resolveStageHistory(stage, format);
+  return resolveStageHistory(stage, format, [], extraTeamEvents);
 }
 
 /**
@@ -121,7 +156,11 @@ export interface RecomputeOutcome {
  */
 @Injectable()
 export class StageRecomputeService {
-  constructor(private readonly audit: AuditService) {}
+  constructor(
+    private readonly audit: AuditService,
+    // Horloge du serveur (#45) : début des matchs décidés d'office ; facultative pour les tests
+    @Optional() private readonly clock?: Clock,
+  ) {}
 
   /**
    * À appeler dans une transaction qui a déjà verrouillé l'étape (`tx.lockStage`). Relit
@@ -143,11 +182,18 @@ export class StageRecomputeService {
     const resolution = resolveAnyStage(stage, format);
     const updates = imported
       ? planImportedStage(stage.matches, resolution)
-      : planStage(stage.matches, resolution);
+      : planStage(stage.matches, resolution, stage.settings);
     const invalidated = invalidations(stage.matches, resolution);
 
     for (const { match, status, slots, games } of updates) {
-      const start = startedAt?.matchId === match.id && !match.startedAt ? startedAt.at : null;
+      // Un match décidé sans jeu (#45) est verrouillé aux pronostics à cet instant, s'il n'avait
+      // pas encore commencé (comme un match importé déjà terminé)
+      const start =
+        startedAt?.matchId === match.id && !match.startedAt
+          ? startedAt.at
+          : !imported && status === "forfeit" && !match.startedAt
+            ? (this.clock?.now() ?? new Date())
+            : null;
       const written = await tx.updateMatch(match.id, match.status, {
         status,
         slots,

@@ -1,4 +1,5 @@
 import type { Participant, RoundRobinSettings, Tiebreaker } from "@lislestart/shared";
+import type { DisqualificationPolicy } from "./sanctions.js";
 
 /** Match d'une poule. `a` est toujours la meilleure tête de série des deux. */
 export interface RoundRobinMatch {
@@ -23,6 +24,23 @@ export interface RoundRobinResult {
   participants: readonly [string, string];
   /** Manches gagnées, dans l'ordre de `participants`. */
   scores: readonly [number, number];
+  /**
+   * Forfait (#45) : victoire de l'adversaire de `forfeitingId`, comptée pour les points mais
+   * exclue des manches (différence et confrontation directe) ; double forfait : une défaite
+   * pour chacun. Absent pour un match joué.
+   */
+  outcome?: "forfeit" | "double_forfeit";
+  forfeitingId?: string;
+}
+
+/** Options du classement (#45). */
+export interface RoundRobinOptions {
+  /**
+   * Équipes disqualifiées et politique : CONSERVER (`keep`) garde leurs matchs joués et donne
+   * leurs matchs non joués à l'adversaire (victoire d'office) ; ANNULER (`void`) ignore tous
+   * leurs matchs. Elles sont classées dernières et marquées `disqualified`.
+   */
+  disqualified?: ReadonlyMap<string, DisqualificationPolicy>;
 }
 
 /** Réglages utiles au classement ; tout champ absent prend sa valeur par défaut. */
@@ -44,10 +62,17 @@ export interface RoundRobinStandingRow {
   points: number;
   /** Vrai si l'égalité subsiste après tous les critères de départage. */
   exAequo: boolean;
+  /** Disqualifié (#45) : classé dernier, exclu des qualifiés. Absent sinon. */
+  disqualified?: true;
 }
 
 export interface RoundRobinStandings {
   rows: RoundRobinStandingRow[];
+  /**
+   * Victoires d'office dues à une disqualification (CONSERVER), en [vainqueur, disqualifié] ;
+   * présent seulement si l'option `disqualified` est fournie.
+   */
+  walkovers?: [string, string][];
   playedMatches: number;
   totalMatches: number;
   /** Vrai quand tous les matchs de la poule ont un résultat. */
@@ -177,6 +202,24 @@ interface Tally {
 
 const emptyTally = (): Tally => ({ wins: 0, draws: 0, losses: 0, gamesFor: 0, gamesAgainst: 0 });
 
+/**
+ * Ajoute un résultat au bilan de `self` : forfait et double forfait comptent une victoire ou
+ * une défaite sans aucune manche (#45) ; un match joué compte ses manches.
+ */
+function addOutcome(tally: Tally, result: RoundRobinResult, self: string): void {
+  if (result.outcome === "double_forfeit") {
+    tally.losses++;
+    return;
+  }
+  if (result.outcome === "forfeit") {
+    if (result.forfeitingId === self) tally.losses++;
+    else tally.wins++;
+    return;
+  }
+  const mine = result.participants[0] === self ? 0 : 1;
+  addResult(tally, result.scores[mine]!, result.scores[1 - mine]!);
+}
+
 function addResult(tally: Tally, own: number, other: number): void {
   if (own > other) tally.wins++;
   else if (own < other) tally.losses++;
@@ -188,7 +231,7 @@ function addResult(tally: Tally, own: number, other: number): void {
 /** Vérifie les résultats d'une poule ; lève une erreur en français au premier problème. */
 function validateResults(ids: ReadonlySet<string>, results: readonly RoundRobinResult[]): void {
   const seen = new Set<string>();
-  for (const { participants, scores } of results) {
+  for (const { participants, scores, outcome, forfeitingId } of results) {
     const [x, y] = participants;
     if (x === y || !ids.has(x) || !ids.has(y)) {
       throw new Error(`Le résultat ${x} contre ${y} ne correspond à aucune paire de la poule.`);
@@ -198,6 +241,12 @@ function validateResults(ids: ReadonlySet<string>, results: readonly RoundRobinR
       throw new Error(`Deux résultats pour la même paire : ${x} contre ${y}.`);
     }
     seen.add(key);
+    if (outcome !== undefined && outcome !== "forfeit" && outcome !== "double_forfeit") {
+      throw new Error(`Nature de résultat inconnue pour ${x} contre ${y} : ${String(outcome)}.`);
+    }
+    if (outcome === "forfeit" && forfeitingId !== x && forfeitingId !== y) {
+      throw new Error(`Forfait ${x} contre ${y} : l'équipe forfait doit être l'une des deux.`);
+    }
     for (const score of scores) {
       if (!Number.isInteger(score) || score < 0) {
         throw new RangeError(
@@ -252,8 +301,9 @@ function splitByKey(ids: readonly string[], key: (id: string) => number[]): stri
  */
 export function computeStandings(
   group: readonly Participant[],
-  results: readonly RoundRobinResult[],
+  inputResults: readonly RoundRobinResult[],
   settings: RoundRobinStandingsSettings = {},
+  options: RoundRobinOptions = {},
 ): RoundRobinStandings {
   const sorted = sortedUnique(group);
   if (sorted.length < 2) {
@@ -277,15 +327,43 @@ export function computeStandings(
   }
 
   const ids = new Set(sorted.map((p) => p.id));
-  validateResults(ids, results);
+  validateResults(ids, inputResults);
+
+  // Disqualifications (#45) : matchs annulés (ANNULER) retirés, victoires d'office (CONSERVER)
+  const dq = options.disqualified ?? new Map<string, DisqualificationPolicy>();
+  const voided = (x: string, y: string) => dq.get(x) === "void" || dq.get(y) === "void";
+  const results: RoundRobinResult[] = inputResults.filter(
+    (r) => !voided(r.participants[0], r.participants[1]),
+  );
+  const walkovers: [string, string][] = [];
+  const decided = new Set(inputResults.map((r) => pairKey(r.participants[0], r.participants[1])));
+  let totalMatches = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    for (let j = i + 1; j < sorted.length; j++) {
+      const x = sorted[i]!.id;
+      const y = sorted[j]!.id;
+      if (voided(x, y)) continue;
+      totalMatches++;
+      if (decided.has(pairKey(x, y)) || (!dq.has(x) && !dq.has(y))) continue;
+      if (dq.has(x) && dq.has(y)) {
+        results.push({ participants: [x, y], scores: [0, 0], outcome: "double_forfeit" });
+      } else {
+        const out = dq.has(x) ? x : y;
+        walkovers.push([out === x ? y : x, out]);
+        results.push({
+          participants: [x, y],
+          scores: [0, 0],
+          outcome: "forfeit",
+          forfeitingId: out,
+        });
+      }
+    }
+  }
 
   const tallies = new Map(sorted.map((p) => [p.id, emptyTally()]));
-  for (const {
-    participants: [x, y],
-    scores: [sx, sy],
-  } of results) {
-    addResult(tallies.get(x)!, sx, sy);
-    addResult(tallies.get(y)!, sy, sx);
+  for (const result of results) {
+    addOutcome(tallies.get(result.participants[0])!, result, result.participants[0]);
+    addOutcome(tallies.get(result.participants[1])!, result, result.participants[1]);
   }
   const tallyOf = (id: string): Tally => tallies.get(id)!;
 
@@ -293,13 +371,11 @@ export function computeStandings(
   const headToHead = (tied: readonly string[]): Map<string, Tally> => {
     const members = new Set(tied);
     const mini = new Map(tied.map((id) => [id, emptyTally()]));
-    for (const {
-      participants: [x, y],
-      scores: [sx, sy],
-    } of results) {
+    for (const result of results) {
+      const [x, y] = result.participants;
       if (members.has(x) && members.has(y)) {
-        addResult(mini.get(x)!, sx, sy);
-        addResult(mini.get(y)!, sy, sx);
+        addOutcome(mini.get(x)!, result, x);
+        addOutcome(mini.get(y)!, result, y);
       }
     }
     return mini;
@@ -331,10 +407,12 @@ export function computeStandings(
   };
 
   // `sorted` est par tête de série et les tris sont stables : l'ordre final des ex æquo suit le seed.
+  // Disqualifiés : hors du classement sportif, classés derniers dans l'ordre des têtes de série
   const tiers = splitByKey(
-    sorted.map((p) => p.id),
+    sorted.map((p) => p.id).filter((id) => !dq.has(id)),
     (id) => [pointsOf(tallyOf(id), points)],
   ).flatMap((tier) => (tier.length > 1 ? breakTie(tier) : [tier]));
+  const last = sorted.map((p) => p.id).filter((id) => dq.has(id));
 
   const byId = new Map(sorted.map((p) => [p.id, p]));
   const rows: RoundRobinStandingRow[] = [];
@@ -357,10 +435,27 @@ export function computeStandings(
       });
     }
   }
+  for (const id of last) {
+    const t = tallyOf(id);
+    rows.push({
+      rank: rows.length + 1,
+      participant: byId.get(id)!,
+      played: t.wins + t.draws + t.losses,
+      wins: t.wins,
+      draws: t.draws,
+      losses: t.losses,
+      gamesFor: t.gamesFor,
+      gamesAgainst: t.gamesAgainst,
+      gameDifference: t.gamesFor - t.gamesAgainst,
+      points: pointsOf(t, points),
+      exAequo: false,
+      disqualified: true,
+    });
+  }
 
-  const totalMatches = (sorted.length * (sorted.length - 1)) / 2;
   return {
     rows,
+    ...(options.disqualified ? { walkovers } : {}),
     playedMatches: results.length,
     totalMatches,
     complete: results.length === totalMatches,

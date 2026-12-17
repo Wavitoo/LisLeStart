@@ -4,7 +4,11 @@ export {
   BracketError,
   buildBracket,
   type BracketErrorCode,
+  type DoubleForfeitResult,
   type EliminationMatch,
+  type EliminationOptions,
+  type EliminationOutcomeKind,
+  type EliminationResultInput,
   type EliminationSlot,
   type InvalidatedResult,
   type MatchRef,
@@ -27,11 +31,13 @@ export {
   type SwissRound,
   type SwissScoring,
   type SwissStanding,
+  type SwissWithdrawal,
 } from "./swiss.js";
 export {
   buildLobbies,
   computeFfaStandings,
   FfaValidationError,
+  type FfaOptions,
   resolvePlacementPoints,
   type FfaErrorCode,
   type FfaGameBreakdown,
@@ -96,6 +102,7 @@ export {
   DEFAULT_ROUND_ROBIN_POINTS,
   DEFAULT_ROUND_ROBIN_TIEBREAKERS,
   type RoundRobinMatch,
+  type RoundRobinOptions,
   type RoundRobinResult,
   type RoundRobinRound,
   type RoundRobinStandingRow,
@@ -105,8 +112,10 @@ export {
 export {
   compareResultEvents,
   EFFECTIVE_RESULT_EVENT_TYPES,
+  FORFEIT_RESULT_EVENT_TYPES,
   replayResultEvents,
   RESULT_EVENT_TYPES,
+  RESULT_OUTCOMES,
   ResultEventError,
   VOIDING_RESULT_EVENT_TYPES,
   type EffectiveResult,
@@ -116,6 +125,7 @@ export {
   type ResultEventGame,
   type ResultEventInput,
   type ResultEventType,
+  type ResultOutcome,
   type ResultPayload,
   type ValidResultEvent,
 } from "./result-events.js";
@@ -164,6 +174,7 @@ export {
   type SimulatedMatchState,
 } from "./bracket-prediction.js";
 export {
+  excludeFromRanking,
   groupName,
   rankElimination,
   rankFfa,
@@ -197,3 +208,16 @@ export {
   type QualificationOutcome,
   type RankingShape,
 } from "./qualification.js";
+export {
+  deriveDisqualifications,
+  DISQUALIFICATION_POLICIES,
+  disqualificationPolicies,
+  TEAM_EVENT_TYPES,
+  TeamEventError,
+  type Disqualification,
+  type DisqualificationPolicy,
+  type DisqualificationScope,
+  type TeamEventErrorCode,
+  type TeamEventInput,
+  type TeamEventType,
+} from "./sanctions.js";

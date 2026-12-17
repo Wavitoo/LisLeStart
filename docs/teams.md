@@ -175,6 +175,12 @@ La génération de la **première phase** (`POST /stages/{id}/matches/generate`,
 
 Dès que **la première phase a des matchs** ou que **le tournoi a commencé** (`maintenant ≥ startsAt`, horloge du serveur, borne exacte), toute modification est refusée avec 409 `roster_locked`. Cela couvre le nom, les rôles, les ajouts, les départs, les retraits, le transfert, la dissolution, la création et la révocation de liens, la création d'une équipe, et l'annulation de l'inscription d'une équipe par `DELETE …/registrations/me` (qui la dissoudrait). Le message renvoie aux **remplacements en cours de tournoi (#45)**. Les liens répondent 410 `roster_locked`.
 
+La réponse 409 `roster_locked` porte aussi un champ `hint` (`{ action: "swap", method: "POST", path: "/teams/{id}/members/swap" }`) : le message ne change pas.
+
+### Échange titulaire / remplaçant (#45)
+
+`POST /teams/:id/members/swap` `{ starterUserId, substituteUserId }`, par le **capitaine** ou un **administrateur** : le titulaire devient remplaçant et inversement. Seul changement permis **après** le verrou (aussi permis avant), puisque les effectifs ne bougent pas. Refus : 400 si les rôles ne correspondent pas, 404 si un des deux n'est pas membre, 409 `match_in_progress` si l'équipe joue un match en cours ou en litige, 409 `tournament_finished` si toutes les phases sont terminées. Journal : `team.members.swapped` (identifiants et rôles seulement).
+
 ## Vie privée : qui voit quoi
 
 | Donnée                                       | Qui la voit                                                                         |

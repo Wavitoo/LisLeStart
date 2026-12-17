@@ -33,17 +33,31 @@ function winnersRoundCount(format: StageFormatName, resolution: StageResolution)
   return k;
 }
 
-/** Issue du match pour le barème : résolue seulement s'il est terminé avec un résultat appliqué. */
+/**
+ * Issue du match pour le barème : résolue seulement s'il est terminé avec un résultat appliqué.
+ * Match décidé sans jeu (#45, statut `forfeit`) : forfait saisi ou victoire d'office, le
+ * vainqueur est crédité sans bonus de score exact ; double forfait : annulé (points null).
+ */
 function matchResult(
   match: StoredMatch,
   resolution: StageResolution,
 ): { result: PredictionMatchResult; participants: [string, string] | null } {
   const event = resolution.applied.get(match.id);
   const [a, b] = match.slots.map((s) => s.participantId);
+  if (match.status === "forfeit" && a && b) {
+    const engine = resolution.resolved.matches.get(matchKey(match));
+    const winnerId = event ? event.payload.winnerId : (engine?.winnerId ?? null);
+    const decided = event ? event.payload.outcome === "forfeit" : engine?.outcome === "walkover";
+    return {
+      result: decided && winnerId ? { status: "walkover", winnerId } : { status: "cancelled" },
+      participants: [a, b],
+    };
+  }
   if (match.status !== "done" || !event || !a || !b || match.slots.some((s) => s.isBye)) {
     return { result: { status: "pending" }, participants: null };
   }
   const { winnerId, gamesWon } = event.payload;
+  if (winnerId === null) return { result: { status: "cancelled" }, participants: [a, b] };
   return {
     result: { status: "resolved", winnerId, gamesWon: [gamesWon[0], gamesWon[1]] },
     participants: [a, b],

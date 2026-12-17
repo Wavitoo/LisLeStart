@@ -18,6 +18,7 @@ import {
   type IncompleteTeam,
   type StoredMatchPrediction,
   type StoredResultEvent,
+  type StoredTeamEvent,
 } from "../src/matches/matches.repository";
 import type { MemoryPrisma } from "./support";
 
@@ -72,6 +73,8 @@ export interface Mutable {
   bracketPredictions?: MemoryBracketPrediction[];
   /** Mode de pronostic changé par une transaction, par étape (#53). */
   modes?: Record<string, PredictionMode>;
+  /** Événements d'équipe (#45), par tournoi ; absent tant qu'aucun n'est écrit. */
+  teamEvents?: (StoredTeamEvent & { tournamentId: string })[];
 }
 
 /** Pronostics d'arbre d'un état, créés à la première écriture. */
@@ -196,6 +199,8 @@ export class MemoryMatchesRepository extends MatchesRepository {
       tournament: { ...tournament },
       matches,
       events: chronological(state.events.filter((e) => ids.has(e.matchId))),
+      // Comme le dépôt Prisma : présent seulement si le tournoi a des événements d'équipe (#45)
+      ...teamEventsOf(state, stage.tournamentId),
     });
   }
 
@@ -297,8 +302,15 @@ export class MemoryMatchesRepository extends MatchesRepository {
   }
 }
 
+function teamEventsOf(state: Mutable, tournamentId: string): { teamEvents?: StoredTeamEvent[] } {
+  const rows = (state.teamEvents ?? [])
+    .filter((e) => e.tournamentId === tournamentId)
+    .map(({ tournamentId: _t, ...e }) => e);
+  return rows.length > 0 ? { teamEvents: chronological(rows) } : {};
+}
+
 /** Ordre de PostgreSQL dans le dépôt Prisma : date puis identifiant. */
-function chronological(events: MemoryResultEvent[]): MemoryResultEvent[] {
+function chronological<E extends { id: string; createdAt: Date }>(events: E[]): E[] {
   return [...events].sort(
     (a, b) =>
       a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),

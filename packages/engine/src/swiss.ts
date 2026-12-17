@@ -1,4 +1,5 @@
 import type { Participant } from "@lislestart/shared";
+import type { DisqualificationPolicy } from "./sanctions.js";
 
 /**
  * Ronde suisse sans rematch, avec départage Buchholz (voir docs/tournament-formats.md).
@@ -21,6 +22,25 @@ export interface SwissOptions {
   rounds?: number;
   /** Barème ; par défaut 3 / 1 / 0, exempt = victoire. */
   points?: Partial<SwissScoring>;
+  /** Équipes disqualifiées en cours de route (#45) ; aucune par défaut. */
+  withdrawals?: readonly SwissWithdrawal[];
+}
+
+/**
+ * Disqualification d'un participant (#45). À partir de la ronde `fromRound`, il n'est plus
+ * apparié (nombre impair : un exempt, règle habituelle) ; il reste dans l'historique des
+ * rencontres, donc aucune revanche n'est possible. Ses matchs déjà appariés mais sans résultat
+ * sont gagnés d'office par l'adversaire (sauf ANNULER). Politique :
+ * - `keep` (CONSERVER) : ses résultats restent ; son score est figé (une victoire d'office ne lui
+ *   rapporte rien) et compte dans le Buchholz de ses adversaires ;
+ * - `void` (ANNULER) : tous ses matchs (et son exempt) sont ignorés : aucun point pour personne,
+ *   et il ne compte pas comme adversaire dans le Buchholz.
+ */
+export interface SwissWithdrawal {
+  participantId: string;
+  /** Première ronde sans lui (≥ 1). */
+  fromRound: number;
+  policy: DisqualificationPolicy;
 }
 
 /** Réglages complets, après application des valeurs par défaut. */
@@ -49,6 +69,12 @@ export interface SwissResult {
   round: number;
   number: number;
   slots: [SwissResultSlot, SwissResultSlot];
+  /**
+   * Forfait (#45) : défaite de `forfeitingId`, victoire de l'autre, sans manche comptée ; double
+   * forfait : une défaite pour chacun. Absent pour un match joué.
+   */
+  outcome?: "forfeit" | "double_forfeit";
+  forfeitingId?: string;
 }
 
 /** Tour généré par `generateRound`. */
@@ -79,6 +105,8 @@ export interface SwissStanding {
   /** Somme des points finaux des adversaires rencontrés (l'exempt n'est pas un adversaire). */
   buchholz: number;
   hadBye: boolean;
+  /** Disqualifié (#45) : classé après tous les autres. Absent sinon. */
+  disqualified?: true;
   /**
    * Toujours faux : la tête de série, dernier critère, est unique et sépare toujours deux
    * participants. Le champ est gardé pour le contrat du classement.
@@ -173,6 +201,11 @@ interface PlayedMatch {
   b: string;
   scoreA: number;
   scoreB: number;
+  /** Forfait, double forfait, ou victoire d'office contre un disqualifié (#45). */
+  outcome?: "forfeit" | "double_forfeit" | "walkover";
+  forfeitingId?: string;
+  /** Match d'un disqualifié en ANNULER : gardé pour l'interdiction des revanches seulement. */
+  voided?: true;
 }
 
 /** Historique validé : rencontres, exempts et matchs joués. */
@@ -182,7 +215,43 @@ interface History {
   played: PlayedMatch[];
   /** Vrai si un match d'un tour n'a pas encore de résultat. */
   incomplete: { round: number; number: number } | null;
+  /** Disqualifiés (#45), par identifiant. */
+  withdrawn: Map<string, SwissWithdrawal>;
 }
+
+/** Valide les retraits (#45) et les indexe par participant. */
+function readWithdrawals(
+  byId: ReadonlyMap<string, Participant>,
+  withdrawals: readonly SwissWithdrawal[] = [],
+): Map<string, SwissWithdrawal> {
+  const out = new Map<string, SwissWithdrawal>();
+  for (const w of withdrawals) {
+    if (!byId.has(w.participantId)) {
+      throw new Error(`Disqualification d'un participant inconnu : « ${w.participantId} ».`);
+    }
+    if (out.has(w.participantId)) {
+      throw new Error(`« ${w.participantId} » est disqualifié deux fois.`);
+    }
+    if (!Number.isInteger(w.fromRound) || w.fromRound < 1) {
+      throw new RangeError(
+        `Ronde de disqualification invalide pour « ${w.participantId} » : ${w.fromRound}.`,
+      );
+    }
+    if (w.policy !== "keep" && w.policy !== "void") {
+      throw new Error(`Politique de disqualification inconnue : ${String(w.policy)}.`);
+    }
+    out.set(w.participantId, { ...w });
+  }
+  return out;
+}
+
+/** Participants appariés à la ronde `round` : sans les disqualifiés de cette ronde. */
+const activeAt = (
+  ids: Iterable<string>,
+  withdrawn: ReadonlyMap<string, SwissWithdrawal>,
+  round: number,
+): Set<string> =>
+  new Set([...ids].filter((id) => (withdrawn.get(id)?.fromRound ?? Infinity) > round));
 
 function checkScore(score: number, round: number, number: number): void {
   if (!Number.isInteger(score) || score < 0) {
@@ -198,6 +267,7 @@ function readHistory(
   byId: ReadonlyMap<string, Participant>,
   rounds: readonly SwissPlayedRound[],
   options: ResolvedSwissOptions,
+  withdrawn: ReadonlyMap<string, SwissWithdrawal> = new Map(),
 ): History {
   if (rounds.length > options.rounds) {
     throw new RangeError(
@@ -208,7 +278,6 @@ function readHistory(
   const byes: string[] = [];
   const played: PlayedMatch[] = [];
   let incomplete: History["incomplete"] = null;
-  const odd = byId.size % 2 === 1;
 
   rounds.forEach((r, index) => {
     const expectedRound = index + 1;
@@ -218,9 +287,16 @@ function readHistory(
       );
     }
     const seen = new Set<string>();
+    const active = activeAt(byId.keys(), withdrawn, r.round);
+    const odd = active.size % 2 === 1;
     const use = (id: string): void => {
       if (!byId.has(id)) {
         throw new Error(`Participant inconnu « ${id} » au tour ${r.round}.`);
+      }
+      if (!active.has(id)) {
+        throw new Error(
+          `« ${id} » est disqualifié depuis le tour ${withdrawn.get(id)!.fromRound} : il ne peut plus être apparié (tour ${r.round}).`,
+        );
       }
       if (seen.has(id)) {
         throw new Error(`Le participant « ${id} » apparaît deux fois au tour ${r.round}.`);
@@ -265,7 +341,7 @@ function readHistory(
       }
       byes.push(r.bye);
     }
-    if (seen.size !== byId.size) {
+    if (seen.size !== active.size) {
       throw new Error(
         `Au tour ${r.round}, chaque participant doit jouer un match ou être exempté.`,
       );
@@ -304,19 +380,59 @@ function readHistory(
           `Le résultat du match ${result.number} du tour ${r.round} ne correspond pas à ses participants (« ${a} » contre « ${b} »).`,
         );
       }
-      played.push({ a, b, scoreA, scoreB });
-    }
-    if (incomplete === null) {
-      for (const number of [...pairings.keys()].sort((x, y) => x - y)) {
-        if (!resulted.has(number)) {
-          incomplete = { round: r.round, number };
-          break;
-        }
+      const { outcome, forfeitingId } = result;
+      if (outcome !== undefined && outcome !== "forfeit" && outcome !== "double_forfeit") {
+        throw new Error(
+          `Nature de résultat inconnue pour le match ${result.number} du tour ${r.round}.`,
+        );
       }
+      if (outcome === "forfeit" && forfeitingId !== a && forfeitingId !== b) {
+        throw new Error(
+          `Forfait du match ${result.number} du tour ${r.round} : l'équipe forfait doit être l'une des deux.`,
+        );
+      }
+      played.push({
+        a,
+        b,
+        scoreA,
+        scoreB,
+        ...(outcome ? { outcome } : {}),
+        ...(outcome === "forfeit" ? { forfeitingId: forfeitingId! } : {}),
+        ...(withdrawn.get(a)?.policy === "void" || withdrawn.get(b)?.policy === "void"
+          ? { voided: true as const }
+          : {}),
+      });
+    }
+    // Matchs sans résultat d'un disqualifié : gagnés d'office (CONSERVER) ou annulés (ANNULER)
+    const pending: number[] = [];
+    for (const number of [...pairings.keys()].sort((x, y) => x - y)) {
+      if (resulted.has(number)) continue;
+      const [a, b] = pairings.get(number)!.slots;
+      const outA = withdrawn.get(a);
+      const outB = withdrawn.get(b);
+      if (!outA && !outB) {
+        pending.push(number);
+        continue;
+      }
+      if (outA?.policy === "void" || outB?.policy === "void" || (outA && outB)) {
+        played.push({ a, b, scoreA: 0, scoreB: 0, voided: true });
+        continue;
+      }
+      played.push({
+        a,
+        b,
+        scoreA: 0,
+        scoreB: 0,
+        outcome: "walkover",
+        forfeitingId: outA ? a : b,
+      });
+    }
+    if (incomplete === null && pending.length > 0) {
+      incomplete = { round: r.round, number: pending[0]! };
     }
   });
 
-  return { met, byes, played, incomplete };
+  return { met, byes, played, incomplete, withdrawn: new Map(withdrawn) };
 }
 
 interface Tally {
@@ -350,6 +466,7 @@ function tally(
   }
   const get = (id: string): Tally => tallies.get(id)!;
   for (const id of history.byes) {
+    if (history.withdrawn.get(id)?.policy === "void") continue;
     const t = get(id);
     t.points += scoring.bye;
     t.wins += 1;
@@ -370,9 +487,31 @@ function tally(
       t.points += scoring.draw;
     }
   };
+  const decide = (t: Tally, won: boolean, opponent: string | null): void => {
+    if (opponent !== null) t.opponents.push(opponent);
+    if (won) {
+      t.wins += 1;
+      t.points += scoring.win;
+    } else {
+      t.losses += 1;
+      t.points += scoring.loss;
+    }
+  };
   for (const m of history.played) {
-    record(get(m.a), m.scoreA, m.scoreB, m.b);
-    record(get(m.b), m.scoreB, m.scoreA, m.a);
+    if (m.voided) continue;
+    if (m.outcome === "walkover") {
+      // Victoire d'office contre un disqualifié : son score reste figé, ce n'est pas un adversaire
+      decide(get(m.forfeitingId === m.a ? m.b : m.a), true, null);
+    } else if (m.outcome === "forfeit") {
+      decide(get(m.a), m.forfeitingId !== m.a, m.b);
+      decide(get(m.b), m.forfeitingId !== m.b, m.a);
+    } else if (m.outcome === "double_forfeit") {
+      decide(get(m.a), false, m.b);
+      decide(get(m.b), false, m.a);
+    } else {
+      record(get(m.a), m.scoreA, m.scoreB, m.b);
+      record(get(m.b), m.scoreB, m.scoreA, m.a);
+    }
   }
   return tallies;
 }
@@ -388,7 +527,12 @@ export function computeSwissStandings(
 ): SwissStanding[] {
   const byId = validateParticipants(participants);
   const resolved = resolveSwissOptions(participants.length, options);
-  const tallies = tally(participants, readHistory(byId, rounds, resolved), resolved.points);
+  const withdrawn = readWithdrawals(byId, options.withdrawals);
+  const tallies = tally(
+    participants,
+    readHistory(byId, rounds, resolved, withdrawn),
+    resolved.points,
+  );
   const rank = seedRanks(participants);
 
   const rows = participants.map((participant) => {
@@ -405,11 +549,14 @@ export function computeSwissStandings(
       gameDifference: t.gamesFor - t.gamesAgainst,
       buchholz,
       hadBye: t.hadBye,
+      ...(withdrawn.has(participant.id) ? { disqualified: true as const } : {}),
       exAequo: false,
     };
   });
+  // Disqualifiés après tous les autres (#45), puis l'ordre habituel
   rows.sort(
     (x, y) =>
+      Number(withdrawn.has(x.participant.id)) - Number(withdrawn.has(y.participant.id)) ||
       y.points - x.points ||
       y.buchholz - x.buchholz ||
       y.gameDifference - x.gameDifference ||
@@ -429,7 +576,8 @@ export function generateRound(
 ): SwissRound {
   const byId = validateParticipants(participants);
   const resolved = resolveSwissOptions(participants.length, options);
-  const history = readHistory(byId, previousRounds, resolved);
+  const withdrawn = readWithdrawals(byId, options.withdrawals);
+  const history = readHistory(byId, previousRounds, resolved, withdrawn);
   const round = previousRounds.length + 1;
 
   if (history.incomplete !== null) {
@@ -445,10 +593,13 @@ export function generateRound(
   // Classement de travail : points décroissants, puis tête de série.
   const tallies = tally(participants, history, resolved.points);
   const rank = seedRanks(participants);
-  const ranked = [...participants].sort(
-    (x, y) =>
-      tallies.get(y.id)!.points - tallies.get(x.id)!.points || rank.get(x.id)! - rank.get(y.id)!,
-  );
+  const active = activeAt(byId.keys(), withdrawn, round);
+  const ranked = participants
+    .filter((p) => active.has(p.id))
+    .sort(
+      (x, y) =>
+        tallies.get(y.id)!.points - tallies.get(x.id)!.points || rank.get(x.id)! - rank.get(y.id)!,
+    );
   const points = ranked.map((p) => tallies.get(p.id)!.points);
   const canMeet = (i: number, j: number): boolean =>
     !history.met.has(pairKey(ranked[i]!.id, ranked[j]!.id));

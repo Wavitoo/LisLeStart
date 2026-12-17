@@ -68,6 +68,49 @@ export interface MatchView extends Omit<StoredMatch, "games">, AttributionFields
   state: EngineState;
   winnerId: string | null;
   games: StoredGame[];
+  /**
+   * Champs de #45, présents seulement quand ils s'appliquent (réponse inchangée sinon) :
+   * - `outcome` : forfait, double forfait ou victoire d'office (`walkover`) ;
+   * - `forfeitingTeamId` : équipe forfait ou disqualifiée qui perd d'office (null : double) ;
+   * - `disqualifiedTeamIds` : équipes du match disqualifiées ;
+   * - `lateness` : retards signalés (informatifs, sans effet sur le résultat).
+   */
+  outcome?: "forfeit" | "double_forfeit" | "walkover";
+  forfeitingTeamId?: string | null;
+  disqualifiedTeamIds?: string[];
+  lateness?: LateMarkerView[];
+}
+
+/** Retard signalé sur un match (#45) : horodatage du serveur, jamais de pseudo. */
+export interface LateMarkerView {
+  eventId: string;
+  teamId: string;
+  reportedAt: Date;
+  expectedDelayMinutes: number | null;
+  note: string | null;
+}
+
+/** Retards signalés sur un match, depuis les événements d'équipe de l'étape (#45). */
+export function latenessOf(stage: StageSnapshot, matchId: string): LateMarkerView[] {
+  return (stage.teamEvents ?? [])
+    .filter((e) => e.type === "LATE" && e.matchId === matchId)
+    .map((e) => {
+      const p = (e.payload ?? {}) as { note?: unknown; expectedDelayMinutes?: unknown };
+      return {
+        eventId: e.id,
+        teamId: e.teamId,
+        reportedAt: e.createdAt,
+        expectedDelayMinutes:
+          typeof p.expectedDelayMinutes === "number" ? p.expectedDelayMinutes : null,
+        note: typeof p.note === "string" ? p.note : null,
+      };
+    });
+}
+
+/** Ajoute les retards d'un match à sa vue, seulement s'il y en a. */
+export function withLateness(view: MatchView, stage: StageSnapshot): MatchView {
+  const lateness = latenessOf(stage, view.id);
+  return lateness.length > 0 ? { ...view, lateness } : view;
 }
 
 export interface StageMatchesView extends AttributionFields {
@@ -83,6 +126,8 @@ export interface StageMatchesView extends AttributionFields {
   qualification?: StageQualificationSettings | null;
   seedingMode?: StageSeedingMode;
   championId: string | null;
+  /** Équipes disqualifiées de la phase (#45) ; absent s'il n'y en a aucune. */
+  disqualifiedTeamIds?: string[];
   matches: MatchView[];
 }
 
@@ -137,17 +182,30 @@ function assertEditable(stage: StageSnapshot): EliminationFormat {
 const modeField = (stage: StageSnapshot) =>
   stage.predictionMode ? { predictionMode: stage.predictionMode } : {};
 
-function toView(
+export function toView(
   { sourceRemovedAt: _removed, ...match }: StoredMatch,
   resolved: ResolvedStage,
 ): MatchView {
   const engine = resolved.matches.get(matchKey(match));
+  const ids = match.slots.flatMap((s) => (s.participantId ? [s.participantId] : []));
+  const disqualified = ids.filter((id) => resolved.disqualified?.has(id));
+  const outcome = engine?.state === "done" ? engine.outcome : undefined;
   return {
     ...match,
     bracket: engine?.bracket ?? null,
     bracketRound: engine?.bracketRound ?? match.round,
     state: engine?.state ?? "pending",
     winnerId: engine?.winnerId ?? null,
+    ...(outcome
+      ? {
+          outcome,
+          forfeitingTeamId:
+            outcome === "double_forfeit"
+              ? null
+              : (ids.find((id) => id !== engine?.winnerId) ?? null),
+        }
+      : {}),
+    ...(disqualified.length > 0 ? { disqualifiedTeamIds: disqualified } : {}),
   };
 }
 
@@ -217,7 +275,7 @@ export class MatchesService {
         winnerId: null,
       };
     }
-    return toView(match, resolveSnapshot(stage, stage.format));
+    return withLateness(toView(match, resolveSnapshot(stage, stage.format)), stage);
   }
 
   async matchEvents(matchId: string): Promise<ResultEventView[]> {
@@ -401,8 +459,10 @@ export class MatchesService {
         throw conflict("Ce match est en litige : l'administrateur doit d'abord le trancher.");
       }
       const [slotA, slotB] = engine.slots;
+      // Un forfait saisi (#45) se corrige aussi ; une victoire d'office (disqualification), non :
+      // elle n'a pas de résultat appliqué (`previous`), on réintègre l'équipe à la place.
       if (
-        match.status !== "done" ||
+        (match.status !== "done" && match.status !== "forfeit") ||
         engine.state !== "done" ||
         !previous ||
         !slotA?.participantId ||
@@ -444,7 +504,7 @@ export class MatchesService {
             `Cette correction invalide ${impacts.length} résultat(s) en aval. Renvoie la ` +
             "requête avec confirmInvalidation: true pour les remettre à zéro.",
           impacts,
-          changed: planStage(stage.matches, simulated).map((u) => u.match.id),
+          changed: planStage(stage.matches, simulated, stage.settings).map((u) => u.match.id),
         });
       }
 
@@ -625,7 +685,9 @@ export class MatchesService {
       format,
       ...qualificationFields(stage.settings),
       championId: resolved.championId,
-      matches: stage.matches.map((m) => toView(m, resolved)),
+      // Disqualifiés de la phase (#45) : présent seulement s'il y en a
+      ...(resolved.disqualified ? { disqualifiedTeamIds: [...resolved.disqualified].sort() } : {}),
+      matches: stage.matches.map((m) => withLateness(toView(m, resolved), stage)),
     };
   }
 

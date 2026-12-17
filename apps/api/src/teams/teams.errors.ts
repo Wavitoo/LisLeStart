@@ -30,7 +30,9 @@ export type TeamConflictCode =
   | "new_captain_rejected"
   | "no_free_slot"
   | "uses_above_free_slots"
-  | "invitation_limit";
+  | "invitation_limit"
+  | "match_in_progress"
+  | "tournament_finished";
 
 export type InvitationGoneCode =
   | "invitation_expired"
@@ -68,7 +70,33 @@ export const ROSTER_LOCKED_MESSAGE =
   "La composition de l'équipe est verrouillée : la première phase est générée ou le tournoi a " +
   "commencé. Pour un remplacement en cours de tournoi, adresse-toi à l'organisation (issue #45).";
 
-export const rosterLocked = () => teamConflict("roster_locked", ROSTER_LOCKED_MESSAGE);
+/**
+ * Composition verrouillée. `hint` (#45) indique la seule voie ouverte : l'échange titulaire /
+ * remplaçant. Le message, lui, ne change pas.
+ */
+export const rosterLocked = () =>
+  teamConflict("roster_locked", ROSTER_LOCKED_MESSAGE, {
+    hint: {
+      action: "swap",
+      method: "POST",
+      path: "/teams/{id}/members/swap",
+      message:
+        "Un titulaire peut encore être échangé avec un remplaçant de l'équipe (capitaine ou " +
+        "administrateur), hors match en cours.",
+    },
+  });
+
+export const matchInProgress = () =>
+  teamConflict(
+    "match_in_progress",
+    "L'équipe joue un match en cours ou en litige : fais l'échange après ce match.",
+  );
+
+export const tournamentFinished = () =>
+  teamConflict(
+    "tournament_finished",
+    "Toutes les phases du tournoi sont terminées : plus aucun échange n'est possible.",
+  );
 
 export const soloTournament = (tournamentId: string) =>
   teamConflict(

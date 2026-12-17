@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { ResultEventType, StatDefinitionInput } from "@lislestart/engine";
+import type { ResultEventType, StatDefinitionInput, TeamEventType } from "@lislestart/engine";
 import type { BracketPickInput, BracketPickPoints, PredictionMode } from "@lislestart/shared";
 import { Prisma, type MatchStatus as DbMatchStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -34,6 +34,14 @@ export interface StoredSlot {
   /** Manches gagnées ; null tant que le match n'est pas joué. */
   score: number | null;
 }
+
+/**
+ * Emplacement décidé vide (#45) : le match source s'est terminé sans vainqueur (double forfait) ;
+ * l'adversaire gagne d'office. Gardé dans le JSON de `Match.slots` (clé `isVoid: true`, absente
+ * sinon) mais hors de `StoredSlot`, dont le jeu de clés est le contrat commun avec l'import.
+ */
+export const isVoidSlot = (slot: StoredSlot | Omit<StoredSlot, "score">): boolean =>
+  (slot as { isVoid?: unknown }).isVoid === true;
 
 /** Une manche (`MatchGame`) : `result` = scores et vainqueur, `stats` = clé → valeur. */
 export interface StoredGame {
@@ -88,6 +96,24 @@ export interface StageSnapshot {
   matches: StoredMatch[];
   /** Tous les `ResultEvent` de l'étape, dans l'ordre chronologique : l'historique (ADR 0005). */
   events: StoredResultEvent[];
+  /**
+   * Événements d'équipe du tournoi (#45 : disqualifications, réintégrations, retards), dans
+   * l'ordre chronologique. Absent quand il n'y en a aucun : la forme ne change pas sinon.
+   */
+  teamEvents?: StoredTeamEvent[];
+}
+
+/** Une ligne `CompetitionEvent` (#45) ; le payload est du JSON, vérifié par le moteur. */
+export interface StoredTeamEvent {
+  id: string;
+  type: TeamEventType;
+  teamId: string;
+  /** null : portée tournoi. */
+  stageId: string | null;
+  matchId: string | null;
+  actorId: string | null;
+  createdAt: Date;
+  payload: unknown;
 }
 
 export type ResultSourceName = "INTERNAL" | "FILE_IMPORT" | "STARTGG";
@@ -257,7 +283,9 @@ export function toStoredSlots(value: unknown): StoredSlot[] {
       from: toRef(s.from),
       fromResult: s.fromResult === "winner" || s.fromResult === "loser" ? s.fromResult : null,
       score: typeof s.score === "number" ? s.score : null,
-    };
+      // Emplacement décidé vide (#45) : relu pour que le recalcul reste idempotent
+      ...(s.isVoid === true ? { isVoid: true } : {}),
+    } as StoredSlot;
   });
 }
 
@@ -335,6 +363,11 @@ async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null>
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: eventSelect,
   });
+  const teamEvents = await db.competitionEvent.findMany({
+    where: { tournamentId: stage.tournament.id },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: teamEventSelect,
+  });
   return {
     id: stage.id,
     order: stage.order,
@@ -352,8 +385,22 @@ async function loadStage(db: Db, stageId: string): Promise<StageSnapshot | null>
     },
     matches: stage.matches.map(toStoredMatch),
     events: events.map((e) => ({ ...e, payload: e.payload as unknown })),
+    ...(teamEvents.length > 0
+      ? { teamEvents: teamEvents.map((e) => ({ ...e, payload: e.payload as unknown })) }
+      : {}),
   };
 }
+
+const teamEventSelect = {
+  id: true,
+  type: true,
+  teamId: true,
+  stageId: true,
+  matchId: true,
+  actorId: true,
+  createdAt: true,
+  payload: true,
+} as const satisfies Prisma.CompetitionEventSelect;
 
 const eventSelect = {
   id: true,

@@ -2,9 +2,11 @@ import type { BracketSide, Participant } from "@lislestart/shared";
 import {
   BracketError,
   buildBracket,
+  type EliminationOptions,
+  type EliminationOutcomeKind,
+  type EliminationResultInput,
   type EliminationSlot,
   type MatchRef,
-  type MatchResult,
   type MatchState,
 } from "./single-elimination.js";
 
@@ -75,6 +77,8 @@ export interface DoubleEliminationResolvedMatch extends DoubleEliminationMatch {
   winnerId: string | null;
   /** Perdant d'un match joué ; null sinon (exempt compris). */
   loserId: string | null;
+  /** Décision sans jeu (#45) ; absent pour un match joué, un exempt ou un match à venir. */
+  outcome?: EliminationOutcomeKind;
 }
 
 export interface DoubleEliminationStanding {
@@ -83,12 +87,14 @@ export interface DoubleEliminationStanding {
   losses: number;
   /** Plus aucun match à jouer : 2 défaites, ou tournoi terminé sans être champion. */
   eliminated: boolean;
+  /** Disqualifié (#45) : éliminé des deux arbres. Absent sinon. */
+  disqualified?: true;
 }
 
 /** Résultat bien formé mais inapplicable dans l'état actuel de l'arbre (après une correction). */
 export interface DoubleEliminationInvalidatedResult {
-  result: MatchResult;
-  code: "slot_empty" | "winner_not_in_match" | "reset_not_needed";
+  result: EliminationResultInput;
+  code: "slot_empty" | "winner_not_in_match" | "reset_not_needed" | "decided_by_walkover";
   message: string;
 }
 
@@ -126,9 +132,10 @@ const emptySlot = (
 
 const pick = (
   slot: DoubleEliminationSlot,
-): Pick<DoubleEliminationSlot, "participantId" | "seed"> => ({
+): Pick<DoubleEliminationSlot, "participantId" | "seed" | "isVoid"> => ({
   participantId: slot.participantId,
   seed: slot.seed,
+  ...(slot.isVoid ? { isVoid: true as const } : {}),
 });
 
 const byeSlot = (): DoubleEliminationSlot => ({ ...emptySlot(null, null), isBye: true });
@@ -300,12 +307,14 @@ export function buildDoubleBracket(
  */
 export function applyDoubleResults(
   bracket: DoubleEliminationBracket,
-  results: readonly MatchResult[],
+  results: readonly EliminationResultInput[],
+  options: EliminationOptions = {},
 ): DoubleEliminationState {
   const structure = new Map(bracket.matches.map((m) => [key(m), m]));
   const seedOf = new Map(bracket.seeds.map((s) => [s.participantId, s.seed]));
+  const disqualified = options.disqualified ?? new Set<string>();
 
-  const resultByKey = new Map<string, MatchResult>();
+  const resultByKey = new Map<string, EliminationResultInput>();
   for (const result of results) {
     const k = key(result.match);
     const match = structure.get(k);
@@ -327,7 +336,7 @@ export function applyDoubleResults(
         `Résultat refusé : ${label(match)} a reçu deux résultats ; n'en garder qu'un (le plus récent).`,
       );
     }
-    if (!seedOf.has(result.winnerId)) {
+    if (result.outcome !== "double_forfeit" && !seedOf.has(result.winnerId)) {
       throw new BracketError(
         "unknown_winner",
         `Résultat refusé : « ${result.winnerId} » ne participe pas à ce tournoi.`,
@@ -347,15 +356,48 @@ export function applyDoubleResults(
   const losses = new Map(bracket.seeds.map((s) => [s.participantId, 0]));
   const invalidated: DoubleEliminationInvalidatedResult[] = [];
 
-  const place = (target: DoubleEliminationTarget | null, participantId: string): void => {
+  /**
+   * Place un participant à la sortie d'un match ; null : emplacement décidé vide (#45). Un
+   * disqualifié qui perd descend comme les autres : ses matchs déjà joués chez les perdants
+   * restent (CONSERVER), et son premier match non joué y est gagné d'office par l'adversaire,
+   * ce qui l'élimine aussi de l'arbre des perdants.
+   */
+  const place = (target: DoubleEliminationTarget | null, participantId: string | null): void => {
     if (!target) return;
     const match = resolvedByKey.get(key(target))!;
-    match.slots[target.slot] = {
-      ...match.slots[target.slot],
-      participantId,
-      seed: seedOf.get(participantId) ?? null,
-    };
+    const slot = match.slots[target.slot];
+    match.slots[target.slot] =
+      participantId === null
+        ? { ...slot, participantId: null, seed: null, isVoid: true }
+        : { ...slot, participantId, seed: seedOf.get(participantId) ?? null };
   };
+
+  /** Fin d'un match : vainqueur et perdant placés, défaite comptée. */
+  const finish = (
+    match: DoubleEliminationResolvedMatch,
+    winnerId: string | null,
+    loserId: string | null,
+    outcome: EliminationOutcomeKind | undefined,
+  ): void => {
+    match.state = "done";
+    match.winnerId = winnerId;
+    match.loserId = loserId;
+    if (outcome) match.outcome = outcome;
+    if (loserId !== null) losses.set(loserId, (losses.get(loserId) ?? 0) + 1);
+    place(match.winnerNext, winnerId);
+    place(match.loserNext, loserId);
+  };
+
+  /** Mieux classé des deux (plus petit seed) : il avance sur un double forfait. */
+  const better = (x: string, y: string): [string, string] =>
+    (seedOf.get(x) ?? Infinity) <= (seedOf.get(y) ?? Infinity) ? [x, y] : [y, x];
+
+  const slotEmpty = (match: DoubleEliminationResolvedMatch, result: EliminationResultInput) =>
+    invalidated.push({
+      result,
+      code: "slot_empty",
+      message: `Résultat ignoré : ${label(match)} attend encore un participant.`,
+    });
 
   // Tri par tour = ordre topologique : un match n'alimente que des tours plus élevés.
   for (const match of resolved) {
@@ -388,19 +430,46 @@ export function applyDoubleResults(
     }
 
     const [a, b] = match.slots;
-    if (a.participantId === null || b.participantId === null) {
-      match.state = "pending";
+
+    // Emplacement vide décidé (#45) : l'adversaire gagne d'office dès qu'il est connu
+    if (a.isVoid || b.isVoid) {
+      const present = a.isVoid ? b : a;
+      if (!(a.isVoid && b.isVoid) && present.participantId === null) {
+        match.state = "pending";
+        if (result) slotEmpty(match, result);
+        continue;
+      }
+      const winner = a.isVoid && b.isVoid ? null : present.participantId;
+      finish(match, winner, null, winner === null ? "double_forfeit" : "walkover");
       if (result) {
         invalidated.push({
           result,
-          code: "slot_empty",
-          message: `Résultat ignoré : ${label(match)} attend encore un participant.`,
+          code: "decided_by_walkover",
+          message: `Résultat ignoré : ${label(match)} est décidé d'office (adversaire forfait ou disqualifié).`,
         });
       }
       continue;
     }
+
+    if (a.participantId === null || b.participantId === null) {
+      match.state = "pending";
+      if (result) slotEmpty(match, result);
+      continue;
+    }
     if (!result) {
-      match.state = "ready";
+      // Disqualification (CONSERVER) : le match non joué est gagné d'office
+      const outA = disqualified.has(a.participantId);
+      const outB = disqualified.has(b.participantId);
+      if (outA && outB) finish(match, null, null, "double_forfeit");
+      else if (outA) finish(match, b.participantId, a.participantId, "walkover");
+      else if (outB) finish(match, a.participantId, b.participantId, "walkover");
+      else match.state = "ready";
+      continue;
+    }
+    if (result.outcome === "double_forfeit") {
+      // Élimination double : la mieux classée avance, l'autre suit le chemin d'un perdant
+      const [winnerId, loserId] = better(a.participantId, b.participantId);
+      finish(match, winnerId, loserId, "double_forfeit");
       continue;
     }
     if (result.winnerId !== a.participantId && result.winnerId !== b.participantId) {
@@ -413,12 +482,7 @@ export function applyDoubleResults(
       continue;
     }
     const loserId = result.winnerId === a.participantId ? b.participantId : a.participantId;
-    match.state = "done";
-    match.winnerId = result.winnerId;
-    match.loserId = loserId;
-    losses.set(loserId, (losses.get(loserId) ?? 0) + 1);
-    place(match.winnerNext, result.winnerId);
-    place(match.loserNext, loserId);
+    finish(match, result.winnerId, loserId, result.outcome);
   }
 
   const final = resolvedByKey.get(key(bracket.grandFinal))!;
@@ -435,11 +499,13 @@ export function applyDoubleResults(
     championId,
     standings: bracket.seeds.map(({ participantId, seed }) => {
       const count = losses.get(participantId) ?? 0;
+      const out = disqualified.has(participantId);
       return {
         participantId,
         seed,
         losses: count,
-        eliminated: count >= 2 || (championId !== null && participantId !== championId),
+        eliminated: out || count >= 2 || (championId !== null && participantId !== championId),
+        ...(out ? { disqualified: true as const } : {}),
       };
     }),
     invalidated,

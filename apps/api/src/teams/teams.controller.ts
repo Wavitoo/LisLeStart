@@ -26,6 +26,7 @@ import {
   CreateTeamDto,
   MemberRoleDto,
   MyTeamDto,
+  SwapMembersDto,
   TeamConflictDto,
   TeamDto,
   TeamListDto,
@@ -36,10 +37,12 @@ import {
   captainSchema,
   createTeamSchema,
   memberRoleSchema,
+  swapMembersSchema,
   updateTeamSchema,
   type CaptainInput,
   type CreateTeamInput,
   type MemberRoleInput,
+  type SwapMembersInput,
   type UpdateTeamInput,
 } from "./teams.schemas";
 import {
@@ -281,6 +284,39 @@ export class TeamsController {
     @CurrentUser() user: AuthUser,
   ): Promise<TeamView> {
     return this.teams.setRole(id, userId, body.role, user);
+  }
+
+  @Post(":id/members/swap")
+  @HttpCode(200)
+  @Throttle(TEAM_THROTTLE)
+  @teamParam
+  @ApiOperation({
+    summary: "Échange un titulaire et un remplaçant (#45)",
+    description:
+      "Capitaine ou administrateur. Permis avant ET après le verrou de composition (seul " +
+      "changement possible en cours de tournoi) : les effectifs ne changent pas. Refusé si " +
+      "l'équipe joue un match en cours ou en litige, ou si toutes les phases sont terminées. " +
+      "Journal d'audit « team.members.swapped » (identifiants et rôles seulement).",
+  })
+  @ApiBody({ type: SwapMembersDto })
+  @ApiOkResponse({ type: TeamDto })
+  @ApiBadRequestResponse({
+    description: "Corps invalide, titulaire qui n'est pas titulaire, remplaçant qui ne l'est pas.",
+  })
+  @ApiUnauthorizedResponse(unauthorized)
+  @ApiForbiddenResponse(captainOrAdmin)
+  @ApiNotFoundResponse({ description: "Équipe introuvable, ou joueur non membre." })
+  @ApiConflictResponse({
+    type: TeamConflictDto,
+    description: "imported, match_in_progress, tournament_finished.",
+  })
+  @ApiTooManyRequestsResponse(tooMany)
+  swapMembers(
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(swapMembersSchema)) body: SwapMembersInput,
+    @CurrentUser() user: AuthUser,
+  ): Promise<TeamView> {
+    return this.teams.swapMembers(id, body, user);
   }
 
   @Delete(":id/members/:userId")

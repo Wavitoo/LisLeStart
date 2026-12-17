@@ -514,7 +514,12 @@ export type BracketMatchOutcome =
   /** Pas encore joué, ou résultat invalidé par une correction. */
   | { status: "pending" }
   /** Forfait, match supprimé à la source, reset qui n'a pas lieu : ne rapporte rien. */
-  | { status: "void" };
+  | { status: "void" }
+  /**
+   * Match interne gagné par forfait ou d'office (#45) : noté comme un match joué (le choix du
+   * vainqueur est juste, celui de l'autre équipe est faux).
+   */
+  | { status: "walkover"; winnerId: string };
 
 export type BracketPickStatus = "correct" | "wrong" | "pending" | "void";
 
@@ -527,6 +532,11 @@ export interface BracketPickScore {
   /** Valeur d'un choix juste sur ce match ; 0 si le match n'existe plus ou est un exempt. */
   roundPoints: number;
   points: number;
+  /**
+   * Choix d'une équipe disqualifiée (#45) : reste enregistré, mais ne rapporte plus rien sur un
+   * match qu'elle ne joue pas. Absent sinon.
+   */
+  disqualified?: true;
 }
 
 export interface BracketScore {
@@ -555,7 +565,10 @@ export function scoreBracketPrediction(
   picks: readonly BracketPick[],
   outcomes: readonly { match: MatchRef; outcome: BracketMatchOutcome }[],
   settings: PredictionScoringSettings,
+  options: { disqualified?: ReadonlySet<string> } = {},
 ): BracketScore {
+  const flag = (id: string) =>
+    options.disqualified?.has(id) ? { disqualified: true as const } : {};
   const info = structureInfo(tree);
   const structure = new Map<string, { isBye: boolean }>(
     tree.kind === "linked"
@@ -574,7 +587,7 @@ export function scoreBracketPrediction(
     if (seen.has(k)) continue;
     seen.add(k);
     const match = structure.get(k);
-    const base = { match: { ...pick.match }, winnerId: pick.winnerId };
+    const base = { match: { ...pick.match }, winnerId: pick.winnerId, ...flag(pick.winnerId) };
     if (!match || match.isBye) {
       breakdown.push({
         ...base,
@@ -591,7 +604,7 @@ export function scoreBracketPrediction(
     const outcome = outcomeByKey.get(k) ?? { status: "pending" };
     let status: BracketPickStatus;
     let earned = 0;
-    if (outcome.status === "resolved") {
+    if (outcome.status === "resolved" || outcome.status === "walkover") {
       resolved = true;
       status = outcome.winnerId === pick.winnerId ? "correct" : "wrong";
       earned = status === "correct" ? roundPoints : 0;

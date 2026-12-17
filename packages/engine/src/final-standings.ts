@@ -255,3 +255,29 @@ export function rankElimination(outcome: EliminationOutcome): SourceRanking {
   });
   return { groups: [{ id: groupName(0), rows: sortRows(rows) }], complete, provisional: false };
 }
+
+/**
+ * Classement sans les équipes disqualifiées (#45) : leurs lignes sont retirées et les rangs
+ * recalculés (rang = 1 + nombre de lignes strictement devant ; des ex æquo le restent). Utilisé
+ * avant les qualifications (#43) : un disqualifié n'est jamais qualifié, le suivant prend sa
+ * place. Pure, entrée non mutée.
+ */
+export function excludeFromRanking(
+  ranking: SourceRanking,
+  excluded: ReadonlySet<string>,
+): SourceRanking {
+  if (excluded.size === 0) return structuredClone(ranking);
+  return {
+    ...ranking,
+    groups: ranking.groups.map((group) => {
+      const kept = group.rows.filter((r) => !excluded.has(r.participantId));
+      const rows: RankedRow[] = [];
+      let rank = 0;
+      kept.forEach((row, index) => {
+        if (index === 0 || row.rank !== kept[index - 1]!.rank) rank = index + 1;
+        rows.push({ ...row, stats: { ...row.stats }, rank });
+      });
+      return { id: group.id, rows };
+    }),
+  };
+}
