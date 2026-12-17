@@ -12,5 +12,7 @@ import { ForfeitsService } from "./forfeits.service";
   imports: [MatchesModule],
   controllers: [MatchForfeitsController, TeamSanctionsController],
   providers: [ForfeitsService, { provide: ForfeitsRepository, useClass: PrismaForfeitsRepository }],
+  // Décision FORFEIT sur un litige (#44) : même service, même transaction
+  exports: [ForfeitsService, ForfeitsRepository],
 })
 export class ForfeitsModule {}

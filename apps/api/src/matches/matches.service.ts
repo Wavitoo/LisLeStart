@@ -20,7 +20,7 @@ import type {
   StageSeedingMode,
 } from "@lislestart/shared";
 import type { FieldError } from "../app.setup";
-import { AuditService } from "../audit/audit.service";
+import { AuditService, type AuditAction } from "../audit/audit.service";
 import { CheckInGate } from "../check-in/check-in.gate";
 import { ConnectorRegistry } from "../connectors/connector.registry";
 import { qualificationFields } from "../qualification/stage-settings";
@@ -137,6 +137,25 @@ export interface EnterResultView {
   updated: MatchView[];
 }
 
+/** Résultat à enregistrer par `MatchesService.recordResult`. */
+export interface RecordResultInput {
+  stage: StageSnapshot;
+  match: StoredMatch;
+  format: EliminationFormat;
+  /** Occupants des deux emplacements, dans l'ordre du match. */
+  participants: [string, string];
+  games: GameInput[];
+  actorId: string;
+  /** ENTERED : administrateur (#35, décision sur un litige) ; CONFIRMED : double confirmation. */
+  type: "ENTERED" | "CONFIRMED";
+  /** Heure du serveur, lue sous le verrou. */
+  now: Date;
+  /** Références ajoutées au payload et au journal (#44) : déclarations ou litige. */
+  references?: { declarationIds: string[] } | { disputeId: string };
+  /** Action du journal d'audit ; « score.entered » par défaut. */
+  auditAction?: AuditAction;
+}
+
 export interface CorrectResultView {
   match: MatchView;
   /** Matchs réécrits par le recalcul, le match corrigé compris. */
@@ -213,7 +232,7 @@ const resolveSnapshot = (stage: StageSnapshot, format: EliminationFormat) =>
   resolveStageHistory(stage, format).resolved;
 
 /** Résultat validé, prêt à devenir le payload d'un `ResultEvent`. */
-interface ValidatedResult {
+export interface ValidatedResult {
   participants: [string, string];
   winnerId: string;
   gamesWon: [number, number];
@@ -371,65 +390,102 @@ export class MatchesService {
         );
       }
 
-      // 2-3. Statistiques et issue du BO
-      const result = await this.validate(
-        tx,
+      // 2-6. Statistiques et issue du BO, historique, recalcul, journal d'audit (réponse
+      // inchangée : sans l'identifiant de l'événement)
+      const { eventId, ...view } = await this.recordResult(tx, {
         stage,
         match,
-        [slotA.participantId, slotB.participantId],
-        input.games,
-      );
-
-      // 4. Historique des résultats (ADR 0005), daté sous le verrou
-      const now = new Date(); // horloge du serveur
-      const eventId = await tx.createResultEvent({
-        matchId: match.id,
+        format,
+        participants: [slotA.participantId, slotB.participantId],
+        games: input.games,
         actorId: actor.id,
         type: "ENTERED",
-        source: "INTERNAL",
-        createdAt: nextEventDate(stage.events, now),
-        payload: toJson(payloadOf(result)),
+        now: new Date(), // horloge du serveur
       });
-
-      // 5. Recalcul de l'étape depuis l'historique : manches, arbre, statuts
-      const out = await this.recomputer.recompute(
-        tx,
-        stageId,
-        format,
-        { actorId: actor.id, eventId },
-        { matchId: match.id, at: now },
-      );
-      const saved = out.stage.matches.find((m) => m.id === match.id)!;
-
-      // 6. Journal d'audit, dans la même transaction
-      await this.audit.record(
-        {
-          actorId: actor.id,
-          action: "score.entered",
-          target: `match:${match.id}`,
-          before: { status: match.status, slots: toJson(match.slots) },
-          after: {
-            status: "done",
-            slots: toJson(saved.slots),
-            games: toJson(result.games),
-            gamesWon: result.gamesWon,
-            winnerId: result.winnerId,
-            advanced: out.stage.matches
-              .filter((m) => m.id !== match.id && out.changed.has(m.id))
-              .map((m) => ({ matchId: m.id, round: m.round, number: m.number })),
-          },
-        },
-        tx.db,
-      );
-
-      const resolved = out.resolution.resolved;
-      return {
-        match: toView(saved, resolved),
-        updated: out.stage.matches
-          .filter((m) => out.changed.has(m.id))
-          .map((m) => toView(m, resolved)),
-      };
+      void eventId; // interne : la réponse de #35 reste inchangée
+      return view;
     });
+  }
+
+  /**
+   * Enregistre le résultat d'un match prêt : validation (statistiques, issue du BO), événement
+   * ajouté à l'historique, recalcul de l'étape (arbre, points des pronostics) et journal
+   * d'audit. Chemin unique de la saisie par l'administrateur (#35), de la double confirmation
+   * et des décisions sur un litige (#44). À appeler sous le verrou de l'étape (`tx.lockStage`).
+   */
+  async recordResult(
+    tx: MatchesTransaction,
+    input: RecordResultInput,
+  ): Promise<EnterResultView & { eventId: string }> {
+    const { stage, match, format, participants, actorId, now } = input;
+
+    // 2-3. Statistiques et issue du BO
+    const result = await this.validate(tx, stage, match, participants, input.games);
+
+    // 4. Historique des résultats (ADR 0005), daté sous le verrou
+    const eventId = await tx.createResultEvent({
+      matchId: match.id,
+      actorId,
+      type: input.type,
+      source: "INTERNAL",
+      createdAt: nextEventDate(stage.events, now),
+      payload: toJson({ ...payloadOf(result), ...input.references }),
+    });
+
+    // 5. Recalcul de l'étape depuis l'historique : manches, arbre, statuts
+    const out = await this.recomputer.recompute(
+      tx,
+      stage.id,
+      format,
+      { actorId, eventId },
+      { matchId: match.id, at: now },
+    );
+    const saved = out.stage.matches.find((m) => m.id === match.id)!;
+
+    // 6. Journal d'audit, dans la même transaction
+    await this.audit.record(
+      {
+        actorId,
+        action: input.auditAction ?? "score.entered",
+        target: `match:${match.id}`,
+        before: { status: match.status, slots: toJson(match.slots) },
+        after: {
+          status: "done",
+          slots: toJson(saved.slots),
+          games: toJson(result.games),
+          gamesWon: result.gamesWon,
+          winnerId: result.winnerId,
+          advanced: out.stage.matches
+            .filter((m) => m.id !== match.id && out.changed.has(m.id))
+            .map((m) => ({ matchId: m.id, round: m.round, number: m.number })),
+          ...(input.references ? { eventId, ...input.references } : {}),
+        },
+      },
+      tx.db,
+    );
+
+    const resolved = out.resolution.resolved;
+    return {
+      eventId,
+      match: toView(saved, resolved),
+      updated: out.stage.matches
+        .filter((m) => out.changed.has(m.id))
+        .map((m) => toView(m, resolved)),
+    };
+  }
+
+  /**
+   * Validation d'un résultat (statistiques du jeu, issue du BO), sans rien écrire : mêmes règles
+   * que la saisie de #35, pour une déclaration de joueur (#44). 400 avec une erreur par champ.
+   */
+  validateResult(
+    tx: MatchesTransaction,
+    stage: StageSnapshot,
+    match: StoredMatch,
+    participants: [string, string],
+    games: GameInput[],
+  ): Promise<ValidatedResult> {
+    return this.validate(tx, stage, match, participants, games);
   }
 
   async correctResult(

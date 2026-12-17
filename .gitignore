@@ -30,6 +30,8 @@ playwright-report/
 test-results/
 # Réponses start.gg brutes (non nettoyées) du script d'enregistrement : jamais versionnées
 apps/api/test/startgg/raw/
+# Fichiers de preuve des litiges (#44), stockage local : jamais versionnés
+.storage/
 
 # Journaux et système
 *.log

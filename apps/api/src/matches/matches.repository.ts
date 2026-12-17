@@ -160,9 +160,10 @@ export interface NewResultEvent {
   actorId: string | null;
   /**
    * IMPORTED : résultat lu à la source par un import (#56) ; SYNCED : résultat lu ou corrigé par
-   * la synchronisation (#57) ; VOIDED : résultat retiré par la source (#57). Toujours en ajout seul.
+   * la synchronisation (#57) ; VOIDED : résultat retiré par la source (#57) ; CONFIRMED :
+   * résultat déclaré et confirmé par tous les camps (#44). Toujours en ajout seul.
    */
-  type: "ENTERED" | "CORRECTED" | "IMPORTED" | "SYNCED" | "VOIDED";
+  type: "ENTERED" | "CONFIRMED" | "CORRECTED" | "IMPORTED" | "SYNCED" | "VOIDED";
   source: "INTERNAL" | "STARTGG" | "FILE_IMPORT";
   /** Fixée par l'application sous le verrou d'étape : voir `nextEventDate`. */
   createdAt: Date;

@@ -20,6 +20,7 @@ import {
   type StoredResultEvent,
   type StoredTeamEvent,
 } from "../src/matches/matches.repository";
+import type { MemoryDisputesState } from "./memory-disputes";
 import type { MemoryPrisma } from "./support";
 
 interface MemoryTournament {
@@ -75,6 +76,8 @@ export interface Mutable {
   modes?: Record<string, PredictionMode>;
   /** Événements d'équipe (#45), par tournoi ; absent tant qu'aucun n'est écrit. */
   teamEvents?: (StoredTeamEvent & { tournamentId: string })[];
+  /** Déclarations, litiges et preuves (#44) ; absent tant qu'aucun n'est écrit. */
+  disputes?: MemoryDisputesState;
 }
 
 /** Pronostics d'arbre d'un état, créés à la première écriture. */
@@ -116,6 +119,8 @@ export class MemoryMatchesRepository extends MatchesRepository {
 
   /** Faux Prisma de l'application, où le journal d'audit est versé au COMMIT. */
   auditSink: MemoryPrisma | null = null;
+  /** Copie de travail de chaque transaction ouverte (faux des litiges, #44). */
+  readonly workingOf = new WeakMap<MatchesTransaction, Mutable>();
   /** Noms affichés des auteurs d'événements (sinon l'identifiant). */
   readonly displayNames = new Map<string, string>();
 
@@ -217,7 +222,7 @@ export class MemoryMatchesRepository extends MatchesRepository {
       },
     } as unknown as Prisma.TransactionClient;
 
-    return {
+    const tx: MatchesTransaction = {
       db,
       lockStage: async (stageId) => this.stages.has(stageId),
       loadStage: async (stageId) => this.snapshot(state, stageId),
@@ -299,6 +304,8 @@ export class MemoryMatchesRepository extends MatchesRepository {
         row.pointsBreakdown = structuredClone(breakdown);
       },
     };
+    this.workingOf.set(tx, state);
+    return tx;
   }
 }
 

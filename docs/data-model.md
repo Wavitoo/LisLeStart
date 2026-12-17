@@ -40,6 +40,16 @@ erDiagram
   TEAM ||--o{ COMPETITION_EVENT : "concerne"
   STAGE |o--o{ COMPETITION_EVENT : "portée"
   MATCH |o--o{ COMPETITION_EVENT : "retard"
+  MATCH ||--o{ RESULT_DECLARATION : "reçoit"
+  TEAM ||--o{ RESULT_DECLARATION : "déclare"
+  USER |o--o{ RESULT_DECLARATION : "signe"
+  MATCH ||--o{ DISPUTE : "peut être contesté"
+  DISPUTE |o--o{ RESULT_DECLARATION : "réunit"
+  USER |o--o{ DISPUTE : "ouvre ou tranche"
+  RESULT_EVENT |o--o{ DISPUTE : "résultat retenu"
+  DISPUTE ||--o{ DISPUTE_STATEMENT : "déclaration écrite"
+  DISPUTE ||--o{ DISPUTE_EVIDENCE : "preuve"
+  TEAM ||--o{ DISPUTE_EVIDENCE : "joint"
 ```
 
 ## Dictionnaire des champs
@@ -119,6 +129,14 @@ erDiagram
 | AuditLog           | `action`                                                              | `score.entered`, `score.corrected`, `dispute.decided`, `pickem.created`, `pickem.resolved`…                                                     |
 | AuditLog           | `actorId`                                                             | Auteur de l'action ; vide pour une action automatique (synchro start.gg)                                                                        |
 | AuditLog           | `before`, `after`                                                     | État avant et après la modification                                                                                                             |
+| ResultDeclaration  | `status`                                                              | Enum `DeclarationStatus` : `ACTIVE` (une seule par camp et par match, index partiel), `CONFIRMED`, `WITHDRAWN`, `SUPERSEDED`, `ARCHIVED` (#44)  |
+| ResultDeclaration  | `payload`, `disputeId`                                                | Résultat déclaré (`{ kind: "duel", games }`, mêmes règles que #35) ; litige auquel la déclaration est rattachée                                 |
+| Dispute            | `status`, `trigger`                                                   | Enums `DisputeStatus` (`OPEN` : un seul par match, index partiel ; `RESOLVED`, `SUPERSEDED`) et `DisputeTrigger` (`CONFLICT`, `CONTEST`)        |
+| Dispute            | `differences`                                                         | Champs en désaccord (`[{ field, values }]`), calculés par `reconcileDeclarations`                                                               |
+| Dispute            | `decision`, `decidedTeamId`, `resolutionNote`, `resultEventId`        | Enum `DisputeDecision` (`ACCEPT_DECLARATION`, `SET_RESULT`, `FORFEIT`, `REPLAY`), note obligatoire (jamais journalisée), `ResultEvent` retenu   |
+| DisputeStatement   | `text`                                                                | Déclaration écrite d'un camp (une par camp, 2 000 caractères, nettoyée)                                                                         |
+| DisputeEvidence    | `kind`, `storageKey`, `mime`, `size`, `sha256`, `width`, `height`     | `FILE` : clé UUID du stockage (jamais le nom envoyé), PNG/JPEG/WebP reconnu par les octets, empreinte SHA-256 des octets stockés                |
+| DisputeEvidence    | `url`, `expiresAt`                                                    | `LINK` : URL `https` jamais suivie ; date de suppression fixée à la clôture du litige (conservation)                                            |
 
 `Stage.settings` d'une phase suivante porte aussi, depuis les qualifications (#43), trois clés écrites par l'API et jamais recopiées par une duplication ou un modèle : `qualification` (phase source, règle de qualification, placement, décisions sur les égalités ; type `StageQualificationSettings` de `@lislestart/shared`), `seedingOrder` (seeding manuel, avec `seeding: "manual"`) et `generation` (date, empreinte des résultats de la source, têtes de série de la dernière génération). Aucune migration : voir [tournament-formats.md](tournament-formats.md#qualifications-et-seeding).
 
@@ -245,6 +263,7 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 - Les résultats sont stockés comme `ResultEvent` ; l'état est recalculé depuis cet historique (ADR 0005).
 - Le verrouillage des pronostics s'appuie sur le plus tôt de `Match.startedAt` et `Match.scheduledAt`, comparé à l'horloge du serveur (`getPredictionLock`, voir [predictions.md](predictions.md#verrouillage-des-pronostics-54)).
 - `AuditLog` est en ajout seul, garanti par un trigger PostgreSQL (`UPDATE`, `DELETE` et `TRUNCATE` refusés) ; supprimer un utilisateur qui a des entrées est refusé (`ON DELETE RESTRICT`). `ResultEvent` est en ajout seul côté application. `CompetitionEvent` (#45) aussi, avec en plus un trigger qui refuse tout `UPDATE` (les `DELETE` restent possibles pour la cascade d'un tournoi supprimé).
+- Déclarations et litiges (#44) : livrés, voir [results-disputes.md](results-disputes.md). L'état d'un litige vit dans `Dispute`, jamais dans `Match.status` ; un résultat confirmé est un `ResultEvent` `CONFIRMED` (avec `declarationIds`), un résultat tranché un `ENTERED` avec `disputeId`.
 
 ## Migrations
 
@@ -259,6 +278,8 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 
 - `20261219120000_check_in` (#32) : valeur `NO_SHOW` de l'enum `RegistrationStatus` (`ALTER TYPE … ADD VALUE`, jamais utilisée dans la même migration : PostgreSQL l'interdit dans la transaction qui l'ajoute) ; colonnes `Tournament.checkInOpensAt`, `checkInClosesAt` (nulles : aucun tournoi existant n'a de check-in) et `replacementGraceMinutes` (NOT NULL, défaut 10, sans effet sans plage) ; colonnes `Registration.checkedInAt`, `checkInDeadlineAt`, `noShowAt` et `replacesRegistrationId` (unique, FK `Registration`, `SET NULL`) ; index `Tournament.checkInClosesAt`. Aucune donnée existante n'est modifiée. SQL identique à celui que génère Prisma (`prisma migrate diff`). Retour arrière manuel en tête du fichier SQL (avec recréation de l'enum sans `NO_SHOW`, les absents redevenant `CANCELLED`).
 
+- `20261221120000_result_declarations` (#44) : enums `DeclarationStatus`, `DisputeStatus`, `DisputeTrigger`, `DisputeDecision`, `EvidenceKind` ; tables `ResultDeclaration`, `Dispute`, `DisputeStatement`, `DisputeEvidence` (cascade avec le match, l'équipe et le litige ; `SET NULL` côté utilisateur et `ResultEvent`) ; index uniques partiels (une déclaration `ACTIVE` par camp, un litige `OPEN` par match) et `CHECK` (preuve fichier ou lien complète, note obligatoire à la résolution). **Aucune table existante n'est modifiée** (pas de passage de `Match.status` à `DISPUTED`). SQL généré par `prisma migrate diff`, complété des index partiels et `CHECK`. Retour arrière manuel en tête du fichier SQL. Voir [results-disputes.md](results-disputes.md).
+
 - `20261220120000_competition_events` (#45) : enum `CompetitionEventType` (`DISQUALIFIED`, `REINSTATED`, `LATE`) et table `CompetitionEvent` (tournoi, phase facultative, équipe, match facultatif, auteur ; cascade avec le tournoi, la phase, l'équipe et le match, `RESTRICT` côté auteur), index par tournoi et par équipe, trigger `competition_event_no_update`. Aucune donnée existante n'est modifiée : pas d'`ALTER TYPE` sur `MatchStatus` (`FORFEIT` existait déjà). SQL généré par `prisma migrate diff`. Retour arrière manuel en tête du fichier SQL.
 
 - Créer : `pnpm --filter @lislestart/api db:migrate --name <nom>`.
@@ -268,5 +289,4 @@ Modifier un tournoi et consulter les tournois (liste, détail public) arrivent a
 ## Prévu
 
 - Check-in et remplacement des absents (#32) ; forfaits et remplacements en cours de tournoi (#45). Les inscriptions solo, la liste d'attente et les champs personnalisés (#30) sont livrés : [registrations.md](registrations.md) ; les équipes, le capitaine et les invitations par lien (#31) aussi : [teams.md](teams.md).
-- Litiges : sprint 2.
 - Classements général et par tournoi : sprint 4. Les groupes d'amis (`FriendGroup`, `FriendGroupMember`) se créent et se rejoignent par code d'invitation, avec leur classement privé (voir [web.md](web.md)). Les badges sont calculés, sans table.

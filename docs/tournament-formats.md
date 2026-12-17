@@ -534,7 +534,7 @@ Moteur : `match-result.test.ts`, `result-events.test.ts`. API : `apps/api/test/m
 
 ### Hors périmètre
 
-Déclaration par les joueurs et litiges (#44), forfaits (#45), planification (#46), import CSV/JSON (#47), verrouillage des pronostics (#52, #54 ; la saisie renseigne seulement `startedAt`), diffusion temps réel, poules, ronde suisse et FFA, filtre sur le check-in. Génération des étapes suivantes : [Qualifications et seeding](#qualifications-et-seeding).
+Forfaits (#45), planification (#46), import CSV/JSON (#47), verrouillage des pronostics (#52, #54 ; la saisie renseigne seulement `startedAt`), diffusion temps réel, poules, ronde suisse et FFA, filtre sur le check-in. Génération des étapes suivantes : [Qualifications et seeding](#qualifications-et-seeding).
 
 ## Résultats, événements et recalcul
 
@@ -555,7 +555,7 @@ Un résultat n'est **jamais** écrit directement dans un match. Il est ajouté �
 | `SYNCED`    | synchronisation start.gg (#56)                | oui        |
 | `DECLARED`  | déclaration d'un joueur (#44)                 | **non**    |
 
-`DECLARED` n'est jamais appliqué tel quel : une déclaration attend la confirmation de l'adversaire, qui produira un `CONFIRMED`.
+`DECLARED` reste réservé et n'est jamais écrit : les déclarations des joueurs vivent dans la table `ResultDeclaration` (#44) tant qu'elles ne sont pas confirmées ; l'accord des deux camps produit un `CONFIRMED` (avec `payload.declarationIds`), et un litige tranché un `ENTERED` (avec `payload.disputeId`). Voir [results-disputes.md](results-disputes.md).
 
 Payload d'un événement effectif : `{ participants: [a, b], winnerId, gamesWon: [n, n], games: [{ number, scores, winnerSlot, stats }], reason? }`. `participants` (les occupants des deux emplacements au moment du résultat) a été ajouté par #49 : les événements plus anciens n'en ont pas et restent acceptés.
 
@@ -619,7 +619,7 @@ Aucun code applicatif ne modifie ni ne supprime un `ResultEvent` ou une entrée 
 
 ### Hors périmètre de #49
 
-Double confirmation et litiges (#44), forfaits (#45), import CSV/JSON (#47), connecteur start.gg (#56), pronostics et recalcul de leurs points (#52, #55), diffusion temps réel, poules, suisse et FFA (le recalcul les refuse en 409).
+Forfaits (#45), import CSV/JSON (#47), connecteur start.gg (#56), pronostics et recalcul de leurs points (#52, #55), diffusion temps réel, poules, suisse et FFA (le recalcul les refuse en 409).
 
 ## Réglages d'une étape
 

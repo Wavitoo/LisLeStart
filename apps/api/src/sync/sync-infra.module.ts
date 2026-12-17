@@ -1,7 +1,11 @@
 import { Global, Inject, Module, type OnApplicationShutdown } from "@nestjs/common";
 import { Clock } from "../common/clock";
 import { APP_CONFIG, type AppConfig } from "../config";
-import { SOURCE_DATA_HOOKS, type SourceDataHooks } from "../connectors/import/source-data-hooks";
+import {
+  SOURCE_DATA_HOOKS,
+  TournamentPurgeListeners,
+  type SourceDataHooks,
+} from "../connectors/import/source-data-hooks";
 import { BullMqSyncScheduler } from "./bullmq.scheduler";
 import { RedisConnections, RedisSourceCache, RedisSyncLock } from "./redis.adapters";
 import { loadSyncConfig, SYNC_CONFIG, type SyncConfig } from "./sync.config";
@@ -51,17 +55,28 @@ const msClock = (clock: Clock) => ({ now: () => clock.now().getTime() });
       useFactory: (redis: RedisConnections, clock: Clock) =>
         redis.enabled ? new BullMqSyncScheduler(redis) : new MemorySyncScheduler(msClock(clock)),
     },
+    TournamentPurgeListeners,
     {
       provide: SOURCE_DATA_HOOKS,
-      inject: [SourceCache],
-      useFactory: (cache: SourceCache): SourceDataHooks => ({
+      inject: [SourceCache, TournamentPurgeListeners],
+      useFactory: (cache: SourceCache, purge: TournamentPurgeListeners): SourceDataHooks => ({
         forgetEvent: async (externalId) => {
           await cache.invalidate(`event:${externalId}`);
         },
+        // Fichiers de preuve des litiges (#44) : nettoyés par leurs abonnés
+        forgetTournament: (tournamentId) => purge.notify(tournamentId),
       }),
     },
   ],
-  exports: [SYNC_CONFIG, RedisConnections, SourceCache, SyncLock, SyncScheduler, SOURCE_DATA_HOOKS],
+  exports: [
+    SYNC_CONFIG,
+    RedisConnections,
+    SourceCache,
+    SyncLock,
+    SyncScheduler,
+    SOURCE_DATA_HOOKS,
+    TournamentPurgeListeners,
+  ],
 })
 export class SyncInfraModule implements OnApplicationShutdown {
   constructor(
