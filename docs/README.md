@@ -22,6 +22,7 @@ La documentation fait partie du produit : elle s'écrit au fil du projet, dans l
 | Inscriptions et liste d'attente           | [registrations.md](registrations.md)           |
 | Équipes, capitaine et invitations         | [teams.md](teams.md)                           |
 | Check-in et remplacement des absents      | [check-in.md](check-in.md)                     |
+| Déclaration des résultats et litiges      | [results-disputes.md](results-disputes.md)     |
 | Pronostics et Pick'em                     | [predictions.md](predictions.md)               |
 | Temps réel (Socket.IO)                    | [realtime.md](realtime.md)                     |
 | Sécurité                                  | [security.md](security.md)                     |
