@@ -352,7 +352,13 @@ export type PredictionMatchResult =
     }
   | { status: "pending" }
   | { status: "cancelled" }
-  | { status: "forfeit" };
+  | { status: "forfeit" }
+  /**
+   * Match interne décidé sans jeu (#45) : forfait d'une équipe ou victoire d'office contre un
+   * disqualifié. Le bon vainqueur rapporte les points du tour, jamais de bonus de score exact.
+   * (`forfeit` ci-dessus reste le forfait d'un tournoi importé : aucun point.)
+   */
+  | { status: "walkover"; winnerId: string };
 
 export interface PredictionScoringContext {
   /** BO du match (entier impair ≥ 1). */
@@ -399,6 +405,16 @@ function assertContext(context: PredictionScoringContext): void {
       "participants : deux participants distincts attendus.",
     );
   }
+  if (result.status === "walkover") {
+    if (!participants.includes(result.winnerId)) {
+      throw new PredictionScoringError(
+        "invalid_context",
+        "result.winnerId",
+        `result.winnerId : « ${result.winnerId} » ne joue pas ce match.`,
+      );
+    }
+    return;
+  }
   if (result.status !== "resolved") return;
   if (!participants.includes(result.winnerId)) {
     throw new PredictionScoringError(
@@ -435,6 +451,15 @@ export function scorePrediction(
   assertContext(context);
   const { result, roundIndex, bestOf, participants } = context;
   if (result.status === "pending") return { status: "pending", points: null, breakdown: null };
+  if (result.status === "walkover") {
+    const roundPoints = predictionRoundPoints(settings, roundIndex);
+    const winnerPoints = prediction.winnerId === result.winnerId ? roundPoints : 0;
+    return {
+      status: "scored",
+      points: winnerPoints,
+      breakdown: { roundIndex, roundPoints, winnerPoints, exactScoreBonus: 0 },
+    };
+  }
   if (result.status !== "resolved") return { status: "cancelled", points: null, breakdown: null };
 
   const roundPoints = predictionRoundPoints(settings, roundIndex);

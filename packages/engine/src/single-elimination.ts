@@ -18,6 +18,11 @@ export interface EliminationSlot {
   isBye: boolean;
   /** Match dont le vainqueur vient occuper cet emplacement (tours ≥ 2), null au tour 1. */
   from: MatchRef | null;
+  /**
+   * Emplacement décidé vide (#45) : le match source s'est terminé sans vainqueur (double forfait,
+   * deux équipes disqualifiées). L'adversaire gagne d'office. Absent sinon.
+   */
+  isVoid?: true;
 }
 
 /** Match de l'arbre, tel que généré avant tout résultat. */
@@ -45,6 +50,35 @@ export interface SingleEliminationBracket {
 export interface MatchResult {
   match: MatchRef;
   winnerId: string;
+  /** Victoire par forfait de l'adversaire (#45) ; absent pour un match joué. */
+  outcome?: "forfeit";
+}
+
+/** Double forfait (#45) : aucune des deux équipes ne gagne ce match. */
+export interface DoubleForfeitResult {
+  match: MatchRef;
+  outcome: "double_forfeit";
+  winnerId?: undefined;
+}
+
+/** Ce qu'accepte `applyResults` : un résultat (joué ou forfait) ou un double forfait. */
+export type EliminationResultInput = MatchResult | DoubleForfeitResult;
+
+/**
+ * Façon dont un match terminé a été décidé, quand ce n'est pas un match joué (#45) :
+ * - `forfeit` : forfait d'une équipe, l'autre gagne ;
+ * - `double_forfeit` : aucune ne gagne (élimination double : la mieux classée avance) ;
+ * - `walkover` : victoire d'office, l'adversaire est disqualifié ou son emplacement est vide.
+ */
+export type EliminationOutcomeKind = "forfeit" | "double_forfeit" | "walkover";
+
+/** Options de résolution (#45). */
+export interface EliminationOptions {
+  /**
+   * Équipes disqualifiées (politique CONSERVER) : leurs matchs joués restent, chacun de leurs
+   * matchs non joués est gagné d'office par l'adversaire dès qu'il est connu.
+   */
+  disqualified?: ReadonlySet<string>;
 }
 
 /**
@@ -59,12 +93,15 @@ export type MatchState = "bye" | "pending" | "ready" | "done";
 export interface ResolvedMatch extends EliminationMatch {
   state: MatchState;
   winnerId: string | null;
+  /** Décision sans jeu (#45) ; absent pour un match joué, un exempt ou un match à venir. */
+  outcome?: EliminationOutcomeKind;
 }
 
 /** Résultat bien formé mais inapplicable dans l'état actuel de l'arbre (après une correction). */
 export interface InvalidatedResult {
-  result: MatchResult;
-  code: "slot_empty" | "winner_not_in_match";
+  result: EliminationResultInput;
+  /** `decided_by_walkover` (#45) : le match est déjà gagné d'office. */
+  code: "slot_empty" | "winner_not_in_match" | "decided_by_walkover";
   message: string;
 }
 
@@ -224,13 +261,15 @@ export function buildBracket(participants: readonly Participant[]): SingleElimin
  */
 export function applyResults(
   bracket: SingleEliminationBracket,
-  results: readonly MatchResult[],
+  results: readonly EliminationResultInput[],
+  options: EliminationOptions = {},
 ): SingleEliminationState {
   const structure = new Map(bracket.matches.map((m) => [key(m), m]));
   const participantIds = new Set(bracket.seeds.map((s) => s.participantId));
   const seedOf = new Map(bracket.seeds.map((s) => [s.participantId, s.seed]));
+  const disqualified = options.disqualified ?? new Set<string>();
 
-  const resultByKey = new Map<string, MatchResult>();
+  const resultByKey = new Map<string, EliminationResultInput>();
   for (const result of results) {
     const k = key(result.match);
     const match = structure.get(k);
@@ -252,7 +291,7 @@ export function applyResults(
         `Résultat refusé : ${label(result.match)} a reçu deux résultats ; n'en garder qu'un (le plus récent).`,
       );
     }
-    if (!participantIds.has(result.winnerId)) {
+    if (result.outcome !== "double_forfeit" && !participantIds.has(result.winnerId)) {
       throw new BracketError(
         "unknown_winner",
         `Résultat refusé : « ${result.winnerId} » ne participe pas à ce tournoi.`,
@@ -270,6 +309,24 @@ export function applyResults(
   const resolvedByKey = new Map(resolved.map((m) => [key(m), m]));
   const invalidated: InvalidatedResult[] = [];
 
+  /** Fin d'un match : vainqueur placé au tour suivant, ou emplacement vide décidé. */
+  const finish = (
+    match: ResolvedMatch,
+    winnerId: string | null,
+    outcome: EliminationOutcomeKind | undefined,
+  ): void => {
+    match.state = "done";
+    match.winnerId = winnerId;
+    if (outcome) match.outcome = outcome;
+    if (!match.next) return;
+    const target = resolvedByKey.get(key(match.next))!;
+    const slot = target.slots[match.next.slot];
+    target.slots[match.next.slot] =
+      winnerId === null
+        ? { ...slot, participantId: null, seed: null, isVoid: true }
+        : { ...slot, participantId: winnerId, seed: seedOf.get(winnerId) ?? null };
+  };
+
   // Les matchs sont triés par tour : un vainqueur n'est propagé que vers un tour déjà à venir.
   for (const match of resolved) {
     if (match.isBye) {
@@ -279,6 +336,35 @@ export function applyResults(
     }
     const [a, b] = match.slots;
     const result = resultByKey.get(key(match));
+
+    // Emplacement vide décidé (#45) : l'adversaire gagne d'office dès qu'il est connu
+    if (a.isVoid || b.isVoid) {
+      const present = a.isVoid ? b : a;
+      if (!a.isVoid || !b.isVoid) {
+        if (present.participantId === null) {
+          match.state = "pending";
+          if (result) {
+            invalidated.push({
+              result,
+              code: "slot_empty",
+              message: `Résultat ignoré : ${label(match)} attend encore un participant.`,
+            });
+          }
+          continue;
+        }
+      }
+      const winner = a.isVoid && b.isVoid ? null : present.participantId;
+      finish(match, winner, winner === null ? "double_forfeit" : "walkover");
+      if (result) {
+        invalidated.push({
+          result,
+          code: "decided_by_walkover",
+          message: `Résultat ignoré : ${label(match)} est décidé d'office (adversaire forfait ou disqualifié).`,
+        });
+      }
+      continue;
+    }
+
     if (a.participantId === null || b.participantId === null) {
       match.state = "pending";
       if (result) {
@@ -291,7 +377,18 @@ export function applyResults(
       continue;
     }
     if (!result) {
-      match.state = "ready";
+      // Disqualification (CONSERVER) : le match non joué est gagné d'office
+      const outA = disqualified.has(a.participantId);
+      const outB = disqualified.has(b.participantId);
+      if (outA && outB) finish(match, null, "double_forfeit");
+      else if (outA) finish(match, b.participantId, "walkover");
+      else if (outB) finish(match, a.participantId, "walkover");
+      else match.state = "ready";
+      continue;
+    }
+    if (result.outcome === "double_forfeit") {
+      // Élimination simple : les deux sont éliminées, l'équipe du match suivant avance d'office
+      finish(match, null, "double_forfeit");
       continue;
     }
     if (result.winnerId !== a.participantId && result.winnerId !== b.participantId) {
@@ -303,16 +400,7 @@ export function applyResults(
       });
       continue;
     }
-    match.state = "done";
-    match.winnerId = result.winnerId;
-    if (match.next) {
-      const target = resolvedByKey.get(key(match.next))!;
-      target.slots[match.next.slot] = {
-        ...target.slots[match.next.slot],
-        participantId: result.winnerId,
-        seed: seedOf.get(result.winnerId) ?? null,
-      };
-    }
+    finish(match, result.winnerId, result.outcome);
   }
 
   const final = resolved[resolved.length - 1]!;

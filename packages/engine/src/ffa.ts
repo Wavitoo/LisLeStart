@@ -1,4 +1,5 @@
 import type { Participant } from "@lislestart/shared";
+import type { DisqualificationPolicy } from "./sanctions.js";
 
 /**
  * Format FFA (free for all) : plusieurs participants par lobby, des points selon la place
@@ -61,6 +62,19 @@ export interface FfaStandingRow {
    * (égalité sur tous les autres critères).
    */
   exAequo: boolean;
+  /** Disqualifié (#45) : classé dernier. Absent sinon. */
+  disqualified?: true;
+}
+
+/** Options du classement d'un lobby (#45). */
+export interface FfaOptions {
+  /**
+   * Participants disqualifiés et politique. ANNULER (`void`) : retiré du classement de toutes
+   * les manches, les suivants remontent d'une place et leurs points sont recalculés ; CONSERVER
+   * (`keep`) : ses manches jouées restent, il peut manquer au classement des manches suivantes.
+   * Dans les deux cas, il est classé dernier du lobby.
+   */
+  disqualified?: ReadonlyMap<string, DisqualificationPolicy>;
 }
 
 export interface FfaStandings {
@@ -222,6 +236,7 @@ function validateGames(
   ids: ReadonlySet<string>,
   games: readonly FfaGameResult[],
   plannedGames: number,
+  mayBeMissing: ReadonlySet<string> = new Set(),
 ): void {
   const numbers = new Set<number>();
   for (const game of games) {
@@ -261,7 +276,7 @@ function validateGames(
       }
       seen.add(id);
     }
-    const missing = [...ids].filter((id) => !seen.has(id));
+    const missing = [...ids].filter((id) => !seen.has(id) && !mayBeMissing.has(id));
     if (missing.length > 0) {
       fail(
         "MISSING_FROM_RANKING",
@@ -295,8 +310,9 @@ function compareOnResults(a: FfaStandingRow, b: FfaStandingRow): number {
  */
 export function computeFfaStandings(
   lobby: FfaLobby,
-  games: readonly FfaGameResult[],
+  inputGames: readonly FfaGameResult[],
   settings: FfaSettings,
+  options: FfaOptions = {},
 ): FfaStandings {
   const { plannedGames } = settings;
   if (!Number.isInteger(plannedGames) || plannedGames < 1) {
@@ -309,7 +325,13 @@ export function computeFfaStandings(
   const size = lobby.participants.length;
   const scale = resolvePlacementPoints(size, settings.placementPoints);
   const ids = new Set(lobby.participants.map((p) => p.id));
-  validateGames(ids, games, plannedGames);
+  const dq = options.disqualified ?? new Map<string, DisqualificationPolicy>();
+  validateGames(ids, inputGames, plannedGames, new Set(dq.keys()));
+  // ANNULER : le disqualifié disparaît du classement de chaque manche (#45)
+  const games: FfaGameResult[] = inputGames.map((g) => ({
+    number: g.number,
+    ranking: g.ranking.filter((id) => dq.get(id) !== "void"),
+  }));
 
   const ordered = [...games].sort((a, b) => a.number - b.number);
   const rowsById = new Map<string, FfaStandingRow>(
@@ -340,12 +362,19 @@ export function computeFfaStandings(
     }),
   }));
 
+  const out = (row: FfaStandingRow) => Number(dq.has(row.participant.id));
   const rows = [...rowsById.values()].sort(
     (a, b) =>
-      compareOnResults(a, b) || seedRank.get(a.participant.id)! - seedRank.get(b.participant.id)!,
+      out(a) - out(b) ||
+      compareOnResults(a, b) ||
+      seedRank.get(a.participant.id)! - seedRank.get(b.participant.id)!,
   );
   rows.forEach((row, index) => {
     row.rank = index + 1;
+    if (dq.has(row.participant.id)) {
+      row.disqualified = true;
+      return;
+    }
     const previous = rows[index - 1];
     if (previous !== undefined && compareOnResults(previous, row) === 0) {
       previous.exAequo = true;

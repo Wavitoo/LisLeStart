@@ -336,6 +336,11 @@ export interface BracketPickPoints {
   roundIndex: number | null;
   roundPoints: number;
   points: number;
+  /**
+   * Choix d'une équipe disqualifiée (#45) : il reste enregistré mais ne rapporte plus rien sur
+   * un match qu'elle ne joue pas. Absent sinon.
+   */
+  disqualified?: true;
 }
 
 /** Réponse de `GET` et `PUT /stages/:stageId/bracket-prediction`. */

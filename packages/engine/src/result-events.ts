@@ -35,9 +35,20 @@ export interface ResultEventGame {
   stats: Record<string, string | number>;
 }
 
+/**
+ * Nature d'un résultat décidé sans jeu (#45) : forfait d'une équipe (l'autre gagne) ou double
+ * forfait (aucune des deux ne gagne). Absent pour un match joué : comportement d'avant #45.
+ */
+export const RESULT_OUTCOMES = ["forfeit", "double_forfeit"] as const;
+export type ResultOutcome = (typeof RESULT_OUTCOMES)[number];
+
+/** Types qui peuvent porter un forfait : la saisie d'un administrateur et sa correction. */
+export const FORFEIT_RESULT_EVENT_TYPES: readonly ResultEventType[] = ["ENTERED", "CORRECTED"];
+
 /** Résultat complet d'un match : de quoi reconstruire le match et ses manches. */
 export interface ResultPayload {
-  winnerId: string;
+  /** Vainqueur ; null seulement pour un double forfait (`outcome: "double_forfeit"`). */
+  winnerId: string | null;
   /** Manches gagnées par emplacement (0, 1). */
   gamesWon: [number, number];
   games: ResultEventGame[];
@@ -45,6 +56,10 @@ export interface ResultPayload {
   participants?: [string, string];
   /** Motif d'une correction. */
   reason?: string;
+  /** Forfait ou double forfait (#45) : `games` est alors vide, `participants` obligatoire. */
+  outcome?: ResultOutcome;
+  /** Équipe qui déclare forfait (`outcome: "forfeit"`). */
+  forfeitingId?: string;
 }
 
 export interface ResultEventInput {
@@ -133,8 +148,45 @@ export const SOURCE_RESULT_EVENT_TYPES: readonly ResultEventType[] = ["IMPORTED"
  */
 export const VOIDING_RESULT_EVENT_TYPES: readonly ResultEventType[] = ["VOIDED"];
 
+/** Problème d'un forfait (#45), ou null s'il est bien formé. */
+function forfeitProblem(payload: Record<string, unknown>, type: ResultEventType): string | null {
+  if (!(RESULT_OUTCOMES as readonly unknown[]).includes(payload.outcome)) {
+    return "« outcome » doit valoir « forfeit » ou « double_forfeit »";
+  }
+  if (!FORFEIT_RESULT_EVENT_TYPES.includes(type)) {
+    return "un forfait ne s'enregistre que par une saisie ou une correction";
+  }
+  const participants = payload.participants as [string, string];
+  if (!isPair(participants, isId) || participants[0] === participants[1]) {
+    return "« participants » doit contenir les deux équipes du match";
+  }
+  if (!isPair(payload.gamesWon, isCount)) return "« gamesWon » doit être deux entiers positifs";
+  if (!Array.isArray(payload.games) || payload.games.length > 0) {
+    return "un forfait n'a aucune manche (« games » vide)";
+  }
+  if (payload.outcome === "double_forfeit") {
+    if (payload.winnerId !== null && payload.winnerId !== undefined) {
+      return "un double forfait n'a pas de vainqueur (« winnerId » à null)";
+    }
+    if (payload.forfeitingId !== undefined) return "un double forfait n'a pas de « forfeitingId »";
+  } else {
+    if (!isId(payload.forfeitingId) || !participants.includes(payload.forfeitingId)) {
+      return "« forfeitingId » doit être l'une des deux équipes du match";
+    }
+    const other = participants.find((p) => p !== payload.forfeitingId);
+    if (payload.winnerId !== other)
+      return "le vainqueur d'un forfait est l'adversaire de l'équipe forfait";
+  }
+  if (payload.reason !== undefined && typeof payload.reason !== "string") {
+    return "« reason » doit être un texte";
+  }
+  return null;
+}
+
+/** Raison pour laquelle le payload est incomplet, ou null s'il est valide. */
 function payloadProblem(payload: unknown, type: ResultEventType): string | null {
   if (!isRecord(payload)) return "le payload n'est pas un objet";
+  if (payload.outcome !== undefined) return forfeitProblem(payload, type);
   if (!isId(payload.winnerId)) return "« winnerId » manque";
   if (!isPair(payload.gamesWon, isCount)) return "« gamesWon » doit être deux entiers positifs";
   if (!Array.isArray(payload.games)) return "« games » doit être une liste de manches";
