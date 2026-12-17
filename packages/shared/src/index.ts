@@ -97,6 +97,24 @@ export type RealtimeAck = { ok: true } | { ok: false; error: string };
 export interface ServerToClientEvents {
   "match:updated": (event: MatchUpdatedEvent) => void;
   "standings:updated": (event: StandingsUpdatedEvent) => void;
+  /**
+   * Nouvelle notification (#46), envoyée UNIQUEMENT dans la salle privée de son destinataire
+   * (`user:<id>`, rejointe automatiquement à la connexion avec une session valide).
+   */
+  "notification:new": (event: NotificationNewEvent) => void;
+  /**
+   * Planification changée (#46) : horaires, durées, postes ou appel. Léger, vers la salle du
+   * tournoi : le client recharge `GET /tournaments/:id/schedule`.
+   */
+  "schedule:updated": (event: ScheduleUpdatedEvent) => void;
+}
+
+/** Diffusé quand la planification d'un tournoi change (#46). */
+export interface ScheduleUpdatedEvent {
+  tournamentId: string;
+  /** Matchs concernés (au plus 256). */
+  matchIds: string[];
+  updatedAt: string;
 }
 
 /** Événements envoyés par le client (Socket.IO). */
@@ -1148,6 +1166,21 @@ export interface StageGenerationView {
   seeds: { teamId: string; seed: number }[];
   invalidated: InvalidatedPredictionCounts;
   warnings: QualificationWarning[];
+  /**
+   * Planification (#46) : horaires fixés à la main perdus avec les matchs supprimés par la
+   * regénération. Absent quand rien n'est perdu (la réponse ne change pas sinon).
+   */
+  scheduleWarnings?: LostScheduleWarning[];
+}
+
+/** Horaire MANUAL d'un match supprimé par une regénération (#46). */
+export interface LostScheduleWarning {
+  code: "MANUAL_SCHEDULE_LOST";
+  round: number;
+  number: number;
+  /** Horaire perdu (ISO 8601) ; null si seul le poste ou la durée étaient fixés. */
+  scheduledAt: string | null;
+  message: string;
 }
 
 /** Réponse de `PUT /stages/:stageId/seeding`. */
@@ -1160,3 +1193,86 @@ export interface StageSeedingView {
 }
 
 export * from "./roster.js";
+
+// ---------------------------------------------------------------------------------------------
+// Planification et notifications (#46)
+// ---------------------------------------------------------------------------------------------
+
+/** Type d'un poste de jeu en présentiel. */
+export type StationKind = "POSTE" | "TABLE" | "TERRAIN" | "AUTRE";
+
+/** Origine de l'horaire d'un match : son tour, ou fixé à la main. */
+export type ScheduleSource = "ROUND" | "MANUAL";
+
+/** Conflit de planification renvoyé par l'API (bloquant : `error` ; signalé : `warning`). */
+export interface ScheduleConflictView {
+  code:
+    "STATION_OVERLAP" | "TEAM_OVERLAP" | "BEFORE_FEEDER_END" | "OUTSIDE_TOURNAMENT" | "ROUND_ORDER";
+  severity: "error" | "warning";
+  matchIds: string[];
+  stationId?: string;
+  teamId?: string;
+  /** Explication en français. */
+  message: string;
+}
+
+/** Types de notification. Les suivants (#32, #44) s'ajouteront à cette liste. */
+export type NotificationType =
+  "MATCH_CALLED" | "MATCH_CALL_CANCELLED" | "MATCH_RESCHEDULED" | "MATCH_RESCHEDULED_DIGEST";
+
+/** Résumé d'un match dans une notification : identifiants et libellés, rien de plus. */
+export interface NotificationMatchRef {
+  matchId: string;
+  tournamentId: string;
+  /** Nom de l'adversaire (équipe ou pseudo) ; null s'il n'est pas encore connu. */
+  opponent: string | null;
+  /** Horaire ISO 8601 (UTC) ; null s'il n'est pas fixé. */
+  scheduledAt: string | null;
+  /** Horaire formaté dans le fuseau du tournoi, par exemple « sam. 23 janv. à 14:30 ». */
+  scheduledLabel: string | null;
+  stationName: string | null;
+}
+
+export interface MatchCalledPayload extends NotificationMatchRef {
+  /** true : rappel (le match était déjà appelé). */
+  reminder: boolean;
+  callCount: number;
+}
+
+export interface MatchRescheduledPayload extends NotificationMatchRef {
+  previousScheduledAt: string | null;
+  previousScheduledLabel: string | null;
+  previousStationName: string | null;
+}
+
+export interface MatchRescheduledDigestPayload {
+  tournamentId: string;
+  /** Nombre total de matchs concernés pour ce destinataire. */
+  total: number;
+  /** Les 10 premiers, par horaire. */
+  matches: MatchRescheduledPayload[];
+}
+
+export type NotificationPayload =
+  | MatchCalledPayload
+  | NotificationMatchRef
+  | MatchRescheduledPayload
+  | MatchRescheduledDigestPayload;
+
+/** Une notification de la boîte de réception (`GET /notifications`). */
+export interface NotificationView {
+  id: string;
+  type: NotificationType;
+  /** Titre et texte en français, générés par le serveur. */
+  title: string;
+  body: string;
+  payload: NotificationPayload;
+  createdAt: string;
+  readAt: string | null;
+}
+
+/** Charge utile de l'événement Socket.IO `notification:new`. */
+export interface NotificationNewEvent {
+  notification: NotificationView;
+  unreadCount: number;
+}
