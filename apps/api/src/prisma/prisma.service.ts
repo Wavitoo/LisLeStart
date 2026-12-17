@@ -47,6 +47,13 @@ export const appendOnly = Prisma.defineExtension({
         return query(args);
       },
     },
+    // Événements d'équipe (#45) : disqualifications et retards, même règle que ResultEvent
+    competitionEvent: {
+      $allOperations({ operation, args, query }) {
+        assertAppendOnly("CompetitionEvent", operation);
+        return query(args);
+      },
+    },
   },
 });
 

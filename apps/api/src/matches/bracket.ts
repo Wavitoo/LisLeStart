@@ -9,10 +9,12 @@ import {
   buildBracket,
   buildDoubleBracket,
   DEFAULT_DOUBLE_ELIMINATION_SETTINGS,
+  gamesToWin,
   type DoubleEliminationBracket,
   type DoubleEliminationSettings,
   type EffectiveResult,
-  type MatchResult,
+  type EliminationOutcomeKind,
+  type EliminationResultInput,
   type SingleEliminationBracket,
   type ValidResultEvent,
 } from "@lislestart/engine";
@@ -47,10 +49,14 @@ export interface ResolvedStageMatch {
   winnerId: string | null;
   isBye: boolean;
   slots: Omit<StoredSlot, "score">[];
+  /** Décision sans jeu (#45) : forfait, double forfait, victoire d'office. Absent sinon. */
+  outcome?: EliminationOutcomeKind;
 }
 
 export interface ResolvedStage {
   championId: string | null;
+  /** Équipes disqualifiées (#45) ; absent s'il n'y en a aucune. */
+  disqualified?: ReadonlySet<string>;
   /** Par clé « tour:numéro ». */
   matches: Map<string, ResolvedStageMatch>;
 }
@@ -100,21 +106,27 @@ function build(
 
 /** Résultat écarté par le moteur (arbre) ou par la règle des participants (API). */
 export type InvalidationCode =
-  "participants_changed" | "winner_not_in_match" | "slot_empty" | "reset_not_needed";
+  | "participants_changed"
+  | "winner_not_in_match"
+  | "slot_empty"
+  | "reset_not_needed"
+  | "decided_by_walkover";
 
 interface EngineInvalidation {
-  result: MatchResult;
+  result: EliminationResultInput;
   code: InvalidationCode;
   message: string;
 }
 
 function resolve(
   tree: Bracket,
-  results: readonly MatchResult[],
+  results: readonly EliminationResultInput[],
+  disqualified: ReadonlySet<string> = new Set(),
 ): { resolved: ResolvedStage; invalidated: EngineInvalidation[] } {
   const matches = new Map<string, ResolvedStageMatch>();
+  const options = disqualified.size > 0 ? { disqualified } : {};
   if (tree.format === "single_elimination") {
-    const state = applyResults(tree.bracket, results);
+    const state = applyResults(tree.bracket, results, options);
     for (const m of state.matches) {
       matches.set(matchKey(m), {
         round: m.round,
@@ -125,14 +137,15 @@ function resolve(
         winnerId: m.winnerId,
         isBye: m.isBye,
         slots: m.slots.map((s) => ({ ...s, fromResult: s.from ? "winner" : null })),
+        ...(m.outcome ? { outcome: m.outcome } : {}),
       });
     }
     return {
-      resolved: { championId: state.championId, matches },
+      resolved: { championId: state.championId, ...dq(disqualified), matches },
       invalidated: state.invalidated,
     };
   }
-  const state = applyDoubleResults(tree.bracket, results);
+  const state = applyDoubleResults(tree.bracket, results, options);
   for (const m of state.matches) {
     matches.set(matchKey(m), {
       round: m.round,
@@ -143,13 +156,17 @@ function resolve(
       winnerId: m.winnerId,
       isBye: m.isBye,
       slots: m.slots.map((s) => ({ ...s })),
+      ...(m.outcome ? { outcome: m.outcome } : {}),
     });
   }
   return {
-    resolved: { championId: state.championId, matches },
+    resolved: { championId: state.championId, ...dq(disqualified), matches },
     invalidated: state.invalidated,
   };
 }
+
+const dq = (disqualified: ReadonlySet<string>) =>
+  disqualified.size > 0 ? { disqualified: new Set(disqualified) } : {};
 
 /** Le match qui décide du titre (et le reset) se joue au BO de la finale. */
 function isFinal(tree: Bracket, match: ResolvedStageMatch): boolean {
@@ -158,8 +175,13 @@ function isFinal(tree: Bracket, match: ResolvedStageMatch): boolean {
     : match.bracket === "grand_final";
 }
 
-const statusOf = (state: EngineState): MatchStatusName | null =>
-  state === "bye" || state === "skipped" || state === "done" ? "done" : null;
+/** Statut dérivé : `forfait` pour un match décidé sans jeu (#45), `done` sinon. */
+const statusOf = (m: Pick<ResolvedStageMatch, "state" | "outcome">): MatchStatusName | null =>
+  m.state === "done" && m.outcome
+    ? "forfeit"
+    : m.state === "bye" || m.state === "skipped" || m.state === "done"
+      ? "done"
+      : null;
 
 /**
  * Matchs à créer pour une étape : tout l'arbre, exempts déjà résolus (statut `done`, sans manche,
@@ -177,7 +199,7 @@ export function generateMatches(
     round: m.round,
     number: m.number,
     bestOf: isFinal(tree, m) ? settings.finalBestOf : settings.bestOf,
-    status: statusOf(m.state) ?? "scheduled",
+    status: statusOf(m) ?? "scheduled",
     slots: m.slots.map((s) => ({ ...s, score: null })),
   }));
 }
@@ -215,13 +237,16 @@ export function rebuild(
 export interface RejectedResult {
   matchId: string;
   eventId: string;
-  winnerId: string;
+  /** null pour un double forfait (#45). */
+  winnerId: string | null;
   code: InvalidationCode;
   message: string;
 }
 
 /** État de l'étape calculé depuis l'historique. */
 export interface StageResolution {
+  /** Équipes disqualifiées de l'étape (#45) ; absent s'il n'y en a aucune. */
+  disqualified?: ReadonlySet<string>;
   resolved: ResolvedStage;
   /** Événement appliqué, par identifiant de match. */
   applied: Map<string, ValidResultEvent>;
@@ -254,6 +279,7 @@ export function resolveFromEvents(
   matches: readonly StoredMatch[],
   effective: readonly EffectiveResult[],
   rawSettings: Record<string, unknown>,
+  disqualified: ReadonlySet<string> = new Set(),
 ): StageResolution {
   const tree = rebuild(format, matches, rawSettings);
   const byId = new Map(matches.map((m) => [m.id, m]));
@@ -271,10 +297,8 @@ export function resolveFromEvents(
   for (;;) {
     const { resolved, invalidated } = resolve(
       tree,
-      candidates.map((r) => {
-        const m = byId.get(r.matchId)!;
-        return { match: { round: m.round, number: m.number }, winnerId: r.event.payload.winnerId };
-      }),
+      candidates.map((r) => toEngineResult(byId.get(r.matchId)!, r.event)),
+      disqualified,
     );
     const mismatched = candidates.filter((r) => {
       const participants = r.event.payload.participants;
@@ -312,8 +336,44 @@ export function resolveFromEvents(
       return m.round * 100_000 + m.number;
     };
     rejected.sort((x, y) => order(x.matchId) - order(y.matchId));
-    return { resolved, applied, rejected };
+    return {
+      ...(disqualified.size > 0 ? { disqualified: new Set(disqualified) } : {}),
+      resolved,
+      applied,
+      rejected,
+    };
   }
+}
+
+/** Événement en vigueur → résultat du moteur : joué, forfait ou double forfait (#45). */
+function toEngineResult(m: StoredMatch, event: ValidResultEvent): EliminationResultInput {
+  const match = { round: m.round, number: m.number };
+  const { outcome, winnerId } = event.payload;
+  if (outcome === "double_forfeit" || winnerId === null) {
+    return { match, outcome: "double_forfeit" };
+  }
+  return outcome === "forfeit" ? { match, winnerId, outcome } : { match, winnerId };
+}
+
+/**
+ * Convention de score d'un forfait (#45), réglage de phase `forfeitScore` :
+ * `min_win` (défaut) : le vainqueur est crédité du nombre minimal de manches gagnantes, l'autre 0
+ * (2-0 en BO3) ; `none` : aucune manche (0-0). Dans les deux cas, ces manches sont exclues de
+ * l'écart de manches et de la confrontation directe en manches.
+ */
+export type ForfeitScoreConvention = "min_win" | "none";
+
+export const forfeitScoreOf = (settings: Record<string, unknown>): ForfeitScoreConvention =>
+  settings.forfeitScore === "none" ? "none" : "min_win";
+
+/** Manches créditées par emplacement pour un forfait gagné par `winnerSlot`. */
+export function forfeitGamesWon(
+  bestOf: number,
+  winnerSlot: 0 | 1 | null,
+  convention: ForfeitScoreConvention,
+): [number, number] {
+  const won = convention === "min_win" ? gamesToWin(bestOf) : 0;
+  return winnerSlot === 0 ? [won, 0] : winnerSlot === 1 ? [0, won] : [0, 0];
 }
 
 /** Comparaison de JSON indépendante de l'ordre des clés (PostgreSQL `jsonb` les réordonne). */
@@ -350,16 +410,31 @@ export interface PlannedUpdate {
 export function planStage(
   matches: readonly StoredMatch[],
   { resolved, applied }: StageResolution,
+  settings: Record<string, unknown> = {},
 ): PlannedUpdate[] {
   return matches.flatMap((match) => {
     const engine = resolved.matches.get(matchKey(match));
     if (!engine) return [];
     const result = applied.get(match.id)?.payload ?? null;
+    // Victoire d'office sans événement (#45) : score de la convention de la phase
+    const walkover =
+      !result && engine.state === "done" && engine.outcome
+        ? forfeitGamesWon(
+            match.bestOf,
+            engine.winnerId === null
+              ? null
+              : engine.slots[0]?.participantId === engine.winnerId
+                ? 0
+                : 1,
+            forfeitScoreOf(settings),
+          )
+        : null;
     const slots: StoredSlot[] = engine.slots.map((slot, i) => ({
       ...slot,
-      score: result ? (result.gamesWon[i] ?? null) : null,
+      score: result ? (result.gamesWon[i] ?? null) : walkover ? (walkover[i] ?? null) : null,
     }));
-    const status = statusOf(engine.state) ?? (match.status === "done" ? "scheduled" : match.status);
+    const decided = match.status === "done" || match.status === "forfeit";
+    const status = statusOf(engine) ?? (decided ? "scheduled" : match.status);
     const games: StoredGame[] = result
       ? result.games.map((g) => ({
           number: g.number,
@@ -393,9 +468,10 @@ export function invalidations(
   const byId = new Map(matches.map((m) => [m.id, m]));
   return rejected.flatMap((r) => {
     const match = byId.get(r.matchId);
-    if (!match || match.status !== "done" || match.games.length === 0 || applied.has(r.matchId)) {
-      return [];
-    }
+    // Résultat enregistré : match joué (avec ses manches) ou forfait saisi (#45)
+    const hadResult =
+      (match?.status === "done" && match.games.length > 0) || match?.status === "forfeit";
+    if (!match || !hadResult || applied.has(r.matchId)) return [];
     const engine = resolved.matches.get(matchKey(match));
     return [
       {

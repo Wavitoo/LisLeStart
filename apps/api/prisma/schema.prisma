@@ -124,6 +124,16 @@ enum TeamMemberRole {
   SUBSTITUTE
 }
 
+/// Événement d'équipe (#45), en ajout seul : disqualification, réintégration, retard signalé
+enum CompetitionEventType {
+  /// Disqualification (payload { policy: "keep" | "void", reason? }) ; stageId null = tout le tournoi
+  DISQUALIFIED
+  /// Réintégration : lève la disqualification de même portée
+  REINSTATED
+  /// Retard signalé sur un match (payload { note?, expectedDelayMinutes? }) : informatif seulement
+  LATE
+}
+
 /// État de la synchronisation d'un tournoi importé (#57)
 enum SyncStatus {
   INACTIVE
@@ -148,6 +158,7 @@ model User {
   answers               PickemAnswer[]
   auditEntries          AuditLog[]
   resultEvents          ResultEvent[]
+  competitionEvents     CompetitionEvent[]
   ownedGroups           FriendGroup[]
   friendGroups          FriendGroupMember[]
   bracketPredictions    BracketPrediction[]
@@ -217,6 +228,7 @@ model Tournament {
   registrations           Registration[]
   registrationFields      RegistrationField[]
   teamInvites             TeamInvite[]
+  competitionEvents       CompetitionEvent[]
   createdAt               DateTime            @default(now())
 
   @@unique([source, externalId])
@@ -250,24 +262,25 @@ model Stage {
   predictionMode     PredictionMode      @default(MATCH)
   matches            Match[]
   bracketPredictions BracketPrediction[]
+  competitionEvents  CompetitionEvent[]
 
   @@unique([tournamentId, order])
   @@unique([tournamentId, externalId])
 }
 
 model Team {
-  id              String         @id @default(cuid())
+  id              String             @id @default(cuid())
   tournamentId    String
-  tournament      Tournament     @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  tournament      Tournament         @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
   name            String
   /// Nom normalisé (espaces réduits, minuscules, sans accents) des équipes créées par un
   /// capitaine (#31) ; null pour les équipes solo (nom = pseudo) et importées
   nameKey         String?
   /// Capitaine (#31) : toujours un membre de l'équipe ; null pour une équipe importée
   captainId       String?
-  captain         User?          @relation("TeamCaptain", fields: [captainId], references: [id], onDelete: SetNull)
+  captain         User?              @relation("TeamCaptain", fields: [captainId], references: [id], onDelete: SetNull)
   seed            Int?
-  checkedIn       Boolean        @default(false)
+  checkedIn       Boolean            @default(false)
   /// Identifiant de l'inscrit à la source (tournoi importé) ; null pour une équipe interne
   externalId      String?
   /// Retiré de la source (synchronisation #57) : nom remplacé, ligne gardée pour les pronostics
@@ -275,6 +288,7 @@ model Team {
   members         TeamMember[]
   registrations   Registration[]
   invites         TeamInvite[]
+  events          CompetitionEvent[]
 
   @@unique([tournamentId, externalId])
   @@unique([tournamentId, nameKey])
@@ -324,13 +338,13 @@ model TeamInvite {
 }
 
 model Match {
-  id              String        @id @default(cuid())
+  id              String             @id @default(cuid())
   stageId         String
-  stage           Stage         @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  stage           Stage              @relation(fields: [stageId], references: [id], onDelete: Cascade)
   round           Int
   number          Int
-  bestOf          Int           @default(1)
-  status          MatchStatus   @default(SCHEDULED)
+  bestOf          Int                @default(1)
+  status          MatchStatus        @default(SCHEDULED)
   scheduledAt     DateTime?
   startedAt       DateTime? // verrouillage des pronostics sur cette date (horloge serveur)
   slots           Json // participants par emplacement (2 en duel, N en FFA)
@@ -341,6 +355,7 @@ model Match {
   games           MatchGame[]
   predictions     Prediction[]
   events          ResultEvent[]
+  teamEvents      CompetitionEvent[]
 
   @@unique([stageId, round, number])
   @@unique([stageId, externalId])
@@ -371,6 +386,34 @@ model ResultEvent {
   actor     User?           @relation(fields: [actorId], references: [id])
 
   @@index([matchId, createdAt])
+  @@index([actorId])
+}
+
+/// Historique des événements d'équipe (#45) : base du calcul des disqualifications (ADR 0005).
+/// Ajout seul (client de l'application et trigger contre UPDATE) ; supprimé avec son tournoi.
+model CompetitionEvent {
+  id           String               @id @default(cuid())
+  tournamentId String
+  tournament   Tournament           @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  /// Phase visée ; null = portée tournoi (toutes les phases)
+  stageId      String?
+  stage        Stage?               @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  teamId       String
+  team         Team                 @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  /// Match concerné (LATE seulement)
+  matchId      String?
+  match        Match?               @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  type         CompetitionEventType
+  /// DISQUALIFIED : { policy, reason? } ; LATE : { note?, expectedDelayMinutes? }. Jamais de pseudo.
+  payload      Json
+  actorId      String?
+  actor        User?                @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  createdAt    DateTime             @default(now())
+
+  @@index([tournamentId, createdAt])
+  @@index([stageId])
+  @@index([teamId])
+  @@index([matchId])
   @@index([actorId])
 }
 

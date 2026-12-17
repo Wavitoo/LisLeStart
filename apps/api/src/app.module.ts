@@ -9,6 +9,7 @@ import { CheckInModule } from "./check-in/check-in.module";
 import { ClockModule } from "./common/clock";
 import { ConnectorRegistryModule, ConnectorsModule } from "./connectors/connectors.module";
 import { APP_CONFIG, loadConfig } from "./config";
+import { ForfeitsModule } from "./forfeits/forfeits.module";
 import { GamesModule } from "./games/games.module";
 import { GroupsModule } from "./groups/groups.module";
 import { HealthController } from "./health/health.controller";
@@ -57,6 +58,7 @@ class ConfigModule {}
     TeamsModule,
     CheckInModule,
     MatchesModule,
+    ForfeitsModule,
     QualificationModule,
     SyncInfraModule,
     ConnectorRegistryModule,

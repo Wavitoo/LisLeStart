@@ -44,13 +44,25 @@ export class InvalidationImpactDto {
   @ApiProperty({ example: 1 }) bracketRound!: number;
   @ApiProperty({ description: "ResultEvent qui n'est plus appliqué (il reste dans l'historique)." })
   eventId!: string;
-  @ApiProperty({ description: "Vainqueur de ce résultat." }) winnerId!: string;
   @ApiProperty({
-    enum: ["participants_changed", "winner_not_in_match", "slot_empty", "reset_not_needed"],
+    type: String,
+    nullable: true,
+    description: "Vainqueur de ce résultat ; null pour un double forfait (#45).",
+  })
+  winnerId!: string | null;
+  @ApiProperty({
+    enum: [
+      "participants_changed",
+      "winner_not_in_match",
+      "slot_empty",
+      "reset_not_needed",
+      "decided_by_walkover",
+    ],
     description:
       "participants_changed : le match n'oppose plus les mêmes participants ; " +
       "winner_not_in_match : le vainqueur ne joue plus ce match ; slot_empty : un participant " +
-      "manque ; reset_not_needed : reset de grande finale qui n'a plus lieu.",
+      "manque ; reset_not_needed : reset de grande finale qui n'a plus lieu ; " +
+      "decided_by_walkover (#45) : le match est désormais gagné d'office.",
   })
   code!: string;
   @ApiProperty({ example: "Résultat ignoré : M2.1 n'oppose plus les mêmes participants." })

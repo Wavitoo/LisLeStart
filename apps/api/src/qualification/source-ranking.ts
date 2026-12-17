@@ -21,6 +21,8 @@ import {
   computeFfaStandings,
   computeStandings,
   computeSwissStandings,
+  disqualificationPolicies,
+  excludeFromRanking,
   groupName,
   rankElimination,
   rankFfa,
@@ -32,11 +34,13 @@ import {
   type RoundRobinResult,
   type SourceRanking,
   type SwissPlayedRound,
+  type SwissResult,
+  type SwissWithdrawal,
 } from "@lislestart/engine";
 import type { Participant, Tiebreaker } from "@lislestart/shared";
 import { isEliminationFormat, participantsOf } from "../matches/bracket";
 import type { StageSnapshot, StageTeam, StoredMatch } from "../matches/matches.repository";
-import { resolveStageHistory } from "../matches/stage-recompute.service";
+import { resolveStageHistory, stageDisqualifications } from "../matches/stage-recompute.service";
 
 /** Classement source et empreinte de ses résultats (indicateur « périmé »). */
 export interface SourceStanding {
@@ -58,7 +62,11 @@ function effectiveResults(stage: StageSnapshot): EffectiveResult[] {
   ).effective;
 }
 
-/** Empreinte des résultats : identifiants des événements en vigueur et manches FFA. */
+/**
+ * Empreinte des résultats : identifiants des événements en vigueur, manches FFA et, s'il y en a,
+ * disqualifications en vigueur (#45). Sans disqualification, l'empreinte est celle d'avant #45 :
+ * aucune phase n'est déclarée périmée à tort.
+ */
 export function resultsFingerprint(stage: StageSnapshot): string {
   const effective = effectiveResults(stage)
     .map((r) => `${r.matchId}:${r.event.id}`)
@@ -67,8 +75,13 @@ export function resultsFingerprint(stage: StageSnapshot): string {
     .filter((m) => m.games.some((g) => g.ranking))
     .map((m) => `${m.id}:${JSON.stringify(m.games.map((g) => g.ranking ?? null))}`)
     .sort();
+  const disqualified = [...stageDisqualifications(stage).values()].map(
+    (d) => `${d.participantId}:${d.eventId}`,
+  );
   return createHash("sha256")
-    .update(JSON.stringify([effective, ffa]))
+    .update(
+      JSON.stringify(disqualified.length > 0 ? [effective, ffa, disqualified] : [effective, ffa]),
+    )
     .digest("hex");
 }
 
@@ -101,18 +114,22 @@ const twoPlayers = (m: StoredMatch): [string, string] | null => {
     : null;
 };
 
-/** Résultat de chaque match en duel, dans l'ordre des emplacements enregistrés par l'événement. */
-function duelResults(
-  stage: StageSnapshot,
-): Map<string, { participants: [string, string]; scores: [number, number] }> {
-  const out = new Map<string, { participants: [string, string]; scores: [number, number] }>();
+/**
+ * Résultat de chaque match en duel, dans l'ordre des emplacements enregistrés par l'événement.
+ * Forfait ou double forfait (#45) : `outcome` et `forfeitingId`, sans manche comptée.
+ */
+function duelResults(stage: StageSnapshot): Map<string, RoundRobinResult> {
+  const out = new Map<string, RoundRobinResult>();
   for (const r of effectiveResults(stage)) {
     const match = stage.matches.find((m) => m.id === r.matchId);
     const participants = r.event.payload.participants ?? (match ? twoPlayers(match) : null);
     if (!participants) continue;
+    const { outcome, forfeitingId } = r.event.payload;
     out.set(r.matchId, {
       participants: [participants[0], participants[1]],
       scores: [r.event.payload.gamesWon[0], r.event.payload.gamesWon[1]],
+      ...(outcome ? { outcome } : {}),
+      ...(outcome === "forfeit" && forfeitingId ? { forfeitingId } : {}),
     });
   }
   return out;
@@ -126,7 +143,25 @@ export function sourceStanding(
   stage: StageSnapshot,
   entrants: readonly StageTeam[],
 ): SourceStanding {
+  const { ranking, fingerprint } = rawStanding(stage, entrants);
+  // Un disqualifié (#45) n'est jamais qualifié : retiré, le suivant prend sa place
+  const excluded = new Set(stageDisqualifications(stage).keys());
+  return { ranking: excludeFromRanking(ranking, excluded), fingerprint };
+}
+
+/**
+ * Classement de la phase, disqualifiés compris (classés derniers, #45) : pour l'aperçu d'une
+ * disqualification. @throws Error (moteur) si les données sont incohérentes.
+ */
+export function stageRanking(stage: StageSnapshot, entrants: readonly StageTeam[]): SourceRanking {
+  return rawStanding(stage, entrants).ranking;
+}
+
+/** Classement de la phase, disqualifiés compris (classés derniers). */
+function rawStanding(stage: StageSnapshot, entrants: readonly StageTeam[]): SourceStanding {
   const fingerprint = resultsFingerprint(stage);
+  const disqualified = disqualificationPolicies(stageDisqualifications(stage));
+  const dqOptions = disqualified.size > 0 ? { disqualified } : {};
   if (isEliminationFormat(stage.format)) {
     if (stage.matches.length === 0) {
       return {
@@ -169,10 +204,15 @@ export function sourceStanding(
       const own: RoundRobinResult[] = results.filter(
         (r) => ids.has(r.participants[0]) && ids.has(r.participants[1]),
       );
-      return computeStandings(group, own, {
-        ...(tiebreakers ? { tiebreakers } : {}),
-        ...(points ? { points } : {}),
-      });
+      return computeStandings(
+        group,
+        own,
+        {
+          ...(tiebreakers ? { tiebreakers } : {}),
+          ...(points ? { points } : {}),
+        },
+        dqOptions,
+      );
     });
     return { ranking: rankRoundRobin(groups), fingerprint };
   }
@@ -191,23 +231,24 @@ export function sourceStanding(
         const bye = byeMatch?.slots.find((s) => s.participantId)?.participantId ?? null;
         const played = duels.flatMap((m) => {
           const r = results.get(m.id);
+          // Match d'un disqualifié sans résultat (#45) : décidé d'office par le moteur
+          const withdrawn = twoPlayers(m)!.some((id) => disqualified.has(id));
+          if (!r && withdrawn) return [];
           if (!r) {
             complete = false;
             return [];
           }
-          return [
-            {
-              round,
-              number: m.number,
-              slots: [
-                { participantId: r.participants[0], score: r.scores[0] },
-                { participantId: r.participants[1], score: r.scores[1] },
-              ] as [
-                { participantId: string; score: number },
-                { participantId: string; score: number },
-              ],
-            },
-          ];
+          const result: SwissResult = {
+            round,
+            number: m.number,
+            slots: [
+              { participantId: r.participants[0], score: r.scores[0] },
+              { participantId: r.participants[1], score: r.scores[1] },
+            ],
+            ...(r.outcome ? { outcome: r.outcome } : {}),
+            ...(r.forfeitingId ? { forfeitingId: r.forfeitingId } : {}),
+          };
+          return [result];
         });
         return {
           round,
@@ -216,8 +257,24 @@ export function sourceStanding(
           results: played,
         };
       });
+    // Disqualifiés (#45) : plus appariés après la dernière ronde où ils apparaissent
+    const withdrawals: SwissWithdrawal[] = [...disqualified].map(([participantId, policy]) => ({
+      participantId,
+      policy,
+      fromRound:
+        Math.max(
+          0,
+          ...rounds
+            .filter(
+              (r) =>
+                r.pairings.some((p) => p.slots.includes(participantId)) || r.bye === participantId,
+            )
+            .map((r) => r.round),
+        ) + 1,
+    }));
     const standings = computeSwissStandings(participants, rounds, {
       ...(planned ? { rounds: planned } : {}),
+      ...(withdrawals.length > 0 ? { withdrawals } : {}),
     });
     return { ranking: rankSwiss(standings, complete), fingerprint };
   }
@@ -240,10 +297,15 @@ export function sourceStanding(
       const games = m.games.flatMap((g) =>
         g.ranking ? [{ number: g.number, ranking: g.ranking }] : [],
       );
-      return computeFfaStandings(lobby, games, {
-        plannedGames,
-        ...(placementPoints ? { placementPoints } : {}),
-      });
+      return computeFfaStandings(
+        lobby,
+        games,
+        {
+          plannedGames,
+          ...(placementPoints ? { placementPoints } : {}),
+        },
+        dqOptions,
+      );
     });
   return { ranking: rankFfa(lobbies), fingerprint };
 }

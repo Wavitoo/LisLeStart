@@ -200,8 +200,16 @@ export function stageOutcomes(
     const engine = resolution.resolved.matches.get(matchKey(m));
     const event = resolution.applied.get(m.id);
     let outcome: BracketMatchOutcome;
-    if (engine?.state === "skipped" || m.status === "forfeit") outcome = { status: "void" };
-    else if (m.status === "done" && event) {
+    // Forfait saisi ou victoire d'office d'un tournoi interne (#45) : noté comme un match joué
+    const winnerByForfeit =
+      m.status === "forfeit" &&
+      (engine?.outcome === "forfeit" || engine?.outcome === "walkover") &&
+      engine.winnerId
+        ? engine.winnerId
+        : null;
+    if (winnerByForfeit) outcome = { status: "walkover", winnerId: winnerByForfeit };
+    else if (engine?.state === "skipped" || m.status === "forfeit") outcome = { status: "void" };
+    else if (m.status === "done" && event && event.payload.winnerId !== null) {
       outcome = { status: "resolved", winnerId: event.payload.winnerId };
     } else outcome = { status: "pending" };
     return { match: refOf(m), outcome };
@@ -214,9 +222,16 @@ export function scorePicks(
   picks: readonly BracketPickInput[],
   outcomes: readonly { match: MatchRef; outcome: BracketMatchOutcome }[],
   scoring: PredictionScoringSettings,
+  disqualified?: ReadonlySet<string>,
 ): { points: number | null; max: number; breakdown: BracketPickPoints[] } {
   const { engine, positions, unknown } = toEnginePicks(bracket, picks, "match_removed");
-  const score = scoreBracketPrediction(bracket.tree, engine, outcomes, scoring);
+  const score = scoreBracketPrediction(
+    bracket.tree,
+    engine,
+    outcomes,
+    scoring,
+    disqualified ? { disqualified } : {},
+  );
   // Un élément par choix (doublons ignorés), dans l'ordre de la liste ; match retiré : void
   const rows: { index: number; row: BracketPickPoints }[] = [
     ...unknown.map((u) => ({
@@ -243,6 +258,7 @@ export function scorePicks(
           roundIndex: b.roundIndex,
           roundPoints: b.roundPoints,
           points: b.points,
+          ...(b.disqualified ? { disqualified: true as const } : {}),
         },
       };
     }),
@@ -271,7 +287,13 @@ export function planBracketPoints(
   if (predictions.length === 0) return [];
   const outcomes = stageOutcomes(bracket, resolution);
   return predictions.flatMap((prediction) => {
-    const { points, breakdown } = scorePicks(bracket, prediction.picks, outcomes, scoring);
+    const { points, breakdown } = scorePicks(
+      bracket,
+      prediction.picks,
+      outcomes,
+      scoring,
+      resolution.disqualified,
+    );
     if (points === prediction.points && sameJson(breakdown, prediction.pointsBreakdown)) return [];
     return [{ id: prediction.id, points, breakdown }];
   });
