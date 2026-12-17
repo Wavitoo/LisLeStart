@@ -40,6 +40,23 @@ export type UpdateTeamInput = z.output<typeof updateTeamSchema>;
 export const memberRoleSchema = z.strictObject({ role: roleSchema }, unknownField);
 export type MemberRoleInput = z.output<typeof memberRoleSchema>;
 
+/** POST /teams/:id/members/swap (#45) : un titulaire contre un remplaçant de l'équipe. */
+const memberId = (label: string) =>
+  z
+    .string({ error: `Indique le ${label}.` })
+    .min(1, { error: `Indique le ${label}.` })
+    .max(64, { error: "Identifiant trop long." });
+export const swapMembersSchema = z
+  .strictObject(
+    { starterUserId: memberId("titulaire"), substituteUserId: memberId("remplaçant") },
+    unknownField,
+  )
+  .refine((v) => v.starterUserId !== v.substituteUserId, {
+    path: ["substituteUserId"],
+    error: "Le remplaçant doit être un autre membre que le titulaire.",
+  });
+export type SwapMembersInput = z.output<typeof swapMembersSchema>;
+
 /** POST /teams/:id/captain */
 export const captainSchema = z.strictObject(
   { userId: z.string({ error: "Indique le membre qui devient capitaine." }).min(1).max(64) },

@@ -70,6 +70,11 @@ export class TeamNameTakenError extends Error {}
 /** Le joueur est déjà membre d'une équipe de ce tournoi (contrainte unique). */
 export class AlreadyInTeamError extends Error {}
 
+export interface TeamMatchActivity {
+  busy: boolean;
+  finished: boolean;
+}
+
 /** Opérations d'une transaction d'équipe : celles des inscriptions (#30), plus les équipes. */
 export interface TeamsTransaction extends RegistrationsTransaction {
   teamTournament(id: string): Promise<TeamTournament | null>;
@@ -92,6 +97,12 @@ export interface TeamsTransaction extends RegistrationsTransaction {
   /** @throws AlreadyInTeamError */
   addMember(team: StoredTeam, userId: string, role: TeamMemberRole): Promise<void>;
   setMemberRole(teamId: string, userId: string, role: TeamMemberRole): Promise<void>;
+  /**
+   * Activité de l'équipe dans les matchs générés (#45) : `busy` si un de ses matchs est en
+   * cours ou en litige ; `finished` si toutes les phases sont générées et qu'aucun match du
+   * tournoi ne reste à jouer.
+   */
+  teamMatchActivity(tournamentId: string, teamId: string): Promise<TeamMatchActivity>;
   removeMember(teamId: string, userId: string): Promise<void>;
   /** @throws TeamNameTakenError */
   updateTeam(
@@ -220,6 +231,30 @@ export class PrismaTeamsTransaction
 
   findTeam(id: string): Promise<StoredTeam | null> {
     return this.db.team.findUnique({ where: { id }, select: teamSelect });
+  }
+
+  async teamMatchActivity(tournamentId: string, teamId: string): Promise<TeamMatchActivity> {
+    const stages = await this.db.stage.findMany({
+      where: { tournamentId },
+      select: { matches: { select: { status: true, slots: true } } },
+    });
+    const matches = stages.flatMap((s) => s.matches);
+    const plays = (slots: unknown) =>
+      Array.isArray(slots) &&
+      slots.some(
+        (s) =>
+          typeof s === "object" &&
+          s !== null &&
+          (s as { participantId?: unknown }).participantId === teamId,
+      );
+    const busy = matches.some(
+      (m) => (m.status === "LIVE" || m.status === "DISPUTED") && plays(m.slots),
+    );
+    const finished =
+      stages.length > 0 &&
+      stages.every((s) => s.matches.length > 0) &&
+      matches.every((m) => m.status === "DONE" || m.status === "FORFEIT");
+    return { busy, finished };
   }
 
   async teamOfUser(tournamentId: string, userId: string): Promise<StoredTeam | null> {

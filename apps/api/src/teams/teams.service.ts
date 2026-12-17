@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import {
   rosterSlots,
   teamNameKey,
@@ -31,6 +31,7 @@ import {
 import {
   captainMustTransfer,
   captainOrAdminOnly,
+  matchInProgress,
   memberNotFound,
   membersOnly,
   noTeam,
@@ -39,6 +40,7 @@ import {
   soloTournament,
   teamConflict,
   teamNotFound,
+  tournamentFinished,
 } from "./teams.errors";
 import {
   AlreadyInTeamError,
@@ -50,7 +52,7 @@ import {
   type TeamTournament,
 } from "./teams.repository";
 import { toInvitationView, type InvitationView } from "./invitation-view";
-import type { CreateTeamInput, UpdateTeamInput } from "./teams.schemas";
+import type { CreateTeamInput, SwapMembersInput, UpdateTeamInput } from "./teams.schemas";
 
 // --- Vues renvoyées par l'API ---------------------------------------------------------------
 
@@ -404,6 +406,62 @@ export class TeamsService {
       const view = await this.view(tx, { ...ctx, members: await tx.members(ctx.team.id) }, user);
       if (view.checkIn) view.checkIn.cancelledByRosterChange = cancelled;
       return view;
+    });
+  }
+
+  /**
+   * Échange titulaire / remplaçant (#45), par le capitaine ou un administrateur. Seul changement
+   * de composition permis après le verrou : les effectifs ne bougent pas. Refusé pendant un match
+   * en cours ou en litige de l'équipe, et une fois toutes les phases terminées.
+   */
+  async swapMembers(teamId: string, input: SwapMembersInput, user: AuthUser): Promise<TeamView> {
+    return this.teams.transaction(async (tx) => {
+      const ctx = await this.lock(tx, teamId);
+      this.assertCaptainOrAdmin(ctx.team, user);
+      const starter = ctx.members.find((m) => m.userId === input.starterUserId);
+      const substitute = ctx.members.find((m) => m.userId === input.substituteUserId);
+      if (!starter || !substitute) throw memberNotFound();
+      const errors = [
+        ...(starter.role === "starter"
+          ? []
+          : [{ field: "starterUserId", message: "Ce membre n'est pas titulaire." }]),
+        ...(substitute.role === "substitute"
+          ? []
+          : [{ field: "substituteUserId", message: "Ce membre n'est pas remplaçant." }]),
+      ];
+      if (errors.length > 0) {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: "Certains champs sont invalides.",
+          errors,
+        });
+      }
+      if (await this.isLocked(tx, ctx.t)) {
+        const activity = await tx.teamMatchActivity(ctx.t.id, ctx.team.id);
+        if (activity.finished) throw tournamentFinished();
+        if (activity.busy) throw matchInProgress();
+      }
+      const roster = rosterWith(
+        ctx.members
+          .filter((m) => m.userId !== starter.userId)
+          .concat({
+            ...starter,
+            role: "substitute",
+          }),
+        substitute.userId,
+        "starter",
+      );
+      const check = validateRoster(roster, ctx.info);
+      if (!check.valid) throw rosterFull(check.issues);
+      await tx.setMemberRole(ctx.team.id, starter.userId, "substitute");
+      await tx.setMemberRole(ctx.team.id, substitute.userId, "starter");
+      await this.record(tx, user.id, "team.members.swapped", ctx.team, {
+        tournamentId: ctx.t.id,
+        out: { userId: starter.userId, from: "starter", to: "substitute" },
+        in: { userId: substitute.userId, from: "substitute", to: "starter" },
+      });
+      await this.afterRosterChange(tx, ctx, user.id);
+      return this.view(tx, { ...ctx, members: await tx.members(ctx.team.id) }, user);
     });
   }
 

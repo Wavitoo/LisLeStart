@@ -33,6 +33,8 @@ export interface TeamsState extends State {
   teamInfo: Record<string, { name: string; teamSizeMin: number; maxSubs: number }>;
   teamMeta: Record<string, TeamMeta>;
   invites: MemoryInvite[];
+  /** Activité des matchs par équipe (#45), fixée par le test ; absente : ni en cours ni finie. */
+  matchActivity?: Record<string, { busy: boolean; finished: boolean }>;
 }
 
 const JOINED_AT = new Date("2027-01-01T00:00:00.000Z");
@@ -180,6 +182,10 @@ export class MemoryTeamsTransaction extends MemoryTransaction implements TeamsTr
     if (await this.teamOfUser(team.tournamentId, userId)) throw new AlreadyInTeamError();
     this.s.teams.find((x) => x.id === team.id)!.members.push(userId);
     this.ensureMeta(team.id).roles[userId] = role;
+  }
+
+  async teamMatchActivity(_tournamentId: string, teamId: string) {
+    return this.t.matchActivity?.[teamId] ?? { busy: false, finished: false };
   }
 
   async setMemberRole(teamId: string, userId: string, role: TeamMemberRole) {

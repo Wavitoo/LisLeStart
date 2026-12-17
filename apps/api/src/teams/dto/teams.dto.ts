@@ -52,6 +52,20 @@ export class MemberRoleDto {
   @ApiProperty({ enum: TEAM_ROLES, example: "substitute" }) role!: string;
 }
 
+export class SwapMembersDto {
+  @ApiProperty({ example: "clx0joueur00000000000002", description: "Titulaire qui sort." })
+  starterUserId!: string;
+  @ApiProperty({ example: "clx0joueur00000000000005", description: "Remplaçant qui entre." })
+  substituteUserId!: string;
+}
+
+export class RosterLockedHintDto {
+  @ApiProperty({ example: "swap" }) action!: string;
+  @ApiProperty({ example: "POST" }) method!: string;
+  @ApiProperty({ example: "/teams/{id}/members/swap" }) path!: string;
+  @ApiProperty() message!: string;
+}
+
 export class CaptainDto {
   @ApiProperty({ example: "clx0joueur00000000000002", description: "Membre de l'équipe." })
   userId!: string;
@@ -269,6 +283,8 @@ export class TeamConflictDto {
       "no_free_slot",
       "uses_above_free_slots",
       "invitation_limit",
+      "match_in_progress",
+      "tournament_finished",
     ],
     example: "roster_full",
   })
@@ -277,6 +293,11 @@ export class TeamConflictDto {
   message!: string;
   @ApiPropertyOptional({ type: [RosterIssueDto], description: "roster_full : problèmes précis." })
   issues?: RosterIssueDto[];
+  @ApiPropertyOptional({
+    type: RosterLockedHintDto,
+    description: "roster_locked (#45) : l'échange titulaire / remplaçant reste possible.",
+  })
+  hint?: RosterLockedHintDto;
 }
 
 export class InvitationGoneDto {
