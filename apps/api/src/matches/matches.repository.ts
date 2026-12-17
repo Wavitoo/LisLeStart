@@ -65,6 +65,13 @@ export interface StoredMatch {
   status: MatchStatusName;
   scheduledAt: Date | null;
   startedAt: Date | null;
+  /**
+   * Verrou figé des pronostics (#46), posé quand l'horaire change après le verrou. Absent tant
+   * qu'il n'y en a pas : la forme des réponses ne change pas.
+   */
+  lockedAt?: Date | null;
+  /** Origine de l'horaire (#46) ; absent tant que le match n'est pas planifié par #46. */
+  scheduleSource?: "ROUND" | "MANUAL" | null;
   slots: StoredSlot[];
   games: StoredGame[];
   /**
@@ -239,6 +246,12 @@ export interface MatchesTransaction {
   setPredictionPoints(ids: string[], points: number | null): Promise<void>;
   /** Pronostics d'arbre complet de l'étape (#53). */
   bracketPredictionsOf(stageId: string): Promise<StoredBracketPrediction[]>;
+  /**
+   * Recopie les horaires par tour de l'étape (#46) sur ses matchs non démarrés dont l'horaire
+   * n'est pas fixé à la main (génération et regénération). Facultatif : sans planification,
+   * rien ne change.
+   */
+  applyRoundSchedules?(stageId: string): Promise<void>;
   /** Fixe les points et leur détail d'un pronostic d'arbre (état dérivé du recalcul). */
   setBracketPredictionPoints(
     id: string,
@@ -319,8 +332,19 @@ const matchInclude = {
 /** Sans les champs de la source : la forme de l'API ne dépend pas de l'origine du match. */
 type MatchRow = Omit<
   Prisma.MatchGetPayload<{ include: typeof matchInclude }>,
-  "externalId" | "sourceRemovedAt"
-> & { sourceRemovedAt?: Date | null };
+  | "externalId"
+  | "sourceRemovedAt"
+  | "lockedAt"
+  | "scheduleSource"
+  | "estimatedDurationMinutes"
+  | "stationId"
+  | "calledAt"
+  | "callCount"
+> & {
+  sourceRemovedAt?: Date | null;
+  lockedAt?: Date | null;
+  scheduleSource?: "ROUND" | "MANUAL" | null;
+};
 
 /** Ligne Prisma → forme de l'API. Exportée pour les tests. */
 export function toStoredMatch(row: MatchRow): StoredMatch {
@@ -336,6 +360,9 @@ export function toStoredMatch(row: MatchRow): StoredMatch {
     slots: toStoredSlots(row.slots),
     games: row.games.map(toStoredGame),
     ...(row.sourceRemovedAt ? { sourceRemovedAt: row.sourceRemovedAt } : {}),
+    // Planification (#46) : présents seulement quand ils sont fixés
+    ...(row.lockedAt ? { lockedAt: row.lockedAt } : {}),
+    ...(row.scheduleSource ? { scheduleSource: row.scheduleSource } : {}),
   };
 }
 
@@ -556,6 +583,26 @@ export class PrismaMatchesTransaction implements MatchesTransaction {
       await this.db.prediction.updateMany({
         where: { id: { in: ids.slice(i, i + POINTS_BATCH) } },
         data: { points },
+      });
+    }
+  }
+
+  async applyRoundSchedules(stageId: string): Promise<void> {
+    const rounds = await this.db.roundSchedule.findMany({
+      where: { stageId },
+      select: { round: true, startsAt: true },
+    });
+    for (const r of rounds) {
+      // Jamais un horaire MANUAL, jamais un match démarré, terminé ou exempt (statut DONE)
+      await this.db.match.updateMany({
+        where: {
+          stageId,
+          round: r.round,
+          status: "SCHEDULED",
+          startedAt: null,
+          OR: [{ scheduleSource: null }, { scheduleSource: "ROUND" }],
+        },
+        data: { scheduledAt: r.startsAt, scheduleSource: "ROUND" },
       });
     }
   }

@@ -43,6 +43,7 @@ export class MemoryMatchStartRepository extends MatchStartRepository {
             status: match.status,
             scheduledAt: match.scheduledAt,
             startedAt: match.startedAt,
+            ...(match.lockedAt ? { lockedAt: match.lockedAt } : {}),
             slots: match.slots,
             readOnly: tournament.readOnly,
           });

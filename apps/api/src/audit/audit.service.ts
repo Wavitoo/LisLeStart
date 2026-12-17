@@ -97,6 +97,18 @@ export const AUDIT_ACTIONS = [
   "dispute.resolved",
   "dispute.superseded",
   "dispute.evidence.expired",
+  /**
+   * Planification (#46) : identifiants (acteur, tournoi, phase, match, poste), horaires, durées,
+   * décalage et comptes seulement. Jamais de pseudo, de nom d'équipe, de note ni de jeton.
+   */
+  "schedule.round.changed",
+  "schedule.match.changed",
+  "schedule.shifted",
+  "station.created",
+  "station.updated",
+  "station.deleted",
+  "match.called",
+  "match.call.cancelled",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

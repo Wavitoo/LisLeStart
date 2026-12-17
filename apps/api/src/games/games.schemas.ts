@@ -15,6 +15,13 @@ export const createGameSchema = z.strictObject(
       .trim()
       .min(1, { error: "Donne un nom au jeu." })
       .max(80, { error: "Le nom du jeu fait 80 caractères maximum." }),
+    /** Durée estimée d'un match (#46), utilisée quand ni le match, ni le tour, ni la phase n'en fixent. */
+    defaultMatchDurationMinutes: z
+      .number({ error: "La durée estimée d'un match est un nombre de minutes." })
+      .int({ error: "La durée estimée d'un match est un nombre entier de minutes." })
+      .min(5, { error: "La durée estimée d'un match est d'au moins 5 minutes." })
+      .max(720, { error: "La durée estimée d'un match est de 720 minutes (12 h) au plus." })
+      .optional(),
   },
   unknownField,
 );

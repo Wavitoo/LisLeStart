@@ -41,6 +41,8 @@ export class MemoryMatchPredictionsRepository extends MatchPredictionsRepository
       status: match.status,
       scheduledAt: match.scheduledAt,
       startedAt: match.startedAt,
+      // Verrou figé (#46), comme le dépôt Prisma : présent seulement quand il est fixé
+      ...(match.lockedAt ? { lockedAt: match.lockedAt } : {}),
       slots: match.slots,
     });
   }
@@ -61,10 +63,11 @@ export class MemoryMatchPredictionsRepository extends MatchPredictionsRepository
       isPublic: tournament.isPublic ?? true,
       matches: this.base.state.matches
         .filter((m) => m.stageId === stageId)
-        .map(({ status, scheduledAt, startedAt, slots }) => ({
+        .map(({ status, scheduledAt, startedAt, lockedAt, slots }) => ({
           status,
           scheduledAt,
           startedAt,
+          ...(lockedAt ? { lockedAt } : {}),
           slots,
         })),
     });

@@ -48,6 +48,7 @@ type Origin =
 function settingsOf(tournament: StoredTournament): TournamentSettings {
   const result = tournamentSettingsSchema.safeParse({
     location: tournament.location,
+    ...(tournament.timezone ? { timezone: tournament.timezone } : {}),
     visibility: tournament.visibility,
     participantMode: tournament.participantMode,
     teamSize: tournament.teamSize,

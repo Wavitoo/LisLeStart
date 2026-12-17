@@ -4,6 +4,7 @@ import {
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
+  type OnGatewayConnection,
   type OnGatewayInit,
 } from "@nestjs/websockets";
 import type {
@@ -42,6 +43,12 @@ const INVALID: RealtimeAck = {
 
 export const roomOf = ({ type, id }: RealtimeSubscription): string => `${type}:${id}`;
 
+/**
+ * Salle privée d'un utilisateur (#46) : rejointe automatiquement à la connexion avec une session
+ * valide, jamais par `subscribe` (qui n'accepte que tournament et match).
+ */
+export const userRoomOf = (userId: string): string => `user:${userId}`;
+
 function parseSubscription(body: unknown): RealtimeSubscription | null {
   if (typeof body !== "object" || body === null) return null;
   const { type, id } = body as Record<string, unknown>;
@@ -64,7 +71,9 @@ function readCookie(header: string | undefined, name: string): string | undefine
  * pas de compte ; un tournoi privé est réservé aux administrateurs en attendant les inscriptions.
  */
 @WebSocketGateway()
-export class RealtimeGateway implements OnGatewayInit<RealtimeServer> {
+export class RealtimeGateway
+  implements OnGatewayInit<RealtimeServer>, OnGatewayConnection<RealtimeSocket>
+{
   @WebSocketServer()
   server!: RealtimeServer;
 
@@ -79,6 +88,12 @@ export class RealtimeGateway implements OnGatewayInit<RealtimeServer> {
     server.use((socket, next) => {
       this.identify(socket).then(() => next(), next);
     });
+  }
+
+  /** Notifications (#46) : la salle de l'utilisateur identifié, et aucune autre. */
+  async handleConnection(socket: RealtimeSocket): Promise<void> {
+    const user = socket.data.user;
+    if (user) await socket.join(userRoomOf(user.id));
   }
 
   private async identify(socket: RealtimeSocket): Promise<void> {
@@ -124,8 +139,9 @@ export class RealtimeGateway implements OnGatewayInit<RealtimeServer> {
     return { ok: true };
   }
 
-  /** Rooms suivies, sans la room privée que Socket.IO crée pour chaque socket. */
+  /** Rooms suivies, sans la room privée de Socket.IO ni celle de l'utilisateur (#46). */
   private subscriptionCount(socket: RealtimeSocket): number {
-    return [...socket.rooms].filter((room) => room !== socket.id).length;
+    const own = socket.data.user ? userRoomOf(socket.data.user.id) : null;
+    return [...socket.rooms].filter((room) => room !== socket.id && room !== own).length;
   }
 }

@@ -25,9 +25,9 @@ export class GamesService {
     return game;
   }
 
-  async create({ name }: CreateGameInput): Promise<StoredGame> {
+  async create({ name, defaultMatchDurationMinutes }: CreateGameInput): Promise<StoredGame> {
     try {
-      return await this.games.create(name);
+      return await this.games.create(name, defaultMatchDurationMinutes);
     } catch (error) {
       if (error instanceof GameNameTakenError) {
         throw new ConflictException("Un jeu porte déjà ce nom.");

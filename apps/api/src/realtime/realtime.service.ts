@@ -1,6 +1,11 @@
 import { Injectable } from "@nestjs/common";
-import type { MatchUpdatedEvent, StandingsUpdatedEvent } from "@lislestart/shared";
-import { RealtimeGateway, roomOf } from "./realtime.gateway";
+import type {
+  MatchUpdatedEvent,
+  NotificationNewEvent,
+  ScheduleUpdatedEvent,
+  StandingsUpdatedEvent,
+} from "@lislestart/shared";
+import { RealtimeGateway, roomOf, userRoomOf } from "./realtime.gateway";
 
 /**
  * Diffusion des changements aux clients abonnés. À appeler après l'enregistrement en base
@@ -19,6 +24,18 @@ export class RealtimeService {
         roomOf({ type: "match", id: event.matchId }),
       ])
       .emit("match:updated", event);
+  }
+
+  /** Notification (#46) : UNIQUEMENT vers la salle privée de son destinataire. */
+  notification(userId: string, event: NotificationNewEvent): void {
+    this.gateway.server?.to(userRoomOf(userId)).emit("notification:new", event);
+  }
+
+  /** Planification changée (#46), vers les abonnés du tournoi. */
+  scheduleUpdated(event: ScheduleUpdatedEvent): void {
+    this.gateway.server
+      ?.to(roomOf({ type: "tournament", id: event.tournamentId }))
+      .emit("schedule:updated", event);
   }
 
   standingsUpdated(event: StandingsUpdatedEvent): void {

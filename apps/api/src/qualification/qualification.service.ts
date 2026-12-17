@@ -25,6 +25,7 @@ import type {
   PlacementSlotView,
   QualificationPreview,
   QualificationWarning,
+  LostScheduleWarning,
   StageGenerationView,
   StageQualificationSettings,
   StageQualificationView,
@@ -414,12 +415,27 @@ export class QualificationService {
     }
     const seeded = await this.resolveSeeds(tx, target, teams);
     const rows = engineCall(() => generateMatches(format, seeded.teams, target.settings));
+    // Planification (#46) : horaires fixés à la main sur des matchs que la regénération supprime
+    const kept = new Set(rows.map(matchKey));
+    const scheduleWarnings: LostScheduleWarning[] = target.matches
+      .filter((m) => m.scheduleSource === "MANUAL" && !kept.has(matchKey(m)))
+      .map((m) => ({
+        code: "MANUAL_SCHEDULE_LOST" as const,
+        round: m.round,
+        number: m.number,
+        scheduledAt: m.scheduledAt?.toISOString() ?? null,
+        message:
+          `Le match M${m.round}.${m.number} est supprimé par la regénération : son horaire ` +
+          "fixé à la main est perdu.",
+      }));
     const { regenerated, invalidated } = await this.writeMatches(
       tx,
       target,
       rows,
       confirmInvalidation,
     );
+    // Horaires par tour (#46) recopiés sur les matchs créés ou gardés (jamais un horaire MANUAL)
+    await tx.matches.applyRoundSchedules?.(target.id);
 
     const seeds = [...seeded.teams]
       .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0))
@@ -462,6 +478,7 @@ export class QualificationService {
       seeds,
       invalidated,
       warnings: seeded.warnings,
+      ...(scheduleWarnings.length > 0 ? { scheduleWarnings } : {}),
     };
   }
 

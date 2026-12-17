@@ -202,7 +202,8 @@ const modeField = (stage: StageSnapshot) =>
   stage.predictionMode ? { predictionMode: stage.predictionMode } : {};
 
 export function toView(
-  { sourceRemovedAt: _removed, ...match }: StoredMatch,
+  // Champs internes de la planification (#46) : servis par les routes de planification
+  { sourceRemovedAt: _removed, lockedAt: _locked, scheduleSource: _source, ...match }: StoredMatch,
   resolved: ResolvedStage,
 ): MatchView {
   const engine = resolved.matches.get(matchKey(match));
@@ -339,6 +340,8 @@ export class MatchesService {
         assertTeamsComplete(await tx.incompleteTeams(stage.tournament.id));
         const rows = engineCall(() => generateMatches(format, teams, stage.settings));
         await tx.createMatches(stageId, rows);
+        // Horaires par tour déjà fixés (#46) : recopiés sur les nouveaux matchs
+        await tx.applyRoundSchedules?.(stageId);
         const created = await tx.loadStage(stageId);
         if (!created) throw stageNotFound();
         return this.stageView(created);
