@@ -168,6 +168,12 @@ model User {
   /// Équipes dont l'utilisateur est capitaine (#31)
   captainOf             Team[]              @relation("TeamCaptain")
   createdTeamInvites    TeamInvite[]
+  /// Déclarations de résultat et litiges (#44)
+  resultDeclarations    ResultDeclaration[]
+  openedDisputes        Dispute[]           @relation("DisputeOpener")
+  resolvedDisputes      Dispute[]           @relation("DisputeResolver")
+  disputeStatements     DisputeStatement[]
+  disputeEvidence       DisputeEvidence[]
 }
 
 model Game {
@@ -269,18 +275,18 @@ model Stage {
 }
 
 model Team {
-  id              String             @id @default(cuid())
+  id              String              @id @default(cuid())
   tournamentId    String
-  tournament      Tournament         @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  tournament      Tournament          @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
   name            String
   /// Nom normalisé (espaces réduits, minuscules, sans accents) des équipes créées par un
   /// capitaine (#31) ; null pour les équipes solo (nom = pseudo) et importées
   nameKey         String?
   /// Capitaine (#31) : toujours un membre de l'équipe ; null pour une équipe importée
   captainId       String?
-  captain         User?              @relation("TeamCaptain", fields: [captainId], references: [id], onDelete: SetNull)
+  captain         User?               @relation("TeamCaptain", fields: [captainId], references: [id], onDelete: SetNull)
   seed            Int?
-  checkedIn       Boolean            @default(false)
+  checkedIn       Boolean             @default(false)
   /// Identifiant de l'inscrit à la source (tournoi importé) ; null pour une équipe interne
   externalId      String?
   /// Retiré de la source (synchronisation #57) : nom remplacé, ligne gardée pour les pronostics
@@ -289,6 +295,11 @@ model Team {
   registrations   Registration[]
   invites         TeamInvite[]
   events          CompetitionEvent[]
+  /// Déclarations de résultat et litiges (#44)
+  declarations    ResultDeclaration[]
+  decidedDisputes Dispute[]
+  statements      DisputeStatement[]
+  evidence        DisputeEvidence[]
 
   @@unique([tournamentId, externalId])
   @@unique([tournamentId, nameKey])
@@ -338,13 +349,13 @@ model TeamInvite {
 }
 
 model Match {
-  id              String             @id @default(cuid())
+  id              String              @id @default(cuid())
   stageId         String
-  stage           Stage              @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  stage           Stage               @relation(fields: [stageId], references: [id], onDelete: Cascade)
   round           Int
   number          Int
-  bestOf          Int                @default(1)
-  status          MatchStatus        @default(SCHEDULED)
+  bestOf          Int                 @default(1)
+  status          MatchStatus         @default(SCHEDULED)
   scheduledAt     DateTime?
   startedAt       DateTime? // verrouillage des pronostics sur cette date (horloge serveur)
   slots           Json // participants par emplacement (2 en duel, N en FFA)
@@ -356,6 +367,9 @@ model Match {
   predictions     Prediction[]
   events          ResultEvent[]
   teamEvents      CompetitionEvent[]
+  /// Déclarations des camps et litiges (#44)
+  declarations    ResultDeclaration[]
+  disputes        Dispute[]
 
   @@unique([stageId, round, number])
   @@unique([stageId, externalId])
@@ -384,6 +398,8 @@ model ResultEvent {
   type      ResultEventType
   actorId   String?
   actor     User?           @relation(fields: [actorId], references: [id])
+  /// Litiges tranchés par cet événement (#44)
+  disputes  Dispute[]
 
   @@index([matchId, createdAt])
   @@index([actorId])
@@ -621,4 +637,169 @@ model TournamentSync {
   updatedAt           DateTime   @updatedAt
 
   @@index([enabled, nextRunAt])
+}
+
+/// Statut d'une déclaration de résultat (#44). Une seule ACTIVE par camp et par match (index
+/// unique partiel, voir la migration).
+enum DeclarationStatus {
+  /// En vigueur : attend la déclaration des autres camps, ou gelée par un litige ouvert
+  ACTIVE
+  /// Tous les camps ont concordé : le résultat est enregistré (ResultEvent CONFIRMED)
+  CONFIRMED
+  /// Retirée par son camp avant toute confirmation
+  WITHDRAWN
+  /// Remplacée : nouvelle déclaration du camp, décision de l'administrateur ou saisie directe
+  SUPERSEDED
+  /// Match à rejouer (décision REPLAY) : gardée pour l'historique, sans effet
+  ARCHIVED
+}
+
+/// Statut d'un litige (#44) ; un seul OPEN par match (index unique partiel).
+enum DisputeStatus {
+  OPEN
+  /// Tranché par l'administrateur (décision, note, auteur)
+  RESOLVED
+  /// Clos sans décision : l'administrateur a saisi le résultat par une autre route (#35, #45)
+  SUPERSEDED
+}
+
+/// Origine d'un litige (#44)
+enum DisputeTrigger {
+  /// Déclarations des camps différentes (ouverture automatique)
+  CONFLICT
+  /// Un camp conteste la déclaration de l'autre
+  CONTEST
+}
+
+/// Décision de l'administrateur sur un litige (#44)
+enum DisputeDecision {
+  /// Retient la déclaration d'un camp (decidedTeamId)
+  ACCEPT_DECLARATION
+  /// Résultat saisi par l'administrateur, mêmes règles que #35
+  SET_RESULT
+  /// Forfait d'un camp (decidedTeamId) ou double forfait (decidedTeamId null), chemin de #45
+  FORFEIT
+  /// Déclarations archivées, le match se rejoue et se redéclare
+  REPLAY
+}
+
+/// Nature d'une preuve (#44)
+enum EvidenceKind {
+  /// Image PNG, JPEG ou WebP envoyée, stockée sous une clé aléatoire
+  FILE
+  /// Lien https, jamais suivi ni récupéré par le serveur
+  LINK
+}
+
+/// Déclaration du résultat d'un match par un camp (#44) : capitaine de l'équipe, ou le joueur
+/// en solo (capitaine de son équipe d'un joueur). Jamais publique.
+model ResultDeclaration {
+  id           String            @id @default(cuid())
+  matchId      String
+  match        Match             @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  /// Camp qui déclare
+  teamId       String
+  team         Team              @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  declaredById String?
+  declaredBy   User?             @relation(fields: [declaredById], references: [id], onDelete: SetNull)
+  /// Résultat normalisé { kind, games } dans l'ordre des emplacements ; aucun texte libre
+  payload      Json
+  status       DeclarationStatus @default(ACTIVE)
+  /// Litige ouvert sur cette déclaration (gelée tant qu'il est OPEN)
+  disputeId    String?
+  dispute      Dispute?          @relation(fields: [disputeId], references: [id], onDelete: SetNull)
+  createdAt    DateTime          @default(now())
+  /// Fin de validité : confirmée, retirée, remplacée ou archivée
+  closedAt     DateTime?
+
+  @@index([matchId, status])
+  @@index([teamId])
+  @@index([declaredById])
+  @@index([disputeId])
+}
+
+/// Litige sur le résultat d'un match (#44), tranché par un administrateur. Jamais public.
+model Dispute {
+  id             String              @id @default(cuid())
+  matchId        String
+  match          Match               @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  trigger        DisputeTrigger
+  openedById     String?
+  openedBy       User?               @relation("DisputeOpener", fields: [openedById], references: [id], onDelete: SetNull)
+  openedAt       DateTime            @default(now())
+  status         DisputeStatus       @default(OPEN)
+  /// Différences entre les déclarations, champ par champ (moteur : reconcileDeclarations)
+  differences    Json                @default("[]")
+  decision       DisputeDecision?
+  /// Camp retenu (ACCEPT_DECLARATION) ou forfait (FORFEIT) ; null pour un double forfait
+  decidedTeamId  String?
+  decidedTeam    Team?               @relation(fields: [decidedTeamId], references: [id], onDelete: SetNull)
+  resolvedById   String?
+  resolvedBy     User?               @relation("DisputeResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  /// Clôture (RESOLVED ou SUPERSEDED) : point de départ de la conservation des preuves
+  resolvedAt     DateTime?
+  /// Note obligatoire de l'administrateur, texte brut (jamais dans le journal d'audit)
+  resolutionNote String?             @db.VarChar(2000)
+  /// Résultat enregistré par la décision (ACCEPT_DECLARATION, SET_RESULT, FORFEIT)
+  resultEventId  String?
+  resultEvent    ResultEvent?        @relation(fields: [resultEventId], references: [id], onDelete: SetNull)
+  declarations   ResultDeclaration[]
+  statements     DisputeStatement[]
+  evidence       DisputeEvidence[]
+
+  @@index([matchId])
+  @@index([status, openedAt])
+  @@index([openedById])
+  @@index([resolvedById])
+  @@index([decidedTeamId])
+  @@index([resultEventId])
+}
+
+/// Déclaration écrite d'un camp dans un litige (#44) : une seule par camp, texte brut borné.
+model DisputeStatement {
+  id        String   @id @default(cuid())
+  disputeId String
+  dispute   Dispute  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  teamId    String
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  authorId  String?
+  author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  text      String   @db.VarChar(2000)
+  createdAt DateTime @default(now())
+
+  @@unique([disputeId, teamId])
+  @@index([teamId])
+  @@index([authorId])
+}
+
+/// Preuve d'un camp dans un litige (#44) : image stockée (clé aléatoire, jamais le nom du
+/// fichier envoyé) ou lien https jamais suivi. Supprimée après la durée de conservation.
+model DisputeEvidence {
+  id           String       @id @default(cuid())
+  disputeId    String
+  dispute      Dispute      @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  teamId       String
+  team         Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  uploadedById String?
+  uploadedBy   User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  kind         EvidenceKind
+  /// FILE : clé UUID aléatoire dans le stockage, jamais exposée par l'API
+  storageKey   String?      @unique
+  /// FILE : type détecté par les octets (image/png, image/jpeg, image/webp)
+  mime         String?
+  size         Int?
+  /// FILE : empreinte SHA-256 (hexadécimal) du fichier stocké
+  sha256       String?
+  width        Int?
+  height       Int?
+  /// LINK : adresse https, affichée comme texte
+  url          String?      @db.VarChar(2048)
+  createdAt    DateTime     @default(now())
+  /// Date de suppression prévue (clôture du litige + durée de conservation) ; null tant qu'OPEN
+  expiresAt    DateTime?
+
+  @@index([disputeId, teamId])
+  @@index([teamId])
+  @@index([uploadedById])
+  @@index([expiresAt])
 }

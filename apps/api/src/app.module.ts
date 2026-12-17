@@ -8,6 +8,7 @@ import { BadgesModule } from "./badges/badges.module";
 import { CheckInModule } from "./check-in/check-in.module";
 import { ClockModule } from "./common/clock";
 import { ConnectorRegistryModule, ConnectorsModule } from "./connectors/connectors.module";
+import { DisputesInfraModule, DisputesModule } from "./disputes/disputes.module";
 import { APP_CONFIG, loadConfig } from "./config";
 import { ForfeitsModule } from "./forfeits/forfeits.module";
 import { GamesModule } from "./games/games.module";
@@ -57,8 +58,10 @@ class ConfigModule {}
     RegistrationsModule,
     TeamsModule,
     CheckInModule,
+    DisputesInfraModule,
     MatchesModule,
     ForfeitsModule,
+    DisputesModule,
     QualificationModule,
     SyncInfraModule,
     ConnectorRegistryModule,

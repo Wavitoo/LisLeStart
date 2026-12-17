@@ -162,6 +162,8 @@ export class ImportedTournamentsService {
       return { tournamentId: id, deleted };
     });
     await this.forget(externalId);
+    // Fichiers rattachés au tournoi supprimé (preuves de litige, #44) : une panne n'annule rien
+    await this.hooks?.forgetTournament?.(id).catch(() => undefined);
     return view;
   }
 

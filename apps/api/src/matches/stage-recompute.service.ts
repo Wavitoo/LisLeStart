@@ -15,6 +15,7 @@ import {
 } from "@lislestart/engine";
 import { AuditService } from "../audit/audit.service";
 import { Clock } from "../common/clock";
+import { ResultClaimsCloser } from "../disputes/result-claims.closer";
 import {
   BracketMismatchError,
   invalidations,
@@ -160,6 +161,9 @@ export class StageRecomputeService {
     private readonly audit: AuditService,
     // Horloge du serveur (#45) : début des matchs décidés d'office ; facultative pour les tests
     @Optional() private readonly clock?: Clock,
+    // Déclarations et litiges en cours d'un match décidé par une autre voie (#44) : clos dans la
+    // même transaction ; facultatif pour les tests qui construisent le service à la main
+    @Optional() private readonly claims?: ResultClaimsCloser,
   ) {}
 
   /**
@@ -233,6 +237,15 @@ export class StageRecomputeService {
     if (!saved) throw new ConcurrentWriteError();
     const savedResolution = resolveAnyStage(saved, format);
     const changed = new Set(updates.map((u) => u.match.id));
+
+    // Déclarations et litige d'un match désormais décidé (#44) : clos, jamais laissés en cours
+    if (!imported && this.claims) {
+      await this.claims.closeDecided(
+        tx,
+        saved.matches.filter((m) => changed.has(m.id)),
+        cause,
+      );
+    }
 
     // Points des pronostics des matchs réécrits : résolus, recalculés ou remis à null
     const predictions = await tx.predictionsOf([...changed]);

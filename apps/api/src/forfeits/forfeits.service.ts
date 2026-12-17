@@ -187,155 +187,176 @@ export class ForfeitsService {
   /** POST /matches/:id/forfeit */
   async forfeit(matchId: string, input: ForfeitInput, actor: AuthUser): Promise<ForfeitView> {
     return this.write(async (tx) => {
-      const stageId = await tx.stageIdOfMatch(matchId);
-      if (!stageId || !(await tx.matches.lockStage(stageId))) throw matchNotFound();
-      const stage = await tx.matches.loadStage(stageId);
-      const match = stage?.matches.find((m) => m.id === matchId);
-      if (!stage || !match) throw matchNotFound();
-      if (stage.tournament.readOnly || stage.tournament.source !== "internal") {
-        throw conflict("tournoi_importe", IMPORTED);
-      }
-      const format = this.eliminationFormat(stage);
-
-      const current = resolveStageHistory(stage, format);
-      const engine = current.resolved.matches.get(matchKey(match));
-      if (!engine || engine.isBye || engine.state === "bye" || engine.state === "skipped") {
-        throw conflict("match_non_joue", "Ce match ne se joue pas (exempt ou reset inutile).");
-      }
-      if (match.status === "disputed") {
-        throw conflict(
-          "match_en_litige",
-          "Ce match est en litige : l'administrateur doit d'abord le trancher.",
-        );
-      }
-      const [a, b] = engine.slots.map((s) => s.participantId);
-      if (!a || !b) {
-        throw conflict(
-          "emplacement_vide",
-          "Ce match attend encore un participant : le forfait se déclare quand les deux équipes sont connues.",
-        );
-      }
-      if (input.forfeitingTeamId !== undefined && ![a, b].includes(input.forfeitingTeamId)) {
-        throw badRequest([
-          { field: "forfeitingTeamId", message: "Cette équipe ne joue pas ce match." },
-        ]);
-      }
-      const previous = current.applied.get(match.id);
-      if (!previous && engine.state === "done" && engine.outcome) {
-        throw conflict(
-          "deja_gagne_d_office",
-          "Ce match est déjà gagné d'office (équipe disqualifiée ou emplacement vide) : réintègre l'équipe pour le rejouer.",
-        );
-      }
-
-      const both = input.both === true;
-      const outcome = both ? "double_forfeit" : "forfeit";
-      const same =
-        previous?.payload.outcome === outcome &&
-        (both || previous.payload.forfeitingId === input.forfeitingTeamId);
-      if (same) {
-        const resolved = current.resolved;
-        return {
-          match: withLateness(toView(match, resolved), stage),
-          changed: [],
-          invalidated: [],
-          rescoredPredictions: 0,
-          rescoredBracketPredictions: 0,
-          staleStages: [],
-          alreadyApplied: true,
-          warnings: [],
-        };
-      }
-
-      const forfeitingId = both ? null : input.forfeitingTeamId!;
-      const winnerId = forfeitingId === null ? null : forfeitingId === a ? b : a;
-      const winnerSlot = winnerId === null ? null : winnerId === a ? 0 : 1;
-      const payload: ResultPayload = {
-        outcome,
-        ...(forfeitingId ? { forfeitingId } : {}),
-        winnerId,
-        participants: [a, b],
-        gamesWon: forfeitGamesWon(match.bestOf, winnerSlot, forfeitScoreOf(stage.settings)),
-        games: [],
-        ...(input.reason ? { reason: input.reason } : {}),
-      };
-      const type = previous ? "CORRECTED" : "ENTERED";
-      const createdAt = nextEventDate(stage.events, this.clock.now());
-
-      // Simulation : l'historique plus le forfait, sans rien écrire (mécanisme de #49)
-      const candidate: StoredResultEvent = {
-        id: "forfait-en-attente",
-        matchId: match.id,
-        type,
-        source: "INTERNAL",
-        actorId: actor.id,
-        createdAt,
-        payload,
-      };
-      const simulated = resolveStageHistory(stage, format, [candidate]);
-      const impacts = invalidations(stage.matches, simulated).filter((i) => i.matchId !== match.id);
-      if (impacts.length > 0 && !input.confirmInvalidation) {
-        throw conflict(
-          "invalidation_required",
-          `Ce forfait invalide ${impacts.length} résultat(s) en aval. Renvoie la requête avec ` +
-            "confirmInvalidation: true pour les remettre à zéro.",
-          { impacts },
-        );
-      }
-
-      const eventId = await tx.matches.createResultEvent({
-        matchId: match.id,
-        actorId: actor.id,
-        type,
-        source: "INTERNAL",
-        createdAt,
-        payload: toJson(payload),
-      });
-      const out = await this.recomputer.recompute(tx.matches, stageId, format, {
-        actorId: actor.id,
-        eventId,
-      });
-      const saved = out.stage.matches.find((m) => m.id === match.id)!;
-      const staleStages = await this.staleStages(tx, [out.stage]);
-
-      await this.audit.record(
-        {
-          actorId: actor.id,
-          action: "match.forfeit",
-          target: `match:${match.id}`,
-          before: toJson({
-            status: match.status,
-            eventId: previous?.id ?? null,
-            winnerId: previous?.payload.winnerId ?? null,
-          }),
-          after: toJson({
-            tournamentId: stage.tournament.id,
-            stageId,
-            eventId,
-            outcome,
-            forfeitingTeamId: forfeitingId,
-            winnerId,
-            status: saved.status,
-            invalidated: out.invalidated.map((i) => i.matchId),
-          }),
-        },
-        tx.db,
-      );
-
-      const resolved = out.resolution.resolved;
-      return {
-        match: withLateness(toView(saved, resolved), out.stage),
-        changed: out.stage.matches
-          .filter((m) => out.changed.has(m.id))
-          .map((m) => toView(m, resolved)),
-        invalidated: out.invalidated,
-        rescoredPredictions: out.rescoredPredictions,
-        rescoredBracketPredictions: out.rescoredBracketPredictions,
-        staleStages,
-        alreadyApplied: false,
-        warnings: [FORFEIT_POINTS, ...staleWarnings(staleStages)],
-      };
+      const { eventId, ...view } = await this.forfeitIn(tx, matchId, input, actor);
+      void eventId; // interne : la réponse de #45 reste inchangée
+      return view;
     });
+  }
+
+  /**
+   * Forfait dans une transaction déjà ouverte : le chemin de POST /matches/:id/forfeit, réutilisé
+   * par la décision FORFEIT sur un litige (#44), qui ajoute la référence du litige au payload.
+   * `eventId` : événement écrit, null si le forfait était déjà appliqué.
+   */
+  async forfeitIn(
+    tx: ForfeitsTransaction,
+    matchId: string,
+    input: ForfeitInput,
+    actor: Pick<AuthUser, "id">,
+    references?: { disputeId: string },
+  ): Promise<ForfeitView & { eventId: string | null }> {
+    const stageId = await tx.stageIdOfMatch(matchId);
+    if (!stageId || !(await tx.matches.lockStage(stageId))) throw matchNotFound();
+    const stage = await tx.matches.loadStage(stageId);
+    const match = stage?.matches.find((m) => m.id === matchId);
+    if (!stage || !match) throw matchNotFound();
+    if (stage.tournament.readOnly || stage.tournament.source !== "internal") {
+      throw conflict("tournoi_importe", IMPORTED);
+    }
+    const format = this.eliminationFormat(stage);
+
+    const current = resolveStageHistory(stage, format);
+    const engine = current.resolved.matches.get(matchKey(match));
+    if (!engine || engine.isBye || engine.state === "bye" || engine.state === "skipped") {
+      throw conflict("match_non_joue", "Ce match ne se joue pas (exempt ou reset inutile).");
+    }
+    if (match.status === "disputed") {
+      throw conflict(
+        "match_en_litige",
+        "Ce match est en litige : l'administrateur doit d'abord le trancher.",
+      );
+    }
+    const [a, b] = engine.slots.map((s) => s.participantId);
+    if (!a || !b) {
+      throw conflict(
+        "emplacement_vide",
+        "Ce match attend encore un participant : le forfait se déclare quand les deux équipes sont connues.",
+      );
+    }
+    if (input.forfeitingTeamId !== undefined && ![a, b].includes(input.forfeitingTeamId)) {
+      throw badRequest([
+        { field: "forfeitingTeamId", message: "Cette équipe ne joue pas ce match." },
+      ]);
+    }
+    const previous = current.applied.get(match.id);
+    if (!previous && engine.state === "done" && engine.outcome) {
+      throw conflict(
+        "deja_gagne_d_office",
+        "Ce match est déjà gagné d'office (équipe disqualifiée ou emplacement vide) : réintègre l'équipe pour le rejouer.",
+      );
+    }
+
+    const both = input.both === true;
+    const outcome = both ? "double_forfeit" : "forfeit";
+    const same =
+      previous?.payload.outcome === outcome &&
+      (both || previous.payload.forfeitingId === input.forfeitingTeamId);
+    if (same) {
+      const resolved = current.resolved;
+      return {
+        eventId: null,
+        match: withLateness(toView(match, resolved), stage),
+        changed: [],
+        invalidated: [],
+        rescoredPredictions: 0,
+        rescoredBracketPredictions: 0,
+        staleStages: [],
+        alreadyApplied: true,
+        warnings: [],
+      };
+    }
+
+    const forfeitingId = both ? null : input.forfeitingTeamId!;
+    const winnerId = forfeitingId === null ? null : forfeitingId === a ? b : a;
+    const winnerSlot = winnerId === null ? null : winnerId === a ? 0 : 1;
+    const payload: ResultPayload = {
+      outcome,
+      ...(forfeitingId ? { forfeitingId } : {}),
+      winnerId,
+      participants: [a, b],
+      gamesWon: forfeitGamesWon(match.bestOf, winnerSlot, forfeitScoreOf(stage.settings)),
+      games: [],
+      ...(input.reason ? { reason: input.reason } : {}),
+      ...references,
+    };
+    const type = previous ? "CORRECTED" : "ENTERED";
+    const createdAt = nextEventDate(stage.events, this.clock.now());
+
+    // Simulation : l'historique plus le forfait, sans rien écrire (mécanisme de #49)
+    const candidate: StoredResultEvent = {
+      id: "forfait-en-attente",
+      matchId: match.id,
+      type,
+      source: "INTERNAL",
+      actorId: actor.id,
+      createdAt,
+      payload,
+    };
+    const simulated = resolveStageHistory(stage, format, [candidate]);
+    const impacts = invalidations(stage.matches, simulated).filter((i) => i.matchId !== match.id);
+    if (impacts.length > 0 && !input.confirmInvalidation) {
+      throw conflict(
+        "invalidation_required",
+        `Ce forfait invalide ${impacts.length} résultat(s) en aval. Renvoie la requête avec ` +
+          "confirmInvalidation: true pour les remettre à zéro.",
+        { impacts },
+      );
+    }
+
+    const eventId = await tx.matches.createResultEvent({
+      matchId: match.id,
+      actorId: actor.id,
+      type,
+      source: "INTERNAL",
+      createdAt,
+      payload: toJson(payload),
+    });
+    const out = await this.recomputer.recompute(tx.matches, stageId, format, {
+      actorId: actor.id,
+      eventId,
+    });
+    const saved = out.stage.matches.find((m) => m.id === match.id)!;
+    const staleStages = await this.staleStages(tx, [out.stage]);
+
+    await this.audit.record(
+      {
+        actorId: actor.id,
+        action: "match.forfeit",
+        target: `match:${match.id}`,
+        before: toJson({
+          status: match.status,
+          eventId: previous?.id ?? null,
+          winnerId: previous?.payload.winnerId ?? null,
+        }),
+        after: toJson({
+          tournamentId: stage.tournament.id,
+          stageId,
+          eventId,
+          outcome,
+          forfeitingTeamId: forfeitingId,
+          winnerId,
+          status: saved.status,
+          invalidated: out.invalidated.map((i) => i.matchId),
+          ...references,
+        }),
+      },
+      tx.db,
+    );
+
+    const resolved = out.resolution.resolved;
+    return {
+      eventId,
+      match: withLateness(toView(saved, resolved), out.stage),
+      changed: out.stage.matches
+        .filter((m) => out.changed.has(m.id))
+        .map((m) => toView(m, resolved)),
+      invalidated: out.invalidated,
+      rescoredPredictions: out.rescoredPredictions,
+      rescoredBracketPredictions: out.rescoredBracketPredictions,
+      staleStages,
+      alreadyApplied: false,
+      warnings: [FORFEIT_POINTS, ...staleWarnings(staleStages)],
+    };
   }
 
   /** GET /tournaments/:id/teams/:teamId/disqualification-preview — aucune écriture. */

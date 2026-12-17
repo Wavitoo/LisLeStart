@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
+    "@fastify/multipart": "^10.1.10",
     "@fastify/static": "^10.1.9",
     "@lislestart/engine": "workspace:*",
     "@lislestart/shared": "workspace:*",

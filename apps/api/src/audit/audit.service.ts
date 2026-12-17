@@ -80,6 +80,23 @@ export const AUDIT_ACTIONS = [
   "match.late",
   /** Échange titulaire / remplaçant en cours de tournoi (#45) : identifiants et rôles seulement. */
   "team.members.swapped",
+  /**
+   * Déclarations de résultat et litiges (#44) : identifiants (acteur, tournoi, match, équipe,
+   * déclaration, litige, preuve, événement), décision, type et empreinte d'un fichier. Jamais de
+   * pseudo, de texte libre (déclaration écrite, note), de lien ni de nom de fichier.
+   */
+  "result.declared",
+  "result.declaration.withdrawn",
+  "result.declaration.superseded",
+  "result.confirmed",
+  "result.contested",
+  "dispute.opened",
+  "dispute.statement.added",
+  "dispute.evidence.added",
+  "dispute.evidence.removed",
+  "dispute.resolved",
+  "dispute.superseded",
+  "dispute.evidence.expired",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
