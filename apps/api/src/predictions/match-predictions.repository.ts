@@ -25,6 +25,8 @@ export interface PredictionTargetMatch {
   scheduledAt: Date | null;
   /** Verrouillage des pronostics (horloge du serveur). */
   startedAt: Date | null;
+  /** Verrou figé par une reprogrammation (#46) ; absent tant qu'il n'y en a pas. */
+  lockedAt?: Date | null;
   slots: StoredSlot[];
 }
 
@@ -62,7 +64,10 @@ export interface PredictionTransaction {
 /** Une phase vue par le verrouillage : visibilité du tournoi et matchs (exempts compris). */
 export interface PredictionTargetStage {
   isPublic: boolean;
-  matches: Pick<PredictionTargetMatch, "status" | "scheduledAt" | "startedAt" | "slots">[];
+  matches: Pick<
+    PredictionTargetMatch,
+    "status" | "scheduledAt" | "startedAt" | "lockedAt" | "slots"
+  >[];
 }
 
 /** Pronostic de l'utilisateur, avec son match. */
@@ -92,6 +97,7 @@ const matchSelect = {
   status: true,
   scheduledAt: true,
   startedAt: true,
+  lockedAt: true,
   slots: true,
   stage: {
     select: {
@@ -119,6 +125,7 @@ function toTarget(row: MatchRow): PredictionTargetMatch {
     status: row.status.toLowerCase() as MatchStatusName,
     scheduledAt: row.scheduledAt,
     startedAt: row.startedAt,
+    ...(row.lockedAt ? { lockedAt: row.lockedAt } : {}),
     slots: toStoredSlots(row.slots),
   };
 }
@@ -158,7 +165,9 @@ export class PrismaMatchPredictionsRepository extends MatchPredictionsRepository
       where: { id: stageId },
       select: {
         tournament: { select: { isPublic: true } },
-        matches: { select: { status: true, scheduledAt: true, startedAt: true, slots: true } },
+        matches: {
+          select: { status: true, scheduledAt: true, startedAt: true, lockedAt: true, slots: true },
+        },
       },
     });
     if (!row) return null;
@@ -168,6 +177,7 @@ export class PrismaMatchPredictionsRepository extends MatchPredictionsRepository
         status: m.status.toLowerCase() as MatchStatusName,
         scheduledAt: m.scheduledAt,
         startedAt: m.startedAt,
+        ...(m.lockedAt ? { lockedAt: m.lockedAt } : {}),
         slots: toStoredSlots(m.slots),
       })),
     };

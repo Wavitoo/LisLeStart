@@ -146,6 +146,8 @@ export function toStoredTournament(row: TournamentRow): StoredTournament {
     startsAt: row.startsAt,
     endsAt: row.endsAt,
     location: row.location.toLowerCase() as Location,
+    // Lignes simulées des tests antérieurs à #46 : pas de colonne
+    ...(row.timezone ? { timezone: row.timezone } : {}),
     visibility: row.isPublic ? "public" : "invite",
     participantMode: solo ? "solo" : "team",
     teamSize: { min: row.teamSizeMin, max: row.teamSize },
@@ -246,6 +248,7 @@ export class PrismaTournamentsRepository extends TournamentsRepository {
             startsAt: tournament.startsAt,
             endsAt: tournament.endsAt,
             location: toDbLocation(tournament.location),
+            ...(tournament.timezone ? { timezone: tournament.timezone } : {}),
             isPublic: tournament.visibility === "public",
             teamSizeMin: tournament.teamSize.min,
             teamSize: tournament.teamSize.max,

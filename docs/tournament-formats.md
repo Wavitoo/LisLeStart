@@ -763,6 +763,8 @@ Une erreur à n'importe quelle étape annule tout. Regénérer est permis tant q
 
 ### Journal d'audit
 
+**Planification (#46).** Après une génération ou une regénération, l'horaire des tours (`RoundSchedule`) est réappliqué aux matchs qui suivent leur tour. Un match dont l'horaire était fixé à la main et que la regénération **supprime** est signalé dans `scheduleWarnings` (`MANUAL_SCHEDULE_LOST`), absent sinon. Voir [schedule.md](schedule.md).
+
 `stage.qualification.changed` (règle avant et après : places, comptes), `stage.seeding.changed` (mode et nombre d'équipes), `stage.generated` (qualifiés, matchs, regénération, pronostics invalidés). Acteur, cible `stage:<id>`, **aucun nom** d'équipe ni de joueur.
 
 ### Phases sources en poules, suisse ou FFA

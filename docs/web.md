@@ -72,7 +72,7 @@ Types dans `packages/shared`. Tant que ces routes n'existent pas côté API, le 
 | `GET /tournaments/:id`              | `TournamentDetail`               | 404 si inconnu ou non public                            |
 | `GET /tournaments/:id/bracket`      | `TournamentBracketResponse`      | Voir [mobile.md](mobile.md), avec les ajouts ci-dessous |
 | `GET /tournaments/:id/participants` | `TournamentParticipantsResponse` | Tête de série, joueurs inscrits (équipes), check-in     |
-| `GET /tournaments/:id/schedule`     | `{ matches: ScheduledMatch[] }`  | Tous formats ; heure, tour, poste, état, score          |
+| `GET /tournaments/:id/schedule`     | `TournamentScheduleDto` (#46)    | Par jour (fuseau du tournoi) et tour ; voir schedule.md |
 | `GET /tournaments/:id/standings`    | `{ stages: StageStandings[] }`   | Par étape, puis par poule ; `points` null pour un arbre |
 
 Ajouts au contrat de l'arbre, tous facultatifs (le mobile n'est pas touché) :
@@ -131,32 +131,32 @@ Points d'un membre : somme des points de ses pronostics et de ses Pick'em résol
 
 Types dans `packages/shared`. Seules `GET/POST /games` et `POST /games/:id/statistics` existent côté API ; le reste est simulé par `createMockAdminStore()` avec `API_MOCK=true` (rechercher « panne » sur la page d'imports simule un start.gg qui ne répond pas). Les écritures répondent `AdminWriteResponse` (`message` affiché à l'administrateur) ou une erreur 400/404/409 avec `message`. Chaque écriture marquée « audit » est inscrite au journal d'audit.
 
-| Route                                                 | Corps / réponse                                   | Notes                                                  |
-| ----------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------ |
-| `GET /admin/overview`                                 | `AdminOverview`                                   |                                                        |
-| `GET /admin/tournaments`                              | `AdminTournamentSummary[]`                        | Brouillons, privés et importés compris                 |
-| `GET /admin/tournaments/:id`                          | `AdminTournamentDetail`                           | 404 si inconnu                                         |
-| `POST /admin/tournaments/:id/duplicate`               | → `CreatedTournament`                             | Sans inscrits ni matchs ; refusé si importé            |
-| `POST /admin/tournaments/:id/template`                | `{ name }`                                        |                                                        |
-| `PATCH /admin/tournaments/:id/registrations/:regId`   | `{ status: RegistrationStatus }`                  |                                                        |
-| `PUT /admin/tournaments/:id/check-in`                 | `{ window: { opensAt, closesAt } \| null }`       |                                                        |
-| `POST /admin/tournaments/:id/check-in/replace-absent` | —                                                 | Absents remplacés par la liste d'attente               |
-| `PUT /admin/tournaments/:id/seeding`                  | `{ mode: SeedingMode, order: string[] }`          | `order` : ids d'inscription, ignoré en auto            |
-| `PATCH /admin/matches/:id/schedule`                   | `{ scheduledAt, durationMinutes, station }`       |                                                        |
-| `POST /admin/matches/:id/result`                      | `MatchResultInput`                                | Audit, recalcul en cascade                             |
-| `POST /admin/tournaments/:id/imports`                 | `{ kind: FileImportKind, rows: FileImportRow[] }` | Revalidé ligne par ligne, même mécanique qu'une saisie |
-| `DELETE /admin/file-imports/:id`                      | —                                                 | Dernier import seulement                               |
-| `GET /admin/tournaments/:id/prediction-settings`      | `PredictionSettings[]`                            | Une entrée par étape                                   |
-| `PUT /admin/stages/:id/prediction-settings`           | `PredictionSettings`                              |                                                        |
-| `GET /admin/tournaments/:id/pickem`                   | `AdminPickemResponse`                             | `statistics` : seulement celles relevées               |
-| `POST /admin/tournaments/:id/pickem`                  | `PickemQuestionInput`                             | Audit ; refuser un sujet non résoluble                 |
-| `POST /admin/pickem/:id/cancel`                       | `{ reason }`                                      | Participants prévenus avec le motif                    |
-| `GET /admin/disputes`                                 | `Dispute[]`                                       |                                                        |
-| `POST /admin/disputes/:id/decision`                   | `DisputeDecisionInput`                            | Audit, recalcul en cascade                             |
-| `GET /admin/startgg`                                  | `StartggStatusResponse`                           | État, limites de requêtes, imports                     |
-| `GET /admin/startgg/search?q=`                        | `StartggSearchResult[]`                           | Nom ou URL ; 503 si start.gg ne répond pas             |
-| `POST /admin/startgg/imports`                         | `{ slug }`                                        | Tournoi importé en lecture seule                       |
-| `POST /admin/startgg/imports/:tournamentId/sync`      | —                                                 | Synchro immédiate                                      |
+| Route                                                 | Corps / réponse                                        | Notes                                                  |
+| ----------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
+| `GET /admin/overview`                                 | `AdminOverview`                                        |                                                        |
+| `GET /admin/tournaments`                              | `AdminTournamentSummary[]`                             | Brouillons, privés et importés compris                 |
+| `GET /admin/tournaments/:id`                          | `AdminTournamentDetail`                                | 404 si inconnu                                         |
+| `POST /admin/tournaments/:id/duplicate`               | → `CreatedTournament`                                  | Sans inscrits ni matchs ; refusé si importé            |
+| `POST /admin/tournaments/:id/template`                | `{ name }`                                             |                                                        |
+| `PATCH /admin/tournaments/:id/registrations/:regId`   | `{ status: RegistrationStatus }`                       |                                                        |
+| `PUT /admin/tournaments/:id/check-in`                 | `{ window: { opensAt, closesAt } \| null }`            |                                                        |
+| `POST /admin/tournaments/:id/check-in/replace-absent` | —                                                      | Absents remplacés par la liste d'attente               |
+| `PUT /admin/tournaments/:id/seeding`                  | `{ mode: SeedingMode, order: string[] }`               | `order` : ids d'inscription, ignoré en auto            |
+| `PATCH /matches/:id/schedule` (#46, sans `/admin`)    | `{ scheduledAt, estimatedDurationMinutes, stationId }` | Voir [schedule.md](schedule.md) ; réservé aux admins   |
+| `POST /admin/matches/:id/result`                      | `MatchResultInput`                                     | Audit, recalcul en cascade                             |
+| `POST /admin/tournaments/:id/imports`                 | `{ kind: FileImportKind, rows: FileImportRow[] }`      | Revalidé ligne par ligne, même mécanique qu'une saisie |
+| `DELETE /admin/file-imports/:id`                      | —                                                      | Dernier import seulement                               |
+| `GET /admin/tournaments/:id/prediction-settings`      | `PredictionSettings[]`                                 | Une entrée par étape                                   |
+| `PUT /admin/stages/:id/prediction-settings`           | `PredictionSettings`                                   |                                                        |
+| `GET /admin/tournaments/:id/pickem`                   | `AdminPickemResponse`                                  | `statistics` : seulement celles relevées               |
+| `POST /admin/tournaments/:id/pickem`                  | `PickemQuestionInput`                                  | Audit ; refuser un sujet non résoluble                 |
+| `POST /admin/pickem/:id/cancel`                       | `{ reason }`                                           | Participants prévenus avec le motif                    |
+| `GET /admin/disputes`                                 | `Dispute[]`                                            |                                                        |
+| `POST /admin/disputes/:id/decision`                   | `DisputeDecisionInput`                                 | Audit, recalcul en cascade                             |
+| `GET /admin/startgg`                                  | `StartggStatusResponse`                                | État, limites de requêtes, imports                     |
+| `GET /admin/startgg/search?q=`                        | `StartggSearchResult[]`                                | Nom ou URL ; 503 si start.gg ne répond pas             |
+| `POST /admin/startgg/imports`                         | `{ slug }`                                             | Tournoi importé en lecture seule                       |
+| `POST /admin/startgg/imports/:tournamentId/sync`      | —                                                      | Synchro immédiate                                      |
 
 ## Tests
 

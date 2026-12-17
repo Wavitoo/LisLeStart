@@ -21,6 +21,7 @@ import {
   type StoredTeamEvent,
 } from "../src/matches/matches.repository";
 import type { MemoryDisputesState } from "./memory-disputes";
+import type { MemoryScheduleState } from "./memory-schedule";
 import type { MemoryPrisma } from "./support";
 
 interface MemoryTournament {
@@ -78,6 +79,8 @@ export interface Mutable {
   teamEvents?: (StoredTeamEvent & { tournamentId: string })[];
   /** Déclarations, litiges et preuves (#44) ; absent tant qu'aucun n'est écrit. */
   disputes?: MemoryDisputesState;
+  /** Planification et notifications (#46) ; absent tant que rien n'est planifié. */
+  schedule?: MemoryScheduleState;
 }
 
 /** Pronostics d'arbre d'un état, créés à la première écriture. */
@@ -292,6 +295,18 @@ export class MemoryMatchesRepository extends MatchesRepository {
               pointsBreakdown,
             })),
         ),
+      // Horaires par tour (#46) recopiés à la génération, comme le dépôt Prisma
+      applyRoundSchedules: async (stageId: string) => {
+        for (const r of state.schedule?.rounds.filter((x) => x.stageId === stageId) ?? []) {
+          for (const m of state.matches) {
+            if (m.stageId !== stageId || m.round !== r.round) continue;
+            if (m.status !== "scheduled" || m.startedAt !== null) continue;
+            if (m.scheduleSource === "MANUAL") continue;
+            m.scheduledAt = new Date(r.startsAt);
+            m.scheduleSource = "ROUND";
+          }
+        }
+      },
       setBracketPredictionPoints: async (
         id: string,
         points: number | null,

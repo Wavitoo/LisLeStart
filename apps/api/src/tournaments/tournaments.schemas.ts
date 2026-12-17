@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidTimeZone } from "../notifications/notifications.text";
 
 /** Plafonds validés par l'API (la base ne vérifie que la cohérence des tailles d'équipe). */
 export const MAX_TEAM_SIZE = 20;
@@ -90,6 +91,13 @@ const commonSettings = {
     .default(null),
   /** Nombre de qualifiés pour l'étape suivante ; null sur la dernière étape. */
   qualifiers: count("Le nombre de qualifiés", 2, MAX_CAPACITY).nullable().default(null),
+  /** Durée estimée d'un match de l'étape (#46) ; absente : celle du jeu, sinon 30 minutes. */
+  matchDurationMinutes: z
+    .number({ error: "La durée estimée d'un match est un nombre de minutes." })
+    .int({ error: "La durée estimée d'un match est un nombre entier de minutes." })
+    .min(5, { error: "La durée estimée d'un match est d'au moins 5 minutes." })
+    .max(720, { error: "La durée estimée d'un match est de 720 minutes (12 h) au plus." })
+    .optional(),
 };
 
 const stageSettings = <S extends z.ZodRawShape>(shape: S) =>
@@ -157,6 +165,18 @@ export type StageInput = z.infer<typeof stageSchema>;
  */
 const settingsShape = {
   location: z.enum(LOCATIONS, { error: "Lieu : « online », « onsite » ou « mixed »." }),
+  /**
+   * Fuseau horaire IANA du tournoi (#46), pour l'affichage des horaires seulement (les verrous
+   * restent en UTC). Absent : Europe/Paris. Le front peut proposer celui du navigateur.
+   */
+  timezone: z
+    .string({ error: "Le fuseau horaire est un nom IANA, par exemple « Europe/Paris »." })
+    .trim()
+    .max(64, { error: "Le fuseau horaire est un nom IANA, par exemple « Europe/Paris »." })
+    .refine(isValidTimeZone, {
+      error: "Fuseau horaire inconnu : utilise un nom IANA, par exemple « Europe/Paris ».",
+    })
+    .optional(),
   visibility: z.enum(VISIBILITIES, {
     error: "Visibilité : « public » ou « invite » (sur invitation).",
   }),

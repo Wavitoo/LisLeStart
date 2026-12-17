@@ -10,6 +10,8 @@ export interface StartableMatch {
   status: MatchStatusName;
   scheduledAt: Date | null;
   startedAt: Date | null;
+  /** Verrou figé par une reprogrammation (#46) ; absent tant qu'il n'y en a pas. */
+  lockedAt?: Date | null;
   slots: StoredSlot[];
   /** Tournoi importé (start.gg, fichier) : ses matchs suivent la source. */
   readOnly: boolean;
@@ -68,6 +70,7 @@ export class PrismaMatchStartRepository extends MatchStartRepository {
                 status: true,
                 scheduledAt: true,
                 startedAt: true,
+                lockedAt: true,
                 slots: true,
                 stage: { select: { tournament: { select: { readOnly: true } } } },
               },
@@ -79,6 +82,7 @@ export class PrismaMatchStartRepository extends MatchStartRepository {
               status: row.status.toLowerCase() as MatchStatusName,
               scheduledAt: row.scheduledAt,
               startedAt: row.startedAt,
+              ...(row.lockedAt ? { lockedAt: row.lockedAt } : {}),
               slots: toStoredSlots(row.slots),
               readOnly: row.stage.tournament.readOnly,
             };

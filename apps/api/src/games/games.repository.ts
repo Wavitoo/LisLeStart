@@ -14,6 +14,8 @@ export interface StoredStat {
 export interface StoredGame {
   id: string;
   name: string;
+  /** Durée estimée d'un match (#46) ; null ou absente : 30 minutes par défaut. */
+  defaultMatchDurationMinutes?: number | null;
   statistics: StoredStat[];
 }
 
@@ -30,7 +32,7 @@ export abstract class GamesRepository {
   abstract list(): Promise<StoredGame[]>;
   abstract findById(id: string): Promise<StoredGame | null>;
   /** @throws GameNameTakenError */
-  abstract create(name: string): Promise<StoredGame>;
+  abstract create(name: string, defaultMatchDurationMinutes?: number): Promise<StoredGame>;
   /** @throws GameNotFoundError, StatKeyTakenError */
   abstract addStatistic(gameId: string, stat: CreateStatInput): Promise<StoredStat>;
 }
@@ -39,6 +41,7 @@ const statSelect = { id: true, key: true, label: true, kind: true, choices: true
 const gameSelect = {
   id: true,
   name: true,
+  defaultMatchDurationMinutes: true,
   statistics: { select: statSelect, orderBy: { key: "asc" } },
 } as const;
 
@@ -59,9 +62,12 @@ export class PrismaGamesRepository extends GamesRepository {
     return this.prisma.game.findUnique({ where: { id }, select: gameSelect });
   }
 
-  async create(name: string): Promise<StoredGame> {
+  async create(name: string, defaultMatchDurationMinutes?: number): Promise<StoredGame> {
     try {
-      return await this.prisma.game.create({ data: { name }, select: gameSelect });
+      return await this.prisma.game.create({
+        data: { name, defaultMatchDurationMinutes: defaultMatchDurationMinutes ?? null },
+        select: gameSelect,
+      });
     } catch (error) {
       if (isPrismaError(error, "P2002")) throw new GameNameTakenError();
       throw error;

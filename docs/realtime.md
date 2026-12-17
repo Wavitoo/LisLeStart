@@ -42,6 +42,8 @@ Refus possibles, en français : abonnement mal formé, tournoi ou match introuva
 | ------------------- | ---------------------------- | ------------------------------------------------------------------------------------------ |
 | `match:updated`     | rooms du tournoi et du match | `tournamentId`, `matchId`, `status`, `slots` (participant, score), `winnerId`, `updatedAt` |
 | `standings:updated` | room du tournoi              | `tournamentId`, `updatedAt` : le client recharge le classement par HTTP                    |
+| `schedule:updated`  | room du tournoi              | `tournamentId`, `matchIds`, `updatedAt` (#46) : le client recharge le planning             |
+| `notification:new`  | room privée `user:<id>`      | `notification` (vue de la boîte de réception), `unreadCount` (#46)                         |
 
 Un client abonné à la fois au tournoi et au match reçoit `match:updated` une seule fois.
 
@@ -87,6 +89,7 @@ this.realtime.standingsUpdated({ tournamentId, updatedAt });
 - Un tournoi **public** se suit sans compte, comme ses pages publiques.
 - Un tournoi **privé** est réservé aux administrateurs pour l'instant. Avec les inscriptions, on ajoutera ses participants.
 - Une room inexistante et une room privée renvoient le même message, pour ne pas révéler qu'un tournoi privé existe.
+- Chaque socket **authentifiée** rejoint automatiquement sa room privée `user:<id>` (#46) ; elle n'est pas comptée dans la limite d'abonnements, et aucun client ne peut s'abonner à la room d'un autre. Voir [notifications.md](notifications.md).
 - Le client ne peut qu'écouter : aucun événement client ne modifie de donnée. Les écritures passent par l'API HTTP, avec ses gardes.
 
 ## Plusieurs instances : adaptateur Redis

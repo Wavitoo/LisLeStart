@@ -44,7 +44,7 @@ export class StageDto {
     description:
       "Réglages du format, détaillés dans docs/tournament-formats.md. Communs : bestOf (1, 3, 5), " +
       "seeding (auto, manual), stations (postes ou null), qualifiers (obligatoire sauf sur la " +
-      "dernière étape). swiss : rounds obligatoire. free_for_all : lobbySize et placementPoints " +
+      "dernière étape), matchDurationMinutes (durée estimée d'un match, 5 à 720, #46). swiss : rounds obligatoire. free_for_all : lobbySize et placementPoints " +
       "obligatoires.",
   })
   settings?: Record<string, unknown>;
@@ -54,6 +54,15 @@ export class StageDto {
 export class SettingsBaseDto {
   @ApiProperty({ enum: LOCATIONS, example: "onsite" })
   location!: Location;
+
+  @ApiPropertyOptional({
+    example: "Europe/Paris",
+    default: "Europe/Paris",
+    description:
+      "Fuseau horaire IANA (#46), pour l'affichage des horaires (planning, notifications). " +
+      "Les horaires et verrous restent en UTC. Le front peut proposer celui du navigateur.",
+  })
+  timezone?: string;
 
   @ApiProperty({ enum: VISIBILITIES, example: "public", description: "invite : sur invitation." })
   visibility!: Visibility;

@@ -225,6 +225,19 @@ export class SeedDto {
   @ApiProperty({ example: 1 }) seed!: number;
 }
 
+export class LostScheduleWarningDto {
+  @ApiProperty({ enum: ["MANUAL_SCHEDULE_LOST"] }) code!: string;
+  @ApiProperty({ example: 3 }) round!: number;
+  @ApiProperty({ example: 2 }) number!: number;
+  @ApiProperty({ type: String, nullable: true, example: "2027-01-23T15:00:00.000Z" })
+  scheduledAt!: string | null;
+  @ApiProperty({
+    example:
+      "Le match M3.2 est supprimé par la regénération : son horaire fixé à la main est perdu.",
+  })
+  message!: string;
+}
+
 export class StageGenerationDto {
   @ApiProperty({ example: "clxetape2" }) stageId!: string;
   @ApiProperty({ description: "Faux : première génération ; vrai : matchs remplacés." })
@@ -233,6 +246,14 @@ export class StageGenerationDto {
   @ApiProperty({ type: [SeedDto] }) seeds!: SeedDto[];
   @ApiProperty({ type: InvalidatedCountsDto }) invalidated!: InvalidatedCountsDto;
   @ApiProperty({ type: [QualificationWarningDto] }) warnings!: QualificationWarningDto[];
+  @ApiPropertyOptional({
+    type: [LostScheduleWarningDto],
+    description:
+      "Planification (#46) : horaires fixés à la main perdus avec les matchs supprimés par la " +
+      "regénération. Absent quand rien n'est perdu. Les horaires par tour sont réappliqués aux " +
+      "nouveaux matchs.",
+  })
+  scheduleWarnings?: LostScheduleWarningDto[];
 }
 
 export class StageSeedingDto {

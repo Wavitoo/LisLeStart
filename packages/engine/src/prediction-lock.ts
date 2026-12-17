@@ -15,6 +15,12 @@ export interface PredictionLockMatch {
   startedAt: Date | null;
   /** Début prévu ; null si le match n'est pas planifié. */
   scheduledAt: Date | null;
+  /**
+   * Verrou figé (#46) : posé quand un match est reprogrammé alors que son verrou est déjà
+   * passé, pour qu'un horaire reculé ne rouvre jamais les pronostics. Facultatif : absent ou
+   * null, la règle est celle de #54 (le plus tôt de `startedAt` et `scheduledAt`).
+   */
+  lockedAt?: Date | null;
   slots: readonly PredictionLockSlot[];
 }
 
@@ -83,13 +89,16 @@ function checkMatch(match: PredictionLockMatch, index: number | null): void {
   }
 }
 
-/** Le plus tôt de `startedAt` et `scheduledAt` (en millisecondes) ; null si aucun. */
+/**
+ * Le plus tôt de `startedAt`, `scheduledAt` et `lockedAt` (en millisecondes) ; null si aucun.
+ * `lockedAt` absent compte comme null.
+ */
 function earliest(match: PredictionLockMatch, label: string): number | null {
   const started = checkDate(match.startedAt, `startedAt ${label}`);
   const scheduled = checkDate(match.scheduledAt, `scheduledAt ${label}`);
-  if (started === null) return scheduled;
-  if (scheduled === null) return started;
-  return Math.min(started, scheduled);
+  const frozen = checkDate(match.lockedAt ?? null, `lockedAt ${label}`);
+  const known = [started, scheduled, frozen].filter((ms): ms is number => ms !== null);
+  return known.length === 0 ? null : Math.min(...known);
 }
 
 const isBye = (match: PredictionLockMatch) => match.slots.some((slot) => slot?.isBye === true);
@@ -142,7 +151,8 @@ function stageLock(matches: readonly PredictionLockMatch[], now: number): Predic
 /**
  * Règle UNIQUE de verrouillage des pronostics, sur l'heure du serveur `now`.
  *
- * Match : verrouillé au plus tôt de `startedAt` et `scheduledAt` (à l'instant exact, c'est
+ * Match : verrouillé au plus tôt de `startedAt`, `scheduledAt` et du verrou figé `lockedAt` (#46,
+ * facultatif) (à l'instant exact, c'est
  * verrouillé : `now >= lockAt`). Raisons testées dans cet ordre : exempt, participant inconnu,
  * statut (en direct, en litige, terminé, forfait : verrouillé même sans date), date atteinte.
  *
@@ -171,4 +181,34 @@ export function getPredictionLock(input: PredictionLockInput): PredictionLockSta
         `Portée inconnue : ${String((input as { scope: unknown }).scope)} (attendu : match ou stage).`,
       );
   }
+}
+
+/**
+ * Verrou figé à enregistrer AVANT de changer l'horaire d'un match (#46). Si le verrou actuel
+ * est déjà atteint à `now` (heure du serveur), il est figé : un horaire reculé ou retiré ne
+ * rouvre jamais les pronostics du match, ni ceux de l'arbre de sa phase. Sinon, le verrou figé
+ * existant est gardé tel quel (null s'il n'y en a pas) : l'horaire peut encore bouger dans les
+ * deux sens.
+ *
+ * Monotone : la valeur renvoyée n'est jamais plus tardive que le verrou figé existant, et n'est
+ * jamais effacée. Pure : ne lit aucune horloge.
+ */
+export function freezePredictionLock(input: {
+  now: Date;
+  match: Pick<PredictionLockMatch, "startedAt" | "scheduledAt" | "lockedAt">;
+}): Date | null {
+  if (input === null || typeof input !== "object" || !isValidDate(input.now)) {
+    throw new PredictionLockError("invalid_now", "Heure du serveur invalide (now).");
+  }
+  const { match } = input;
+  if (match === null || typeof match !== "object") {
+    throw new PredictionLockError("invalid_slots", "Match manquant.");
+  }
+  const current = checkDate(match.lockedAt ?? null, "lockedAt du match");
+  const started = checkDate(match.startedAt, "startedAt du match");
+  const scheduled = checkDate(match.scheduledAt, "scheduledAt du match");
+  const known = [started, scheduled, current].filter((ms): ms is number => ms !== null);
+  const lockMs = known.length === 0 ? null : Math.min(...known);
+  if (lockMs !== null && input.now.getTime() >= lockMs) return new Date(lockMs);
+  return current === null ? null : new Date(current);
 }

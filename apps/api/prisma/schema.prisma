@@ -174,14 +174,19 @@ model User {
   resolvedDisputes      Dispute[]           @relation("DisputeResolver")
   disputeStatements     DisputeStatement[]
   disputeEvidence       DisputeEvidence[]
+  /// Boîte de réception et appareils (#46) : supprimés avec le compte
+  notifications         Notification[]
+  devices               DeviceToken[]
 }
 
 model Game {
-  id          String               @id @default(cuid())
-  name        String               @unique
-  statistics  StatDefinition[]
-  tournaments Tournament[]
-  templates   TournamentTemplate[]
+  id                          String               @id @default(cuid())
+  name                        String               @unique
+  /// Durée estimée d'un match de ce jeu, en minutes (#46) ; null : constante de l'API
+  defaultMatchDurationMinutes Int?
+  statistics                  StatDefinition[]
+  tournaments                 Tournament[]
+  templates                   TournamentTemplate[]
 }
 
 /// Statistique relevée à chaque manche (personnage, carte, kills, buts, MVP…)
@@ -227,6 +232,9 @@ model Tournament {
   checkInClosesAt         DateTime?
   /// Délai laissé à un remplaçant promu pour faire son check-in, borné par le début du tournoi
   replacementGraceMinutes Int                 @default(10)
+  /// Fuseau horaire IANA (#46), pour l'affichage seulement : les dates restent en UTC
+  timezone                String              @default("Europe/Paris")
+  stations                Station[]
   stages                  Stage[]
   teams                   Team[]
   questions               PickemQuestion[]
@@ -269,6 +277,8 @@ model Stage {
   matches            Match[]
   bracketPredictions BracketPrediction[]
   competitionEvents  CompetitionEvent[]
+  /// Horaires par tour (#46)
+  roundSchedules     RoundSchedule[]
 
   @@unique([tournamentId, order])
   @@unique([tournamentId, externalId])
@@ -349,30 +359,43 @@ model TeamInvite {
 }
 
 model Match {
-  id              String              @id @default(cuid())
-  stageId         String
-  stage           Stage               @relation(fields: [stageId], references: [id], onDelete: Cascade)
-  round           Int
-  number          Int
-  bestOf          Int                 @default(1)
-  status          MatchStatus         @default(SCHEDULED)
-  scheduledAt     DateTime?
-  startedAt       DateTime? // verrouillage des pronostics sur cette date (horloge serveur)
-  slots           Json // participants par emplacement (2 en duel, N en FFA)
+  id                       String              @id @default(cuid())
+  stageId                  String
+  stage                    Stage               @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  round                    Int
+  number                   Int
+  bestOf                   Int                 @default(1)
+  status                   MatchStatus         @default(SCHEDULED)
+  scheduledAt              DateTime?
+  startedAt                DateTime? // verrouillage des pronostics sur cette date (horloge serveur)
+  /// Verrou figé des pronostics (#46) : posé quand l'horaire change après le verrou ; ne fait
+  /// que descendre, jamais effacé. Le verrou est le plus tôt de startedAt, scheduledAt, lockedAt
+  lockedAt                 DateTime?
+  /// Origine de scheduledAt (#46) : horaire du tour ou fixé à la main ; null : jamais planifié ici
+  scheduleSource           ScheduleSource?
+  /// Durée estimée propre au match, en minutes ; null : tour, phase, jeu, puis constante
+  estimatedDurationMinutes Int?
+  stationId                String?
+  station                  Station?            @relation(fields: [stationId], references: [id], onDelete: SetNull)
+  /// Appel du match (#46) : dernier appel (horloge du serveur) et nombre d'appels
+  calledAt                 DateTime?
+  callCount                Int                 @default(0)
+  slots                    Json // participants par emplacement (2 en duel, N en FFA)
   /// Identifiant du set à la source (tournoi importé) ; null pour un match interne
-  externalId      String?
+  externalId               String?
   /// Set supprimé à la source alors qu'il a des pronostics ou des résultats (#57) : conservé, fermé
-  sourceRemovedAt DateTime?
-  games           MatchGame[]
-  predictions     Prediction[]
-  events          ResultEvent[]
-  teamEvents      CompetitionEvent[]
+  sourceRemovedAt          DateTime?
+  games                    MatchGame[]
+  predictions              Prediction[]
+  events                   ResultEvent[]
+  teamEvents               CompetitionEvent[]
   /// Déclarations des camps et litiges (#44)
-  declarations    ResultDeclaration[]
-  disputes        Dispute[]
+  declarations             ResultDeclaration[]
+  disputes                 Dispute[]
 
   @@unique([stageId, round, number])
   @@unique([stageId, externalId])
+  @@index([stationId])
 }
 
 /// Une manche d'un match, avec ses statistiques
@@ -802,4 +825,100 @@ model DisputeEvidence {
   @@index([teamId])
   @@index([uploadedById])
   @@index([expiresAt])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Planification, postes et notifications (#46)
+// ---------------------------------------------------------------------------------------------
+
+enum ScheduleSource {
+  /// Recopié depuis l'horaire de son tour (RoundSchedule) : suit les changements du tour
+  ROUND
+  /// Fixé à la main sur le match : jamais écrasé par l'horaire du tour
+  MANUAL
+}
+
+enum StationKind {
+  POSTE
+  TABLE
+  TERRAIN
+  AUTRE
+}
+
+enum DevicePlatform {
+  ANDROID
+}
+
+/// Horaire d'un tour d'une phase. Le tour est celui de Match.round (unique sur la phase, y
+/// compris en élimination double) : pas besoin de colonne de branche.
+model RoundSchedule {
+  id              String   @id @default(cuid())
+  stageId         String
+  stage           Stage    @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  round           Int
+  startsAt        DateTime
+  durationMinutes Int?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([stageId, round])
+}
+
+/// Poste, table ou terrain d'un tournoi en présentiel ou hybride.
+model Station {
+  id           String      @id @default(cuid())
+  tournamentId String
+  tournament   Tournament  @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  name         String      @db.VarChar(60)
+  /// Nom normalisé (espaces réduits, minuscules, sans accents) : unique par tournoi
+  nameKey      String      @db.VarChar(60)
+  kind         StationKind @default(POSTE)
+  note         String?     @db.VarChar(200)
+  active       Boolean     @default(true)
+  order        Int
+  createdAt    DateTime    @default(now())
+  matches      Match[]
+
+  @@unique([tournamentId, nameKey])
+  @@index([tournamentId, order])
+}
+
+/// Notification d'un utilisateur (boîte de réception) et file d'envoi (outbox) : la ligne est
+/// écrite dans la même transaction que l'action métier, puis livrée par une tâche BullMQ.
+model Notification {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// MATCH_CALLED | MATCH_CALL_CANCELLED | MATCH_RESCHEDULED | MATCH_RESCHEDULED_DIGEST…
+  type          String    @db.VarChar(40)
+  /// Identifiants, libellés et dates : jamais de jeton ni de donnée inutile
+  payload       Json
+  /// Anti-doublon par utilisateur (réessai, double clic) ; null : sans dédoublonnage
+  dedupeKey     String?   @db.VarChar(200)
+  createdAt     DateTime  @default(now())
+  readAt        DateTime?
+  /// Livraison temps réel et push terminée (ou abandonnée après le dernier essai)
+  deliveredAt   DateTime?
+  attempts      Int       @default(0)
+  /// Prochain essai de livraison (backoff exponentiel plafonné) ; null : dès que possible
+  nextAttemptAt DateTime?
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt, id])
+  @@index([deliveredAt, nextAttemptAt])
+  @@index([createdAt])
+}
+
+/// Appareil mobile enregistré pour le push. Le jeton est une donnée personnelle : supprimé à la
+/// déconnexion et avec le compte, jamais écrit dans les journaux ni dans l'audit.
+model DeviceToken {
+  id         String         @id @default(cuid())
+  userId     String
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token      String         @unique @db.VarChar(255)
+  platform   DevicePlatform
+  createdAt  DateTime       @default(now())
+  lastSeenAt DateTime
+
+  @@index([userId])
 }
