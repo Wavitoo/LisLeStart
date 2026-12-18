@@ -96,6 +96,13 @@ function auditSummary(q: StageQualificationSettings | null, count: number | null
   };
 }
 
+/** Corps de PUT /stages/:stageId/seeding, validé. */
+export interface SeedingBody {
+  mode: StageSeedingMode;
+  order?: string[] | undefined;
+  confirmInvalidation: boolean;
+}
+
 /** Qualifiés calculés pour une phase cible. */
 interface Computed {
   q: StageQualificationSettings;
@@ -306,70 +313,77 @@ export class QualificationService {
   }
 
   /** PUT /stages/:stageId/seeding */
-  async setSeeding(
+  async setSeeding(stageId: string, body: SeedingBody, actor: AuthUser): Promise<StageSeedingView> {
+    return this.write((tx) => this.setSeedingIn(tx, stageId, body, actor));
+  }
+
+  /**
+   * Seeding dans une transaction déjà ouverte : le chemin de PUT /stages/:stageId/seeding,
+   * réutilisé tel quel par l'import de fichier (#47) et son retour arrière.
+   */
+  async setSeedingIn(
+    tx: QualificationTransaction,
     stageId: string,
-    body: { mode: StageSeedingMode; order?: string[] | undefined; confirmInvalidation: boolean },
-    actor: AuthUser,
+    body: SeedingBody,
+    actor: Pick<AuthUser, "id">,
   ): Promise<StageSeedingView> {
-    return this.write(async (tx) => {
-      const target = await this.lockTarget(tx, stageId);
-      const format = this.assertWritable(target);
-      const teams = await tx.matches.teams(target.tournament.id);
-      const q = readQualification(target.settings);
+    const target = await this.lockTarget(tx, stageId);
+    const format = this.assertWritable(target);
+    const teams = await tx.matches.teams(target.tournament.id);
+    const q = readQualification(target.settings);
 
-      if (body.mode === "MANUAL") {
-        let expected: string[];
-        if (q) {
-          const computed = await this.compute(tx, target, q, teams);
-          if (computed.outcome.status !== "ready") {
-            throw this.notReady(computed);
-          }
-          expected = computed.outcome.qualifiers.map((x) => x.teamId);
-        } else if (target.order === 1) {
-          expected = teams.map((t) => t.id);
-        } else {
-          throw this.noQualification();
+    if (body.mode === "MANUAL") {
+      let expected: string[];
+      if (q) {
+        const computed = await this.compute(tx, target, q, teams);
+        if (computed.outcome.status !== "ready") {
+          throw this.notReady(computed);
         }
-        const errors = await this.manualErrors(tx, target, body.order!, expected, teams);
-        if (errors.length > 0) throw badRequest(errors, "Seeding manuel refusé.");
+        expected = computed.outcome.qualifiers.map((x) => x.teamId);
+      } else if (target.order === 1) {
+        expected = teams.map((t) => t.id);
+      } else {
+        throw this.noQualification();
       }
+      const errors = await this.manualErrors(tx, target, body.order!, expected, teams);
+      if (errors.length > 0) throw badRequest(errors, "Seeding manuel refusé.");
+    }
 
-      const before = {
-        mode: seedingModeOf(target.settings),
-        teams: seedingOrderOf(target.settings)?.length ?? null,
-      };
-      const rest = { ...target.settings };
-      delete rest.seedingOrder;
-      const settings: Record<string, unknown> = {
-        ...rest,
-        seeding: body.mode === "MANUAL" ? "manual" : "auto",
-        ...(body.mode === "MANUAL" ? { seedingOrder: body.order } : {}),
-      };
-      await tx.setStageSettings(stageId, settings);
+    const before = {
+      mode: seedingModeOf(target.settings),
+      teams: seedingOrderOf(target.settings)?.length ?? null,
+    };
+    const rest = { ...target.settings };
+    delete rest.seedingOrder;
+    const settings: Record<string, unknown> = {
+      ...rest,
+      seeding: body.mode === "MANUAL" ? "manual" : "auto",
+      ...(body.mode === "MANUAL" ? { seedingOrder: body.order } : {}),
+    };
+    await tx.setStageSettings(stageId, settings);
 
-      let generation: StageGenerationView | null = null;
-      if (target.matches.length > 0) {
-        const updated = await tx.matches.loadStage(stageId);
-        if (!updated) throw stageNotFound();
-        generation = await this.generateIn(tx, updated, format, body.confirmInvalidation, actor);
-      }
-      await this.audit.record(
-        {
-          actorId: actor.id,
-          action: "stage.seeding.changed",
-          target: `stage:${stageId}`,
-          before: toJson(before),
-          after: toJson({
-            mode: body.mode,
-            teams: body.order?.length ?? null,
-            regenerated: generation !== null,
-            invalidated: generation?.invalidated ?? null,
-          }),
-        },
-        tx.db,
-      );
-      return { stageId, mode: body.mode, order: body.order ?? null, generation };
-    });
+    let generation: StageGenerationView | null = null;
+    if (target.matches.length > 0) {
+      const updated = await tx.matches.loadStage(stageId);
+      if (!updated) throw stageNotFound();
+      generation = await this.generateIn(tx, updated, format, body.confirmInvalidation, actor);
+    }
+    await this.audit.record(
+      {
+        actorId: actor.id,
+        action: "stage.seeding.changed",
+        target: `stage:${stageId}`,
+        before: toJson(before),
+        after: toJson({
+          mode: body.mode,
+          teams: body.order?.length ?? null,
+          regenerated: generation !== null,
+          invalidated: generation?.invalidated ?? null,
+        }),
+      },
+      tx.db,
+    );
+    return { stageId, mode: body.mode, order: body.order ?? null, generation };
   }
 
   /** POST /stages/:stageId/generate */
@@ -406,7 +420,7 @@ export class QualificationService {
     target: StageSnapshot,
     format: EliminationFormat,
     confirmInvalidation: boolean,
-    actor: AuthUser,
+    actor: Pick<AuthUser, "id">,
   ): Promise<StageGenerationView> {
     const teams = await tx.matches.teams(target.tournament.id);
     // Première phase : ses participants sont les équipes acceptées, qui doivent être complètes

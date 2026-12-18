@@ -195,7 +195,8 @@ export class ForfeitsService {
 
   /**
    * Forfait dans une transaction déjà ouverte : le chemin de POST /matches/:id/forfeit, réutilisé
-   * par la décision FORFEIT sur un litige (#44), qui ajoute la référence du litige au payload.
+   * par la décision FORFEIT sur un litige (#44) et par l'import de fichier (#47), qui ajoutent la
+   * référence du litige ou du lot au payload.
    * `eventId` : événement écrit, null si le forfait était déjà appliqué.
    */
   async forfeitIn(
@@ -203,7 +204,7 @@ export class ForfeitsService {
     matchId: string,
     input: ForfeitInput,
     actor: Pick<AuthUser, "id">,
-    references?: { disputeId: string },
+    references?: { disputeId: string } | { importBatchId: string },
   ): Promise<ForfeitView & { eventId: string | null }> {
     const stageId = await tx.stageIdOfMatch(matchId);
     if (!stageId || !(await tx.matches.lockStage(stageId))) throw matchNotFound();

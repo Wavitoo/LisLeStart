@@ -64,4 +64,17 @@ class MemoryCheckInTransaction extends MemoryTeamsTransaction implements CheckIn
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
       .map((r) => ({ ...r }));
   }
+
+  async importedTeams(tournamentId: string) {
+    return this.s.teams
+      .filter((t) => t.tournamentId === tournamentId && t.origin === "import")
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      .map((t) => ({ id: t.id, name: t.name, checkedIn: t.checkedIn === true }));
+  }
+
+  async setImportedCheckIn(teamId: string, checkedIn: boolean) {
+    this.write("setImportedCheckIn");
+    const team = this.s.teams.find((t) => t.id === teamId && t.origin === "import");
+    if (team) team.checkedIn = checkedIn;
+  }
 }

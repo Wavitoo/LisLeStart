@@ -1276,3 +1276,178 @@ export interface NotificationNewEvent {
   notification: NotificationView;
   unreadCount: number;
 }
+
+// --- Import de fichiers CSV/JSON validé ligne par ligne (#47) -----------------------------------
+
+/** Contenu d'un import : participants, seeding d'une phase, résultats d'une phase, tournoi. */
+export const IMPORT_KINDS = ["participants", "seeding", "results", "tournament"] as const;
+export type ImportKind = (typeof IMPORT_KINDS)[number];
+
+export type ImportFileFormat = "csv" | "json";
+
+/** Cycle de vie d'un lot : aperçu, puis validé, annulé, expiré ou annulé après validation. */
+export type ImportStatus = "preview" | "committed" | "cancelled" | "expired" | "reverted";
+
+/** Codes stables des problèmes d'un fichier (liste complète : docs/import.md). */
+export const IMPORT_ISSUE_CODES = [
+  // Fichier
+  "file_too_large",
+  "unsupported_type",
+  "invalid_encoding",
+  "empty_file",
+  "too_many_rows",
+  "too_many_columns",
+  // CSV
+  "missing_header",
+  "duplicate_column",
+  "missing_column",
+  "unknown_column",
+  "personal_data_column",
+  "unclosed_quote",
+  "invalid_quote",
+  "column_count",
+  // JSON
+  "invalid_json",
+  "forbidden_key",
+  "too_deep",
+  "too_many_keys",
+  "unsafe_number",
+  "unsupported_version",
+  "kind_mismatch",
+  "unknown_field",
+  // Cellules
+  "cell_too_long",
+  "invalid_character",
+  "required",
+  "invalid_value",
+  "formula_like",
+  // Règles
+  "duplicate_name",
+  "duplicate_seed",
+  "duplicate_external_ref",
+  "capacity_exceeded",
+  "not_checked_in",
+  "duplicate_rank",
+  "rank_gap",
+  "unknown_team",
+  "ambiguous_team",
+  "duplicate_team",
+  "missing_team",
+  "unexpected_team",
+  "stage_mismatch",
+  "unknown_match",
+  "duplicate_match",
+  "match_not_ready",
+  "match_not_playable",
+  "already_played",
+  "winner_not_in_match",
+  "score_mismatch",
+  "invalid_result",
+  "invalid_stats",
+  "format_unsupported",
+  "unknown_game",
+  "seeding_refused",
+] as const;
+export type ImportIssueCode = (typeof IMPORT_ISSUE_CODES)[number];
+
+/**
+ * Un problème du fichier. `line` : numéro de ligne PHYSIQUE (CSV, champs multilignes compris) ;
+ * `path` : chemin JSON (ex. « participants[12].seed »). `value` : valeur tronquée à 40 caractères,
+ * absente quand elle n'aide pas (jamais écrite dans les journaux ni dans l'audit).
+ */
+export interface ImportIssue {
+  severity: "error" | "warning";
+  line: number | null;
+  path: string | null;
+  column: string | null;
+  code: ImportIssueCode;
+  message: string;
+  value?: string;
+}
+
+/** Une ligne de l'aperçu : données normalisées, erreurs bloquantes et avertissements. */
+export interface ImportRowView {
+  line: number | null;
+  path: string | null;
+  valid: boolean;
+  data: Record<string, unknown>;
+  errors: ImportIssue[];
+  warnings: ImportIssue[];
+}
+
+/** Match concerné par un import de résultats. */
+export interface ImportMatchEffect {
+  matchId: string;
+  round: number;
+  number: number;
+  bracket: BracketSide | null;
+  bracketRound: number;
+  action: "enter" | "correct" | "forfeit";
+}
+
+/** Résumé des effets d'un lot (aperçu) ; complété des identifiants créés à la validation. */
+export interface ImportSummary {
+  validRows: number;
+  errorRows: number;
+  warnings: number;
+  participants?: {
+    create: number;
+    checkedIn: number;
+    seeded: number;
+    capacity: number;
+    /** Places occupées après l'import (inscriptions acceptées et équipes importées). */
+    occupiedAfter: number;
+  };
+  seeding?: {
+    stageId: string;
+    teams: number;
+    /** La phase est déjà générée : ses matchs seront regénérés (mécanisme de #43). */
+    regenerates: boolean;
+    bracketPredictions: number;
+  };
+  results?: {
+    stageId: string;
+    entered: number;
+    corrected: number;
+    forfeits: number;
+    matches: ImportMatchEffect[];
+    /** Résultats en aval qui seraient remis à zéro (hors matchs du fichier). */
+    invalidates: { matchId: string; round: number; number: number; message: string }[];
+    /** Pronostics match par match des matchs concernés. */
+    predictions: number;
+    bracketPredictions: number;
+    /** Phases suivantes déjà générées : leurs qualifiés peuvent être périmés. */
+    staleStages: string[];
+  };
+  tournament?: { name: string; stages: number; participants: number };
+}
+
+/** Réponse de `POST /tournaments/:id/imports`, `POST /imports` et `GET /imports/:id`. */
+export interface ImportBatchView {
+  id: string;
+  tournamentId: string | null;
+  kind: ImportKind;
+  format: ImportFileFormat;
+  stageId: string | null;
+  allowCorrections: boolean;
+  status: ImportStatus;
+  createdAt: string;
+  expiresAt: string;
+  committedAt: string | null;
+  cancelledAt: string | null;
+  revertedAt: string | null;
+  fileSha256: string;
+  fileSize: number;
+  rowCount: number;
+  errorCount: number;
+  warningCount: number;
+  /** Les `maxErrors` premiers problèmes (erreurs puis avertissements) ; total dans les comptes. */
+  issues: ImportIssue[];
+  issuesTruncated: boolean;
+  /** Lignes de l'aperçu ; null quand le lot est terminé (lignes effacées). */
+  rows: ImportRowView[] | null;
+  summary: ImportSummary;
+  /** La validation exige `confirmInvalidation: true` (résultats ou pronostics d'arbre invalidés). */
+  requiresConfirmation: boolean;
+  canCommit: boolean;
+}
