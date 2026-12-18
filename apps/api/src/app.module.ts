@@ -14,6 +14,7 @@ import { ForfeitsModule } from "./forfeits/forfeits.module";
 import { GamesModule } from "./games/games.module";
 import { GroupsModule } from "./groups/groups.module";
 import { HealthController } from "./health/health.controller";
+import { ImportsModule } from "./imports/imports.module";
 import { MatchesModule } from "./matches/matches.module";
 import { NotificationsModule } from "./notifications/notifications.module";
 import { QualificationModule } from "./qualification/qualification.module";
@@ -71,6 +72,7 @@ class ConfigModule {}
     SyncModule,
     NotificationsModule,
     ScheduleModule,
+    ImportsModule,
   ],
   controllers: [HealthController],
   providers: [
