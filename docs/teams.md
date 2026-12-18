@@ -60,6 +60,10 @@ Règles :
 }
 ```
 
+### Participants externes importés (#47)
+
+Une équipe importée par fichier (`Team.origin = IMPORT`) n'a ni capitaine, ni membre, ni inscription, ni invitation : c'est un nom affiché et une référence (`externalId`). Les routes de ce document ne s'y appliquent pas ; elle occupe une place, entre dans la génération et son check-in est fait par l'administrateur. Voir [import.md](import.md#participants-externes).
+
 ### Lien avec les inscriptions (#30)
 
 - **Places et file** : une inscription par équipe (`Registration.teamId` unique), donc `capacity` compte des équipes. La promotion automatique de #30 s'applique telle quelle. Une inscription qui a déjà un `teamId` passe simplement en `accepted` : **jamais de seconde équipe**.
