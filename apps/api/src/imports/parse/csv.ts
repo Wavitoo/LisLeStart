@@ -49,6 +49,9 @@ export function detectDelimiter(text: string): "," | ";" {
 const isBlank = (cells: string[]) => cells.every((c) => c.length === 0);
 
 export function parseCsv(text: string, limits: CsvLimits): CsvDocument {
+  if (typeof text !== "string") {
+    rejectFile(400, "invalid_value", "Contenu CSV invalide : texte attendu.");
+  }
   const delimiter = detectDelimiter(text);
   const records: CsvRecord[] = [];
   const state: { header: CsvRecord | null } = { header: null };
@@ -60,7 +63,7 @@ export function parseCsv(text: string, limits: CsvLimits): CsvDocument {
   let fieldQuoted = false;
   let quoteLine = 1;
   let i = 0;
-  const n = text.length;
+  const n = String(text).length;
 
   const endField = () => {
     // Au-delà de la limite de colonnes : on compte sans garder (mémoire bornée)
