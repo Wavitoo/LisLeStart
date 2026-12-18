@@ -160,7 +160,9 @@ export class CheckInController {
   @ApiOperation({
     summary: "Check-in au nom d'une équipe (administrateur)",
     description:
-      "Avant la génération, même échéance passée ; l'équipe doit être complète. Une équipe " +
+      "Avant la génération, même échéance passée ; l'équipe doit être complète. Équipe importée " +
+      "par fichier (#47) : confirmée sans inscription ni contrôle de composition (journal : " +
+      "team.checkedIn). Une équipe " +
       "absente (NO_SHOW) est remise en ACCEPTED et confirmée seulement s'il reste une place " +
       "(sinon 409 no_free_place). Journal d'audit : registration.checkedIn (onBehalf), " +
       "registration.reinstated.",
@@ -181,6 +183,35 @@ export class CheckInController {
     @CurrentUser() user: AuthUser,
   ): Promise<CheckInReportRow> {
     return this.checkIn.adminCheckIn(id, teamId, user);
+  }
+
+  @Delete(":id/teams/:teamId/check-in")
+  @HttpCode(200)
+  @Roles("admin")
+  @tournamentParam
+  @ApiParam({ name: "teamId", description: "Équipe importée par fichier (#47)." })
+  @ApiOperation({
+    summary: "Annule le check-in d'une équipe importée (administrateur)",
+    description:
+      "Équipes importées par fichier seulement (#47 : sans inscription, le check-in est fait " +
+      "par l'administrateur), avant la génération. Idempotent. Journal d'audit : " +
+      "team.checkInCancelled.",
+  })
+  @ApiOkResponse({ type: CheckInReportRowDto, description: "État de l'équipe dans le rapport." })
+  @ApiUnauthorizedResponse(unauthorized)
+  @ApiForbiddenResponse(adminOnly)
+  @ApiNotFoundResponse({ description: "Tournoi ou équipe introuvable." })
+  @ApiConflictResponse({
+    type: CheckInConflictDto,
+    description: "imported, frozen, check_in_not_configured, not_imported_team.",
+  })
+  @ApiTooManyRequestsResponse(tooMany)
+  adminCancelImportedCheckIn(
+    @Param("id") id: string,
+    @Param("teamId") teamId: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<CheckInReportRow> {
+    return this.checkIn.adminCancelImportedCheckIn(id, teamId, user);
   }
 
   // --- Public -------------------------------------------------------------------------------

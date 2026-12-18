@@ -30,6 +30,8 @@ export interface MemoryTeam {
   members: string[];
   /** Copie de l'état du check-in (#32), comme Team.checkedIn ; absent = faux. */
   checkedIn?: boolean;
+  /** Équipe importée par fichier (#47) : sans inscription ni membre ; absent = inscription. */
+  origin?: "import";
 }
 
 /** Données modifiées par une transaction : copiées au début, gardées seulement si tout réussit. */
@@ -159,6 +161,10 @@ export class MemoryTransaction implements RegistrationsTransaction {
     };
     for (const r of this.s.registrations)
       if (r.tournamentId === tournamentId) counts[r.status] += 1;
+    // Comme le dépôt Prisma : une équipe importée (#47) occupe une place acceptée
+    counts.accepted += this.s.teams.filter(
+      (t) => t.tournamentId === tournamentId && t.origin === "import",
+    ).length;
     return counts;
   }
 

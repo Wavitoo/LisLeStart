@@ -18,7 +18,8 @@ export type CheckInConflictCode =
   | "check_in_pending"
   | "not_accepted"
   | "roster_incomplete"
-  | "no_free_place";
+  | "no_free_place"
+  | "not_imported_team";
 
 const conflict = (code: CheckInConflictCode, message: string, extra: object = {}) =>
   new ConflictException({ statusCode: 409, code, message, ...extra });
@@ -91,9 +92,10 @@ export const noFreePlace = () =>
   );
 
 export interface PendingCheckIn {
-  registrationId: string;
+  /** null : équipe importée par fichier (#47), sans inscription ni échéance. */
+  registrationId: string | null;
   teamId: string | null;
-  deadline: Date;
+  deadline: Date | null;
   isReplacement: boolean;
 }
 
@@ -107,6 +109,14 @@ export const pendingCheckIns = (pending: PendingCheckIn[]) =>
       " : attends l'échéance, ou " +
       "relance avec confirmExcludeUnchecked: true pour les déclarer absentes (sans nouvelle promotion).",
     { pending },
+  );
+
+/** Annulation de check-in par l'administrateur : réservée aux équipes importées (#47). */
+export const notImportedTeam = () =>
+  conflict(
+    "not_imported_team",
+    "Seul le check-in d'une équipe importée par fichier s'annule ici ; une inscription annule le " +
+      "sien elle-même (DELETE /tournaments/{id}/check-in).",
   );
 
 export const notCaptain = () =>
