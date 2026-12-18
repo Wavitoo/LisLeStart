@@ -16,5 +16,7 @@ import { QualificationService } from "./qualification.service";
     QualificationService,
     { provide: QualificationRepository, useClass: PrismaQualificationRepository },
   ],
+  // Seeding réutilisé tel quel par l'import de fichier (#47)
+  exports: [QualificationService],
 })
 export class QualificationModule {}

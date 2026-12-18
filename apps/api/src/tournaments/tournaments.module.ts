@@ -11,5 +11,7 @@ import { TournamentsService } from "./tournaments.service";
     TournamentsService,
     { provide: TournamentsRepository, useClass: PrismaTournamentsRepository },
   ],
+  // Création réutilisée telle quelle par l'import d'un tournoi (#47)
+  exports: [TournamentsService],
 })
 export class TournamentsModule {}

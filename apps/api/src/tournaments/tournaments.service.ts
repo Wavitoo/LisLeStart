@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import type { AuthUser } from "@lislestart/shared";
+import type { Prisma } from "@prisma/client";
 import { AuditService } from "../audit/audit.service";
 import { toZodFieldErrors } from "../common/zod-validation.pipe";
 import { GamesService } from "../games/games.service";
@@ -38,7 +39,8 @@ const gameNotFound = () => new NotFoundException("Jeu introuvable.");
 type Origin =
   | { from: "scratch" }
   | { from: "duplicate"; tournamentId: string }
-  | { from: "template"; templateId: string };
+  | { from: "template"; templateId: string }
+  | { from: "import"; importBatchId: string };
 
 /**
  * Réglages réutilisables d'un tournoi existant (tout sauf le nom, le jeu et les dates),
@@ -185,30 +187,48 @@ export class TournamentsService {
     return tournament;
   }
 
+  /**
+   * Création depuis un fichier importé (#47), dans la transaction de l'import (`db`) : mêmes
+   * règles et même entrée d'audit qu'une création, origine « import » et identifiant du lot.
+   */
+  async createFromImport(
+    db: Prisma.TransactionClient,
+    input: CreateTournamentInput,
+    actor: Pick<AuthUser, "id">,
+    importBatchId: string,
+  ): Promise<StoredTournament> {
+    await this.games.get(input.gameId); // 404 si le jeu n'existe pas
+    return this.insert(input, actor, { from: "import", importBatchId }, db);
+  }
+
   /** Crée le tournoi et son entrée d'audit dans la même transaction. */
   private async insert(
     input: CreateTournamentInput & { registration?: RegistrationCopy; checkIn?: TournamentCheckIn },
-    actor: AuthUser,
+    actor: Pick<AuthUser, "id">,
     origin: Origin,
+    db?: Prisma.TransactionClient,
   ): Promise<StoredTournament> {
     try {
-      return await this.tournaments.create(input, (tournament, db) =>
-        this.audit.record(
-          {
-            actorId: actor.id,
-            action: "tournament.created",
-            target: `tournament:${tournament.id}`,
-            after: {
-              ...origin,
-              name: tournament.name,
-              gameId: tournament.game.id,
-              startsAt: tournament.startsAt.toISOString(),
-              endsAt: tournament.endsAt.toISOString(),
-              stages: tournament.stages.map((stage) => stage.format),
+      return await this.tournaments.create(
+        input,
+        (tournament, tx) =>
+          this.audit.record(
+            {
+              actorId: actor.id,
+              action: "tournament.created",
+              target: `tournament:${tournament.id}`,
+              after: {
+                ...origin,
+                name: tournament.name,
+                gameId: tournament.game.id,
+                startsAt: tournament.startsAt.toISOString(),
+                endsAt: tournament.endsAt.toISOString(),
+                stages: tournament.stages.map((stage) => stage.format),
+              },
             },
-          },
-          db,
-        ),
+            tx,
+          ),
+        db,
       );
     } catch (error) {
       if (error instanceof TournamentGameNotFoundError) throw gameNotFound();

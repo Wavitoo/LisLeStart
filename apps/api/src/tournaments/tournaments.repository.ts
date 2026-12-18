@@ -103,9 +103,14 @@ export abstract class TournamentsRepository {
   abstract findById(id: string): Promise<StoredTournament | null>;
   /**
    * Crée le tournoi et ses étapes, puis appelle `afterCreate`, le tout dans une transaction.
+   * `db` : transaction déjà ouverte (import de fichier, #47), sinon une nouvelle.
    * @throws TournamentGameNotFoundError
    */
-  abstract create(tournament: NewTournament, afterCreate: AfterCreate): Promise<StoredTournament>;
+  abstract create(
+    tournament: NewTournament,
+    afterCreate: AfterCreate,
+    db?: Prisma.TransactionClient,
+  ): Promise<StoredTournament>;
   /** Modèles triés par nom. */
   abstract listTemplates(): Promise<StoredTemplate[]>;
   abstract findTemplate(id: string): Promise<StoredTemplate | null>;
@@ -238,9 +243,15 @@ export class PrismaTournamentsRepository extends TournamentsRepository {
     return row ? toStoredTournament(row) : null;
   }
 
-  async create(tournament: NewTournament, afterCreate: AfterCreate): Promise<StoredTournament> {
+  async create(
+    tournament: NewTournament,
+    afterCreate: AfterCreate,
+    outer?: Prisma.TransactionClient,
+  ): Promise<StoredTournament> {
+    const run = <T>(fn: (db: Prisma.TransactionClient) => Promise<T>): Promise<T> =>
+      outer ? fn(outer) : this.prisma.$transaction(fn);
     try {
-      return await this.prisma.$transaction(async (db) => {
+      return await run(async (db) => {
         const row = await db.tournament.create({
           data: {
             name: tournament.name,

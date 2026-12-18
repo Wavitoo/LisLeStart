@@ -12,6 +12,7 @@ import {
   MatchResultError,
   validateMatchGameStats,
   type ResultPayload,
+  type StatDefinitionInput,
 } from "@lislestart/engine";
 import type {
   AuthUser,
@@ -137,6 +138,10 @@ export interface EnterResultView {
   updated: MatchView[];
 }
 
+/** Références d'un résultat (payload et journal d'audit) : d'où vient la saisie. */
+export type ResultReferences =
+  { declarationIds: string[] } | { disputeId: string } | { importBatchId: string };
+
 /** Résultat à enregistrer par `MatchesService.recordResult`. */
 export interface RecordResultInput {
   stage: StageSnapshot;
@@ -150,8 +155,11 @@ export interface RecordResultInput {
   type: "ENTERED" | "CONFIRMED";
   /** Heure du serveur, lue sous le verrou. */
   now: Date;
-  /** Références ajoutées au payload et au journal (#44) : déclarations ou litige. */
-  references?: { declarationIds: string[] } | { disputeId: string };
+  /**
+   * Références ajoutées au payload et au journal : déclarations ou litige (#44), lot d'import de
+   * fichier (#47).
+   */
+  references?: ResultReferences;
   /** Action du journal d'audit ; « score.entered » par défaut. */
   auditAction?: AuditAction;
 }
@@ -364,49 +372,67 @@ export class MatchesService {
     if (!stageId) throw matchNotFound();
 
     return this.write(async (tx) => {
-      // 1. Verrou puis lecture : plus personne ne modifie l'étape jusqu'à la fin
-      if (!(await tx.lockStage(stageId))) throw matchNotFound();
-      const stage = await tx.loadStage(stageId);
-      const match = stage?.matches.find((m) => m.id === matchId);
-      if (!stage || !match) throw matchNotFound();
-      const format = assertEditable(stage);
-
-      const before = resolveSnapshot(stage, format).matches.get(matchKey(match));
-      if (match.status === "done" || match.status === "forfeit" || before?.state === "done") {
-        throw conflict(
-          before?.isBye
-            ? "Ce match est un exempt : le participant présent avance sans jouer."
-            : "Ce match a déjà un résultat. Pour le corriger : POST /matches/{id}/result/correct " +
-                "(recalcul en cascade, issue #49).",
-        );
-      }
-      if (match.status === "disputed") {
-        throw conflict("Ce match est en litige : l'administrateur doit d'abord le trancher.");
-      }
-      if (!before || before.isBye || before.state === "bye" || before.state === "skipped") {
-        throw conflict("Ce match ne se joue pas (exempt ou reset inutile).");
-      }
-      const [slotA, slotB] = before.slots;
-      if (before.state !== "ready" || !slotA?.participantId || !slotB?.participantId) {
-        throw conflict(
-          "Ce match attend encore un participant : saisis d'abord les tours précédents.",
-        );
-      }
-
-      // 2-6. Statistiques et issue du BO, historique, recalcul, journal d'audit (réponse
-      // inchangée : sans l'identifiant de l'événement)
-      const { eventId, ...view } = await this.recordResult(tx, {
-        stage,
-        match,
-        format,
-        participants: [slotA.participantId, slotB.participantId],
-        games: input.games,
-        actorId: actor.id,
-        type: "ENTERED",
+      // Réponse inchangée : sans l'identifiant de l'événement
+      const { eventId, ...view } = await this.enterResultIn(tx, stageId, matchId, input, actor, {
         now: new Date(), // horloge du serveur
       });
       void eventId; // interne : la réponse de #35 reste inchangée
       return view;
+    });
+  }
+
+  /**
+   * Saisie d'un résultat dans une transaction déjà ouverte : le chemin de POST /matches/:id/result
+   * (#35), réutilisé tel quel par l'import de fichier (#47), qui ajoute la référence de son lot.
+   */
+  async enterResultIn(
+    tx: MatchesTransaction,
+    stageId: string,
+    matchId: string,
+    input: EnterResultInput,
+    actor: Pick<AuthUser, "id">,
+    options: { now: Date; references?: ResultReferences },
+  ): Promise<EnterResultView & { eventId: string }> {
+    // 1. Verrou puis lecture : plus personne ne modifie l'étape jusqu'à la fin
+    if (!(await tx.lockStage(stageId))) throw matchNotFound();
+    const stage = await tx.loadStage(stageId);
+    const match = stage?.matches.find((m) => m.id === matchId);
+    if (!stage || !match) throw matchNotFound();
+    const format = assertEditable(stage);
+
+    const before = resolveSnapshot(stage, format).matches.get(matchKey(match));
+    if (match.status === "done" || match.status === "forfeit" || before?.state === "done") {
+      throw conflict(
+        before?.isBye
+          ? "Ce match est un exempt : le participant présent avance sans jouer."
+          : "Ce match a déjà un résultat. Pour le corriger : POST /matches/{id}/result/correct " +
+              "(recalcul en cascade, issue #49).",
+      );
+    }
+    if (match.status === "disputed") {
+      throw conflict("Ce match est en litige : l'administrateur doit d'abord le trancher.");
+    }
+    if (!before || before.isBye || before.state === "bye" || before.state === "skipped") {
+      throw conflict("Ce match ne se joue pas (exempt ou reset inutile).");
+    }
+    const [slotA, slotB] = before.slots;
+    if (before.state !== "ready" || !slotA?.participantId || !slotB?.participantId) {
+      throw conflict(
+        "Ce match attend encore un participant : saisis d'abord les tours précédents.",
+      );
+    }
+
+    // 2-6. Statistiques et issue du BO, historique, recalcul, journal d'audit
+    return this.recordResult(tx, {
+      stage,
+      match,
+      format,
+      participants: [slotA.participantId, slotB.participantId],
+      games: input.games,
+      actorId: actor.id,
+      type: "ENTERED",
+      now: options.now,
+      ...(options.references ? { references: options.references } : {}),
     });
   }
 
@@ -500,125 +526,146 @@ export class MatchesService {
     if (!stageId) throw matchNotFound();
 
     return this.write(async (tx) => {
-      // 1. Verrou puis lecture
-      if (!(await tx.lockStage(stageId))) throw matchNotFound();
-      const stage = await tx.loadStage(stageId);
-      const match = stage?.matches.find((m) => m.id === matchId);
-      if (!stage || !match) throw matchNotFound();
-      const format = assertEditable(stage);
-
-      // 2. Seul un match terminé, avec un résultat appliqué, se corrige
-      const current = resolveStageHistory(stage, format);
-      const engine = current.resolved.matches.get(matchKey(match));
-      const previous = current.applied.get(match.id);
-      if (!engine || engine.isBye || engine.state === "bye" || engine.state === "skipped") {
-        throw conflict("Ce match ne se joue pas (exempt ou reset inutile) : rien à corriger.");
-      }
-      if (match.status === "disputed") {
-        throw conflict("Ce match est en litige : l'administrateur doit d'abord le trancher.");
-      }
-      const [slotA, slotB] = engine.slots;
-      // Un forfait saisi (#45) se corrige aussi ; une victoire d'office (disqualification), non :
-      // elle n'a pas de résultat appliqué (`previous`), on réintègre l'équipe à la place.
-      if (
-        (match.status !== "done" && match.status !== "forfeit") ||
-        engine.state !== "done" ||
-        !previous ||
-        !slotA?.participantId ||
-        !slotB?.participantId
-      ) {
-        throw conflict(
-          "Ce match n'est pas terminé : saisis son résultat avec POST /matches/{id}/result.",
-        );
-      }
-
-      // 3. Mêmes règles que la saisie
-      const result = await this.validate(
-        tx,
-        stage,
-        match,
-        [slotA.participantId, slotB.participantId],
-        input.games,
-      );
-      const createdAt = nextEventDate(stage.events, new Date());
-      const payload = payloadOf(result, input.reason);
-
-      // 4. Simulation : l'historique plus la correction, sans rien écrire
-      const candidate: StoredResultEvent = {
-        id: "correction-en-attente",
-        matchId: match.id,
-        type: "CORRECTED",
-        source: "INTERNAL",
-        actorId: actor.id,
-        createdAt,
-        payload,
-      };
-      const simulated = resolveStageHistory(stage, format, [candidate]);
-      const impacts = invalidations(stage.matches, simulated).filter((i) => i.matchId !== match.id);
-      if (impacts.length > 0 && !input.confirmInvalidation) {
-        throw new ConflictException({
-          statusCode: 409,
-          code: "invalidation_required",
-          message:
-            `Cette correction invalide ${impacts.length} résultat(s) en aval. Renvoie la ` +
-            "requête avec confirmInvalidation: true pour les remettre à zéro.",
-          impacts,
-          changed: planStage(stage.matches, simulated, stage.settings).map((u) => u.match.id),
-        });
-      }
-
-      // 5. Événement CORRECTED (l'ancien reste dans l'historique), puis recalcul
-      const eventId = await tx.createResultEvent({
-        matchId: match.id,
-        actorId: actor.id,
-        type: "CORRECTED",
-        source: "INTERNAL",
-        createdAt,
-        payload: toJson(payload),
+      const { eventId, ...view } = await this.correctResultIn(tx, stageId, matchId, input, actor, {
+        now: new Date(),
       });
-      const out = await this.recomputer.recompute(tx, stageId, format, {
-        actorId: actor.id,
-        eventId,
-      });
-      const saved = out.stage.matches.find((m) => m.id === match.id)!;
-
-      // 6. Journal d'audit : la correction (les invalidations sont tracées par le recalcul)
-      await this.audit.record(
-        {
-          actorId: actor.id,
-          action: "score.corrected",
-          target: `match:${match.id}`,
-          before: toJson({
-            eventId: previous.id,
-            status: match.status,
-            slots: match.slots,
-            games: match.games,
-            gamesWon: previous.payload.gamesWon,
-            winnerId: previous.payload.winnerId,
-          }),
-          after: toJson({
-            eventId,
-            reason: input.reason,
-            status: saved.status,
-            slots: saved.slots,
-            games: result.games,
-            gamesWon: result.gamesWon,
-            winnerId: result.winnerId,
-            invalidated: out.invalidated.map((i) => i.matchId),
-          }),
-        },
-        tx.db,
-      );
-
-      const resolved = out.resolution.resolved;
-      return {
-        match: toView(saved, resolved),
-        changed: out.stage.matches
-          .filter((m) => out.changed.has(m.id))
-          .map((m) => toView(m, resolved)),
-        invalidated: out.invalidated,
-      };
+      void eventId; // interne : la réponse de #49 reste inchangée
+      return view;
     });
+  }
+
+  /**
+   * Correction dans une transaction déjà ouverte : le chemin de POST /matches/:id/result/correct
+   * (#49), réutilisé tel quel par l'import de fichier (#47), qui ajoute la référence de son lot.
+   */
+  async correctResultIn(
+    tx: MatchesTransaction,
+    stageId: string,
+    matchId: string,
+    input: CorrectResultInput,
+    actor: Pick<AuthUser, "id">,
+    options: { now: Date; references?: ResultReferences },
+  ): Promise<CorrectResultView & { eventId: string }> {
+    // 1. Verrou puis lecture
+    if (!(await tx.lockStage(stageId))) throw matchNotFound();
+    const stage = await tx.loadStage(stageId);
+    const match = stage?.matches.find((m) => m.id === matchId);
+    if (!stage || !match) throw matchNotFound();
+    const format = assertEditable(stage);
+
+    // 2. Seul un match terminé, avec un résultat appliqué, se corrige
+    const current = resolveStageHistory(stage, format);
+    const engine = current.resolved.matches.get(matchKey(match));
+    const previous = current.applied.get(match.id);
+    if (!engine || engine.isBye || engine.state === "bye" || engine.state === "skipped") {
+      throw conflict("Ce match ne se joue pas (exempt ou reset inutile) : rien à corriger.");
+    }
+    if (match.status === "disputed") {
+      throw conflict("Ce match est en litige : l'administrateur doit d'abord le trancher.");
+    }
+    const [slotA, slotB] = engine.slots;
+    // Un forfait saisi (#45) se corrige aussi ; une victoire d'office (disqualification), non :
+    // elle n'a pas de résultat appliqué (`previous`), on réintègre l'équipe à la place.
+    if (
+      (match.status !== "done" && match.status !== "forfeit") ||
+      engine.state !== "done" ||
+      !previous ||
+      !slotA?.participantId ||
+      !slotB?.participantId
+    ) {
+      throw conflict(
+        "Ce match n'est pas terminé : saisis son résultat avec POST /matches/{id}/result.",
+      );
+    }
+
+    // 3. Mêmes règles que la saisie
+    const result = await this.validate(
+      tx,
+      stage,
+      match,
+      [slotA.participantId, slotB.participantId],
+      input.games,
+    );
+    const createdAt = nextEventDate(stage.events, options.now);
+    const payload = { ...payloadOf(result, input.reason), ...options.references };
+
+    // 4. Simulation : l'historique plus la correction, sans rien écrire
+    const candidate: StoredResultEvent = {
+      id: "correction-en-attente",
+      matchId: match.id,
+      type: "CORRECTED",
+      source: "INTERNAL",
+      actorId: actor.id,
+      createdAt,
+      payload,
+    };
+    const simulated = resolveStageHistory(stage, format, [candidate]);
+    const impacts = invalidations(stage.matches, simulated).filter((i) => i.matchId !== match.id);
+    if (impacts.length > 0 && !input.confirmInvalidation) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "invalidation_required",
+        message:
+          `Cette correction invalide ${impacts.length} résultat(s) en aval. Renvoie la ` +
+          "requête avec confirmInvalidation: true pour les remettre à zéro.",
+        impacts,
+        changed: planStage(stage.matches, simulated, stage.settings).map((u) => u.match.id),
+      });
+    }
+
+    // 5. Événement CORRECTED (l'ancien reste dans l'historique), puis recalcul
+    const eventId = await tx.createResultEvent({
+      matchId: match.id,
+      actorId: actor.id,
+      type: "CORRECTED",
+      source: "INTERNAL",
+      createdAt,
+      payload: toJson(payload),
+    });
+    const out = await this.recomputer.recompute(tx, stageId, format, {
+      actorId: actor.id,
+      eventId,
+    });
+    const saved = out.stage.matches.find((m) => m.id === match.id)!;
+
+    // 6. Journal d'audit : la correction (les invalidations sont tracées par le recalcul)
+    await this.audit.record(
+      {
+        actorId: actor.id,
+        action: "score.corrected",
+        target: `match:${match.id}`,
+        before: toJson({
+          eventId: previous.id,
+          status: match.status,
+          slots: match.slots,
+          games: match.games,
+          gamesWon: previous.payload.gamesWon,
+          winnerId: previous.payload.winnerId,
+        }),
+        after: toJson({
+          eventId,
+          reason: input.reason,
+          status: saved.status,
+          slots: saved.slots,
+          games: result.games,
+          gamesWon: result.gamesWon,
+          winnerId: result.winnerId,
+          invalidated: out.invalidated.map((i) => i.matchId),
+          ...options.references,
+        }),
+      },
+      tx.db,
+    );
+
+    const resolved = out.resolution.resolved;
+    return {
+      eventId,
+      match: toView(saved, resolved),
+      changed: out.stage.matches
+        .filter((m) => out.changed.has(m.id))
+        .map((m) => toView(m, resolved)),
+      invalidated: out.invalidated,
+    };
   }
 
   /** Recalcul manuel (et point d'appel des futures synchronisations) : aucun événement ajouté. */
@@ -665,51 +712,9 @@ export class MatchesService {
   ): Promise<ValidatedResult> {
     const definitions = await tx.statDefinitions(stage.tournament.gameId);
     const playerIds = await tx.playerIds(participants);
-    const statErrors = input.flatMap((game, index) =>
-      validateMatchGameStats(definitions, game.stats, playerIds).map((message) => ({
-        field: `games.${index}.stats`,
-        message,
-      })),
-    );
-    if (statErrors.length > 0) throw badRequest(statErrors);
-
-    const outcome = this.outcome(match.bestOf, input);
-    return {
-      participants,
-      winnerId: participants[outcome.winnerSlot!],
-      gamesWon: outcome.gamesWon,
-      games: input.map((game, index) => ({
-        number: index + 1,
-        scores: [game.scores[0], game.scores[1]],
-        winnerSlot: outcome.gameWinners[index]!,
-        stats: game.stats,
-      })),
-    };
-  }
-
-  private outcome(bestOf: number, games: GameInput[]) {
-    let outcome;
-    try {
-      outcome = computeMatchOutcome(bestOf, games);
-    } catch (error) {
-      if (error instanceof MatchResultError) {
-        const field = error.gameIndex === null ? "games" : `games.${error.gameIndex}`;
-        throw badRequest([{ field, message: error.message }]);
-      }
-      throw error;
-    }
-    if (!outcome.complete) {
-      const [a, b] = outcome.gamesWon;
-      throw badRequest([
-        {
-          field: "games",
-          message:
-            `Match incomplet : ${a}-${b} en BO${bestOf}, il faut ${gamesToWin(bestOf)} ` +
-            "manche(s) gagnée(s) pour terminer le match.",
-        },
-      ]);
-    }
-    return outcome;
+    const checked = checkResult(definitions, playerIds, match.bestOf, participants, input);
+    if ("errors" in checked) throw badRequest(checked.errors);
+    return checked.result;
   }
 
   private stageView(stage: StageSnapshot): StageMatchesView {
@@ -754,6 +759,64 @@ export class MatchesService {
   private attribution(stage: StageSnapshot): AttributionFields {
     return sourceAttribution(stage.tournament.source, stage.tournament.sourceSlug, this.connectors);
   }
+}
+
+/**
+ * Règles d'un résultat saisi (#35), sans rien lire ni écrire : statistiques (chaque valeur doit
+ * exister pour ce jeu et ce match), puis issue du BO (complète, aucune manche après la victoire).
+ * Les mêmes règles servent à la saisie, à la déclaration (#44) et à l'aperçu d'un import (#47).
+ */
+export function checkResult(
+  definitions: readonly StatDefinitionInput[],
+  playerIds: readonly string[],
+  bestOf: number,
+  participants: [string, string],
+  input: readonly GameInput[],
+): { result: ValidatedResult } | { errors: FieldError[] } {
+  const statErrors = input.flatMap((game, index) =>
+    validateMatchGameStats(definitions, game.stats, playerIds).map((message) => ({
+      field: `games.${index}.stats`,
+      message,
+    })),
+  );
+  if (statErrors.length > 0) return { errors: statErrors };
+
+  let outcome;
+  try {
+    outcome = computeMatchOutcome(bestOf, input);
+  } catch (error) {
+    if (error instanceof MatchResultError) {
+      const field = error.gameIndex === null ? "games" : `games.${error.gameIndex}`;
+      return { errors: [{ field, message: error.message }] };
+    }
+    throw error;
+  }
+  if (!outcome.complete) {
+    const [a, b] = outcome.gamesWon;
+    return {
+      errors: [
+        {
+          field: "games",
+          message:
+            `Match incomplet : ${a}-${b} en BO${bestOf}, il faut ${gamesToWin(bestOf)} ` +
+            "manche(s) gagnée(s) pour terminer le match.",
+        },
+      ],
+    };
+  }
+  return {
+    result: {
+      participants,
+      winnerId: participants[outcome.winnerSlot!],
+      gamesWon: outcome.gamesWon,
+      games: input.map((game, index) => ({
+        number: index + 1,
+        scores: [game.scores[0], game.scores[1]],
+        winnerSlot: outcome.gameWinners[index]!,
+        stats: game.stats,
+      })),
+    },
+  };
 }
 
 function assertFormat(stage: StageSnapshot): EliminationFormat {

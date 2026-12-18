@@ -54,7 +54,8 @@ export abstract class ForfeitsRepository {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-class PrismaForfeitsTransaction implements ForfeitsTransaction {
+/** Exportée pour l'import de fichier (#47), qui compose ses transactions sur le même client. */
+export class PrismaForfeitsTransaction implements ForfeitsTransaction {
   readonly matches: PrismaMatchesTransaction;
 
   constructor(readonly db: Prisma.TransactionClient) {
