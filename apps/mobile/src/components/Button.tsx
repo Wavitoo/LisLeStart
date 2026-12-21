@@ -51,18 +51,18 @@ export function Button({
 const styles = StyleSheet.create({
   button: {
     minHeight: touchTarget,
-    borderRadius: radius.md,
+    borderRadius: radius.control,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: space[5],
     paddingVertical: space[2],
   },
   primary: { backgroundColor: colors.lime },
-  secondary: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.nuit },
+  secondary: { borderWidth: 2, borderColor: colors.lineStrong, backgroundColor: "transparent" },
   inactive: { backgroundColor: colors.surfaceRaised, borderColor: colors.surfaceRaised },
   pressed: { opacity: 0.85 },
   label: { ...type.label, textAlign: "center" },
-  primaryLabel: { color: colors.nuit },
+  primaryLabel: { color: colors.onAccent },
   secondaryLabel: { color: colors.craie },
   inactiveLabel: { color: colors.muted },
 });

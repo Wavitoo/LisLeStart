@@ -64,3 +64,16 @@ describe("libellés", () => {
     );
   });
 });
+
+describe("formatDateRange", () => {
+  it("affiche un jour ou une plage de jours", async () => {
+    const { formatDateRange } = await import("./tournaments");
+    expect(formatDateRange("2027-01-23T10:00:00", "2027-01-23T18:00:00")).toBe("23 janv. 2027");
+    expect(formatDateRange("2027-01-23T10:00:00", "2027-01-24T18:00:00")).toBe(
+      "23 janv. – 24 janv. 2027",
+    );
+    expect(formatDateRange("2026-12-31T10:00:00", "2027-01-01T18:00:00")).toBe(
+      "31 déc. 2026 – 1 janv. 2027",
+    );
+  });
+});

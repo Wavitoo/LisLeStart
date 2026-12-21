@@ -150,3 +150,7 @@ Le téléphone peut avoir une horloge fausse. L'écart avec `serverTime` est mes
 - Classement : chaque ligne lue « 3e, zero_tilt (toi), 1 120 points » ; vues Général, Tournoi et Groupe en onglets, choix du tournoi ou du groupe en boutons radio.
 - Répartition du public lue comme une phrase (« 72 % voient Les Hiboux gagner, 28 % Kraken Club »), pourcentages écrits à côté des barres.
 - Cibles de 48 dp minimum, tailles de texte système respectées (pas de `maxFontSizeMultiplier`).
+
+## Alignement sur le design du web
+
+Le thème (`apps/mobile/src/theme.ts`) reprend les jetons du web (`apps/web/app/globals.css`) : mêmes couleurs (`line` #2A3050, `lineStrong` #3A4168, texte `muted` #A3AAC2, accents doux `limeSoft`/`violetSoft`/`corailSoft` et leurs textes `limeText`/`violetText`/`corailText`, point « en direct » `live`), mêmes rayons (champ 10, contrôle 12, panneau 16, carte 22) et la même échelle typographique (titres Barlow Condensed 700 en capitales, titres de section Manrope SemiBold, nom de tournoi Manrope Bold, chiffres JetBrains Mono). Les boutons suivent le web (48 dp, rayon 12, secondaire à bordure de 2), les chips d'état gardent « icône + mot » avec le texte de leur teinte, et la carte de tournoi reprend la carte web : pastille du jeu, statut écrit, nom, jeu et inscrits, source, dates et chevron, bordure lime quand le tournoi est en direct.

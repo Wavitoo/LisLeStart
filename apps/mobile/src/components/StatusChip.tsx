@@ -5,11 +5,11 @@ import { colors, radius, space, type } from "../theme";
 
 type Tone = "lime" | "violet" | "corail" | "neutral";
 
-const TONES: Record<Tone, { background: string; icon: string }> = {
-  lime: { background: colors.limeSoft, icon: colors.lime },
-  violet: { background: colors.violetSoft, icon: colors.violet },
-  corail: { background: colors.corailSoft, icon: colors.corail },
-  neutral: { background: colors.surfaceRaised, icon: colors.muted },
+const TONES: Record<Tone, { background: string; text: string }> = {
+  lime: { background: colors.limeSoft, text: colors.limeText },
+  violet: { background: colors.violetSoft, text: colors.violetText },
+  corail: { background: colors.corailSoft, text: colors.corailText },
+  neutral: { background: colors.surfaceRaised, text: colors.craieSecondary },
 };
 
 /** Badge d'état de la charte : fond doux, icône colorée et mot ; jamais la couleur seule. */
@@ -27,10 +27,10 @@ export function StatusChip({
       <MaterialCommunityIcons
         name={icon}
         size={14}
-        color={TONES[tone].icon}
+        color={TONES[tone].text}
         importantForAccessibility="no"
       />
-      <Text style={styles.label}>{label}</Text>
+      <Text style={[styles.label, { color: TONES[tone].text }]}>{label}</Text>
     </View>
   );
 }
@@ -42,8 +42,8 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     gap: space[1],
     paddingHorizontal: space[3],
-    paddingVertical: space[1],
+    paddingVertical: 6,
     borderRadius: radius.pill,
   },
-  label: { ...type.label, color: colors.craie },
+  label: type.label,
 });

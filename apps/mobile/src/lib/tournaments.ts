@@ -51,3 +51,31 @@ export function tournamentAccessibilityLabel(t: TournamentSummary): string {
     sourceLabel(t.source),
   ].join(", ");
 }
+
+const MONTHS = [
+  "janv.",
+  "févr.",
+  "mars",
+  "avr.",
+  "mai",
+  "juin",
+  "juil.",
+  "août",
+  "sept.",
+  "oct.",
+  "nov.",
+  "déc.",
+];
+
+/** « 23 janv. 2027 » ou « 23 janv. – 24 janv. 2027 » (sans Intl, que Hermes n'a pas partout). */
+export function formatDateRange(startsAt: string, endsAt: string): string {
+  const start = new Date(startsAt);
+  const end = new Date(endsAt);
+  const day = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  const sameDay = start.toDateString() === end.toDateString();
+  const sameYear = start.getFullYear() === end.getFullYear();
+  if (sameDay) return `${day(start)} ${start.getFullYear()}`;
+  return sameYear
+    ? `${day(start)} – ${day(end)} ${end.getFullYear()}`
+    : `${day(start)} ${start.getFullYear()} – ${day(end)} ${end.getFullYear()}`;
+}
