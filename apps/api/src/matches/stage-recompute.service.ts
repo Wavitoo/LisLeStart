@@ -37,6 +37,7 @@ import {
   type StoredTeamEvent,
 } from "./matches.repository";
 import { planPredictionPoints, stageScoring } from "./prediction-points";
+import { resolveTournamentPickem } from "../pickem/pickem.data";
 
 /** Erreurs du moteur ou incohérences de base pendant le calcul de l'arbre. */
 export function engineCall<T>(compute: () => T): T {
@@ -276,6 +277,20 @@ export class StageRecomputeService {
         }
         rescoredBracketPredictions = updates.length;
       }
+    }
+
+    // Pick'em du tournoi : résolus, annulés ou rouverts par ce même recalcul (ADR 0005). Les
+    // doubles de test en mémoire n'ont pas de table Pick'em : rien à recalculer pour eux.
+    if (
+      typeof (tx.db as { pickemQuestion?: { findMany?: unknown } })?.pickemQuestion?.findMany ===
+      "function"
+    ) {
+      await resolveTournamentPickem(
+        tx.db,
+        this.audit,
+        saved.tournament.id,
+        this.clock?.now() ?? new Date(),
+      );
     }
 
     return {
