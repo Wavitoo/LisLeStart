@@ -30,7 +30,7 @@ import type {
 } from "../../matches/matches.repository";
 import type { GameInput } from "../../matches/matches.schemas";
 import { checkResult } from "../../matches/matches.service";
-import { resolveStageHistory } from "../../matches/stage-recompute.service";
+import { nextEventDate, resolveStageHistory } from "../../matches/stage-recompute.service";
 import type { ResultRow, SourceRow } from "../formats";
 import { error, type IssueAt } from "../parse/issues";
 import { TeamIndex, type KnownTeam } from "./teams";
@@ -161,7 +161,9 @@ export function simulateResults(rows: SourceRow<ResultRow>[], ctx: ResultsContex
   const planned: PlannedResult[] = [];
   const effects: ImportMatchEffect[] = [];
   let requiresConfirmation = false;
-  let clock = ctx.now.getTime();
+  // Jamais avant le dernier événement enregistré (comme la saisie) : sinon la simulation rejoue
+  // le candidat AVANT un résultat existant, et ce dernier l'emporte
+  let clock = nextEventDate(stage.events, ctx.now).getTime() - 1;
 
   for (const { row: i, match } of targets) {
     const row = rows[i]!;

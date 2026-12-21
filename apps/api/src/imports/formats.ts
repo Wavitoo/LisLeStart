@@ -436,23 +436,24 @@ function jsonGame(b: RowBuilder, raw: unknown, index: number): GameRow | null {
   ) {
     return fail(`Manche ${index + 1} : scores des deux emplacements attendus (ex. [13, 9]).`);
   }
-  const stats: Record<string, string | number> = {};
+  // Map : une clé fournie par le fichier (ex. __proto__) ne devient jamais une propriété
+  const stats = new Map<string, string | number>();
   if (g.stats !== undefined) {
     if (typeof g.stats !== "object" || g.stats === null || Array.isArray(g.stats)) {
       return fail(`Manche ${index + 1} : statistiques = objet clé → valeur.`);
     }
     for (const [key, value] of Object.entries(g.stats as Record<string, unknown>)) {
       if (key.length > 32) return fail(`Manche ${index + 1} : clé de statistique trop longue.`);
-      if (typeof value === "number") stats[key] = value;
+      if (typeof value === "number") stats.set(key, value);
       else if (typeof value === "string") {
         const text = b.text(`${field}.stats.${key}`, value, 120, true);
         if (!text.ok) return null;
         if (text.value === null) return fail(`Manche ${index + 1} : statistique vide.`);
-        stats[key] = text.value;
+        stats.set(key, text.value);
       } else return fail(`Manche ${index + 1} : statistique = nombre ou texte.`);
     }
   }
-  return { scores: [s[0] as number, s[1] as number], stats };
+  return { scores: [s[0] as number, s[1] as number], stats: Object.fromEntries(stats) };
 }
 
 // --- CSV --------------------------------------------------------------------------------

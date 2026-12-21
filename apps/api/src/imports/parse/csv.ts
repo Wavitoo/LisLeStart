@@ -27,6 +27,9 @@ export interface CsvDocument {
   records: CsvRecord[];
 }
 
+/** Plus grand texte CSV analysé, en caractères. */
+const MAX_CSV_CHARS = 20_000_000;
+
 export interface CsvLimits {
   maxRows: number;
   maxColumns: number;
@@ -63,7 +66,11 @@ export function parseCsv(text: string, limits: CsvLimits): CsvDocument {
   let fieldQuoted = false;
   let quoteLine = 1;
   let i = 0;
-  const n = String(text).length;
+  // Borne dure de la boucle d'analyse (le corps de la requête est déjà plafonné plus haut)
+  if (text.length > MAX_CSV_CHARS) {
+    rejectFile(413, "file_too_large", "Fichier CSV trop volumineux.");
+  }
+  const n = text.length;
 
   const endField = () => {
     // Au-delà de la limite de colonnes : on compte sans garder (mémoire bornée)
