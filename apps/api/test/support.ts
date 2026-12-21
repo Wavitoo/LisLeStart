@@ -242,6 +242,22 @@ export class MemoryGroupsRepository extends GroupsRepository {
       points: this.points.get(userId) ?? 0,
     }));
   }
+
+  /** Tournois publics du faux (id → nom) et leurs points par utilisateur. */
+  readonly tournaments = new Map<string, { name: string; points: Map<string, number> }>();
+
+  async rankingPoints(tournamentId: string | null): Promise<MemberPoints[]> {
+    const source = tournamentId ? this.tournaments.get(tournamentId)?.points : this.points;
+    return [...(source ?? new Map<string, number>())].map(([userId, points]) => ({
+      userId,
+      displayName: this.names.get(userId) ?? userId,
+      points,
+    }));
+  }
+
+  async publicTournamentName(tournamentId: string) {
+    return this.tournaments.get(tournamentId)?.name ?? null;
+  }
 }
 
 export const testConfig: AppConfig = {

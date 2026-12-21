@@ -18,6 +18,21 @@ export function rankEntries(rows: MemberPoints[]): LeaderboardEntry[] {
   });
 }
 
+function toResponse(
+  scope: LeaderboardResponse["scope"],
+  title: string,
+  entries: LeaderboardEntry[],
+  userId: string | null,
+): LeaderboardResponse {
+  return {
+    scope,
+    title,
+    entries: entries.slice(0, LEADERBOARD_SIZE),
+    me: userId ? (entries.find((e) => e.userId === userId) ?? null) : null,
+    participantCount: entries.length,
+  };
+}
+
 @Injectable()
 export class GroupsService {
   constructor(private readonly groups: GroupsRepository) {}
@@ -50,13 +65,28 @@ export class GroupsService {
     if (!(await this.groups.isMember(groupId, userId))) {
       throw new ForbiddenException("Ce classement est réservé aux membres du groupe.");
     }
-    const entries = rankEntries(await this.groups.memberPoints(groupId));
-    return {
-      scope: "group",
-      title: group.name,
-      entries: entries.slice(0, LEADERBOARD_SIZE),
-      me: entries.find((e) => e.userId === userId) ?? null,
-      participantCount: entries.length,
-    };
+    return toResponse(
+      "group",
+      group.name,
+      rankEntries(await this.groups.memberPoints(groupId)),
+      userId,
+    );
+  }
+
+  /** Classement général (`tournamentId` null) ou d'un tournoi public ; ouvert à tous. */
+  async ranking(tournamentId: string | null, userId: string | null): Promise<LeaderboardResponse> {
+    let title = "Classement général";
+    if (tournamentId !== null) {
+      const name = await this.groups.publicTournamentName(tournamentId);
+      if (name === null) throw new NotFoundException("Tournoi introuvable.");
+      title = name;
+    }
+    const rows = await this.groups.rankingPoints(tournamentId);
+    return toResponse(
+      tournamentId === null ? "global" : "tournament",
+      title,
+      rankEntries(rows),
+      userId,
+    );
   }
 }

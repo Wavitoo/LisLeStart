@@ -1,4 +1,13 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Post, Query } from "@nestjs/common";
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Query,
+  UnauthorizedException,
+} from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -13,7 +22,7 @@ import {
 } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import type { AuthUser, FriendGroup, LeaderboardResponse } from "@lislestart/shared";
-import { CurrentUser, SESSION_COOKIE } from "../auth/access";
+import { CurrentUser, OptionalUser, PublicWithOptionalUser, SESSION_COOKIE } from "../auth/access";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { CreateGroupDto, FriendGroupDto, JoinGroupDto, LeaderboardDto } from "./groups.dto";
 import {
@@ -65,28 +74,36 @@ export class GroupsController {
   }
 
   @Get("leaderboards")
+  @PublicWithOptionalUser()
   @ApiQuery({
     name: "scope",
-    enum: ["group"],
-    description: "Seul « group » est livré pour l'instant.",
+    enum: ["global", "tournament", "group"],
+    description: "Général, d'un tournoi ou d'un groupe d'amis (réservé à ses membres).",
   })
-  @ApiQuery({ name: "id", description: "Identifiant du groupe." })
+  @ApiQuery({
+    name: "id",
+    required: false,
+    description: "Identifiant du tournoi ou du groupe ; sans objet pour le classement général.",
+  })
   @ApiOkResponse({ type: LeaderboardDto, description: "Les 10 premiers et ma ligne." })
-  @ApiBadRequestResponse({ description: "Portée non disponible ou identifiant manquant." })
+  @ApiBadRequestResponse({ description: "Portée inconnue ou identifiant manquant." })
+  @ApiUnauthorizedResponse({ description: "Le classement d'un groupe demande une session." })
   @ApiForbiddenResponse({ description: "Je ne suis pas membre du groupe." })
-  @ApiNotFoundResponse({ description: "Groupe introuvable." })
+  @ApiNotFoundResponse({ description: "Tournoi ou groupe introuvable." })
   leaderboard(
-    @CurrentUser() user: AuthUser,
+    @OptionalUser() user: AuthUser | undefined,
     @Query("scope") scope: unknown,
     @Query("id") id: unknown,
   ): Promise<LeaderboardResponse> {
-    // shortcut: classements général et par tournoi livrés avec l'issue « Classements par tournoi, saison et général »
-    if (scope !== "group") {
-      throw new BadRequestException("Seul le classement d'un groupe est disponible : scope=group.");
+    if (scope !== "global" && scope !== "tournament" && scope !== "group") {
+      throw new BadRequestException("Portée inconnue : scope=global, tournament ou group.");
     }
+    if (scope === "global") return this.groups.ranking(null, user?.id ?? null);
     if (typeof id !== "string" || id === "") {
-      throw new BadRequestException("Indique le groupe : id=<identifiant du groupe>.");
+      throw new BadRequestException("Indique l'identifiant : id=<tournoi ou groupe>.");
     }
+    if (scope === "tournament") return this.groups.ranking(id, user?.id ?? null);
+    if (!user) throw new UnauthorizedException("Connecte-toi pour voir le classement d'un groupe.");
     return this.groups.leaderboard(id, user.id);
   }
 }

@@ -100,7 +100,47 @@ describe("GET /leaderboards?scope=group", () => {
       403,
     );
     expect((await call("intrus", "GET", "/leaderboards?scope=group&id=nope")).statusCode).toBe(404);
-    expect((await call("pacome", "GET", "/leaderboards?scope=global")).statusCode).toBe(400);
+    expect((await call(null, "GET", `/leaderboards?scope=group&id=${id}`)).statusCode).toBe(401);
+  });
+});
+
+describe("GET /leaderboards : général et par tournoi", () => {
+  it("classe tous les pronostiqueurs du général, sans session, et ajoute ma ligne si connecté", async () => {
+    const [pacome, mila] = t.users.users.map((u) => u.id);
+    t.groups.points.set(pacome!, 40).set(mila!, 75);
+
+    const anonymous = await call(null, "GET", "/leaderboards?scope=global");
+    expect(anonymous.statusCode).toBe(200);
+    expect(anonymous.json()).toMatchObject({
+      scope: "global",
+      title: "Classement général",
+      participantCount: 2,
+      me: null,
+      entries: [
+        { rank: 1, displayName: "mila", points: 75 },
+        { rank: 2, displayName: "pacome", points: 40 },
+      ],
+    });
+    const connected = await call("pacome", "GET", "/leaderboards?scope=global");
+    expect(connected.json()).toMatchObject({ me: { rank: 2, points: 40 } });
+  });
+
+  it("classe un tournoi public ; 404 s'il est inconnu, 400 sans identifiant", async () => {
+    const [pacome] = t.users.users.map((u) => u.id);
+    t.groups.tournaments.set("t1", { name: "Open d'échecs", points: new Map([[pacome!, 30]]) });
+
+    const res = await call(null, "GET", "/leaderboards?scope=tournament&id=t1");
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      scope: "tournament",
+      title: "Open d'échecs",
+      entries: [{ rank: 1, displayName: "pacome", points: 30 }],
+    });
+    expect((await call(null, "GET", "/leaderboards?scope=tournament&id=nope")).statusCode).toBe(
+      404,
+    );
+    expect((await call(null, "GET", "/leaderboards?scope=tournament")).statusCode).toBe(400);
+    expect((await call(null, "GET", "/leaderboards?scope=saison")).statusCode).toBe(400);
   });
 });
 

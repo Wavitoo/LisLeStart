@@ -21,6 +21,10 @@ export abstract class GroupsRepository {
   /** Groupes de l'utilisateur, triés par nom. */
   abstract groupsOf(userId: string): Promise<FriendGroup[]>;
   abstract memberPoints(groupId: string): Promise<MemberPoints[]>;
+  /** Classement général (`null`) ou d'un tournoi : tous ceux qui ont marqué des points. */
+  abstract rankingPoints(tournamentId: string | null): Promise<MemberPoints[]>;
+  /** Nom du tournoi, ou null s'il n'existe pas ou n'est pas public. */
+  abstract publicTournamentName(tournamentId: string): Promise<string | null>;
 }
 
 const groupSelect = {
@@ -96,31 +100,68 @@ export class PrismaGroupsRepository extends GroupsRepository {
     return rows.map(toGroup);
   }
 
-  // Sommes calculées par PostgreSQL : deux requêtes quel que soit le nombre de pronostics
+  // Sommes calculées par PostgreSQL : trois requêtes quel que soit le nombre de pronostics
+  private async pointsOf(where: {
+    userIds?: string[];
+    tournamentId?: string;
+  }): Promise<Map<string, number>> {
+    const users = where.userIds ? { userId: { in: where.userIds } } : {};
+    const t = where.tournamentId;
+    const [predictions, brackets, pickems] = await Promise.all([
+      this.prisma.prediction.groupBy({
+        by: ["userId"],
+        where: { ...users, ...(t ? { match: { stage: { tournamentId: t } } } : {}) },
+        _sum: { points: true },
+      }),
+      this.prisma.bracketPrediction.groupBy({
+        by: ["userId"],
+        where: { ...users, ...(t ? { stage: { tournamentId: t } } : {}) },
+        _sum: { points: true },
+      }),
+      this.prisma.pickemAnswer.groupBy({
+        by: ["userId"],
+        where: { ...users, ...(t ? { question: { tournamentId: t } } : {}) },
+        _sum: { points: true },
+      }),
+    ]);
+    const total = new Map<string, number>();
+    for (const row of [...predictions, ...brackets, ...pickems]) {
+      total.set(row.userId, (total.get(row.userId) ?? 0) + (row._sum.points ?? 0));
+    }
+    return total;
+  }
+
   async memberPoints(groupId: string): Promise<MemberPoints[]> {
     const members = await this.prisma.friendGroupMember.findMany({
       where: { groupId },
       select: { user: { select: { id: true, displayName: true } } },
     });
-    const userIds = members.map((m) => m.user.id);
-    const [predictions, pickems] = await Promise.all([
-      this.prisma.prediction.groupBy({
-        by: ["userId"],
-        where: { userId: { in: userIds } },
-        _sum: { points: true },
-      }),
-      this.prisma.pickemAnswer.groupBy({
-        by: ["userId"],
-        where: { userId: { in: userIds } },
-        _sum: { points: true },
-      }),
-    ]);
-    const sumOf = (rows: { userId: string; _sum: { points: number | null } }[], id: string) =>
-      rows.find((r) => r.userId === id)?._sum.points ?? 0;
+    const total = await this.pointsOf({ userIds: members.map((m) => m.user.id) });
     return members.map(({ user }) => ({
       userId: user.id,
       displayName: user.displayName,
-      points: sumOf(predictions, user.id) + sumOf(pickems, user.id),
+      points: total.get(user.id) ?? 0,
     }));
+  }
+
+  async rankingPoints(tournamentId: string | null): Promise<MemberPoints[]> {
+    const total = await this.pointsOf(tournamentId ? { tournamentId } : {});
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: [...total.keys()] } },
+      select: { id: true, displayName: true },
+    });
+    return users.map((u) => ({
+      userId: u.id,
+      displayName: u.displayName,
+      points: total.get(u.id) ?? 0,
+    }));
+  }
+
+  async publicTournamentName(tournamentId: string): Promise<string | null> {
+    const row = await this.prisma.tournament.findFirst({
+      where: { id: tournamentId, isPublic: true },
+      select: { name: true },
+    });
+    return row?.name ?? null;
   }
 }
