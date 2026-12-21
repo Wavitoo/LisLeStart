@@ -466,7 +466,7 @@ export interface PickemFeedResponse {
 }
 
 /** Portée d'un classement de pronostiqueurs. */
-export type LeaderboardScope = "global" | "tournament" | "group";
+export type LeaderboardScope = "global" | "season" | "tournament" | "group";
 
 export interface LeaderboardEntry {
   rank: number;
@@ -483,6 +483,8 @@ export interface LeaderboardResponse {
   /** Ligne de l'utilisateur connecté, même hors du haut du classement ; null sans session. */
   me: LeaderboardEntry | null;
   participantCount: number;
+  /** Page suivante (`offset`) ; null en fin de classement. Absent des données simulées. */
+  nextOffset?: number | null;
 }
 
 /** Groupe d'amis de l'utilisateur (`GET /me/groups`). */
@@ -1218,7 +1220,28 @@ export interface ScheduleConflictView {
 
 /** Types de notification. Les suivants (#32, #44) s'ajouteront à cette liste. */
 export type NotificationType =
-  "MATCH_CALLED" | "MATCH_CALL_CANCELLED" | "MATCH_RESCHEDULED" | "MATCH_RESCHEDULED_DIGEST";
+  | "MATCH_CALLED"
+  | "MATCH_CALL_CANCELLED"
+  | "MATCH_RESCHEDULED"
+  | "MATCH_RESCHEDULED_DIGEST"
+  | "PICKEM_CANCELLED"
+  | "PICKEM_RESOLVED";
+
+/** Question Pick'em annulée (donnée manquante ou décision d'un administrateur). */
+export interface PickemCancelledPayload {
+  questionId: string;
+  tournamentId: string;
+  title: string;
+  reason: string;
+}
+
+/** Question Pick'em résolue : points gagnés par ce participant (bonne réponse seulement). */
+export interface PickemResolvedPayload {
+  questionId: string;
+  tournamentId: string;
+  title: string;
+  points: number;
+}
 
 /** Résumé d'un match dans une notification : identifiants et libellés, rien de plus. */
 export interface NotificationMatchRef {
@@ -1257,7 +1280,9 @@ export type NotificationPayload =
   | MatchCalledPayload
   | NotificationMatchRef
   | MatchRescheduledPayload
-  | MatchRescheduledDigestPayload;
+  | MatchRescheduledDigestPayload
+  | PickemCancelledPayload
+  | PickemResolvedPayload;
 
 /** Une notification de la boîte de réception (`GET /notifications`). */
 export interface NotificationView {

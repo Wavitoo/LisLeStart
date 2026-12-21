@@ -452,7 +452,7 @@ Une annulation par un administrateur (`POST /admin/pickem/:id/cancel { reason }`
 
 ## Classements (#66)
 
-`GET /leaderboards?scope=global|tournament|group&id=…` : les 10 premiers, `me` (ma ligne, même hors du top) et `participantCount`. Les points sont la somme des pronostics de match, des pronostics d'arbre et des Pick'em résolus ; ils sont recalculés par la cascade, donc une correction de résultat met le classement à jour. `global` et `tournament` sont publics (404 pour un tournoi inconnu ou sur invitation) ; `group` demande une session et l'appartenance au groupe (401/403). Pas de classement par saison : le modèle de données n'a pas de notion de saison.
+`GET /leaderboards?scope=global|tournament|group&id=…` : les 10 premiers, `me` (ma ligne, même hors du top) et `participantCount`. Les points sont la somme des pronostics de match, des pronostics d'arbre et des Pick'em résolus ; ils sont recalculés par la cascade, donc une correction de résultat met le classement à jour. `global` et `tournament` sont publics (404 pour un tournoi inconnu ou sur invitation) ; `group` demande une session et l'appartenance au groupe (401/403). `season` classe une année civile (`id=2027`, défaut : l'année en cours) d'après la date de début des tournois : le modèle de données n'a pas d'entité saison. Pagination : `limit` (1 à 50, 10 par défaut) et `offset` ; `nextOffset` est null en fin de classement. Un résultat diffuse `standings:updated` (voir [notifications.md](notifications.md)).
 
 ## Badges et titres
 

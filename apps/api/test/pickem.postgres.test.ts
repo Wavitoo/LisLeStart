@@ -233,6 +233,63 @@ describe.skipIf(!url)("Pick'em sur PostgreSQL", () => {
     });
   });
 
+  it("ne propose rien sur les statistiques d'un tournoi importé", async () => {
+    const { tournamentId } = await setup();
+    await prisma.tournament.update({ where: { id: tournamentId }, data: { source: "STARTGG" } });
+    await expect(
+      pickem.create(tournamentId, input({ template: "most_picked", subject: "carte" }), admin),
+    ).rejects.toThrow(/relevée/);
+    const overview = await pickem.overview(tournamentId);
+    expect(overview.statistics).toEqual([]);
+  });
+
+  it("prévient les participants : points gagnés, puis annulation", async () => {
+    const { tournamentId, stageId, generated } = await setup();
+    await pickem.create(tournamentId, input({ points: 40 }), admin);
+    await pickem.create(
+      tournamentId,
+      input({ template: "yes_no", subject: "top_seed_wins", title: "Le favori gagne ?" }),
+      admin,
+    );
+    const [winnerQ, yesNoQ] = await Promise.all(
+      ["RANKING", "YES_NO"].map((template) =>
+        prisma.pickemQuestion.findFirstOrThrow({
+          where: { tournamentId, template: template as never },
+        }),
+      ),
+    );
+    const team = await prisma.team.findFirstOrThrow({ where: { tournamentId, seed: 1 } });
+    await pickem.answer(fan, winnerQ!.id, team.id);
+    await pickem.answer(fan, yesNoQ!.id, "yes");
+    for (const m of generated.filter((g) => g.round === 1)) {
+      await matches.enterResult(m.id, { games: games("Nuit") }, admin);
+    }
+    const finale = (await matches.listStage(stageId)).matches.find((m) => m.round === 2)!;
+    await matches.enterResult(finale.id, { games: games("Nuit") }, admin);
+
+    const inbox = await prisma.notification.findMany({ where: { userId: fan.id } });
+    const resolved = inbox.filter(
+      (n) =>
+        n.type === "PICKEM_RESOLVED" &&
+        (n.payload as { tournamentId: string }).tournamentId === tournamentId,
+    );
+    expect(resolved).toHaveLength(2);
+    expect(resolved.map((n) => (n.payload as { points: number }).points).sort()).toEqual([40, 50]);
+
+    const extra = await setup();
+    await pickem.create(extra.tournamentId, input({}), admin);
+    const q = await prisma.pickemQuestion.findFirstOrThrow({
+      where: { tournamentId: extra.tournamentId },
+    });
+    const t = await prisma.team.findFirstOrThrow({ where: { tournamentId: extra.tournamentId } });
+    await pickem.answer(fan, q.id, t.id);
+    await pickem.cancel(q.id, { reason: "Match rejoué." }, admin);
+    const cancelled = (
+      await prisma.notification.findMany({ where: { userId: fan.id, type: "PICKEM_CANCELLED" } })
+    ).find((n) => (n.payload as { questionId: string }).questionId === q.id)!;
+    expect(cancelled.payload).toMatchObject({ questionId: q.id, reason: "Match rejoué." });
+  });
+
   it("annulation par un administrateur : motif, points effacés, journal", async () => {
     const { tournamentId } = await setup();
     await pickem.create(tournamentId, input({}), admin);

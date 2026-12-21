@@ -10,6 +10,7 @@ import {
 import { Prisma } from "@prisma/client";
 import { AuditService } from "../audit/audit.service";
 import { toStoredSlots } from "../matches/matches.repository";
+import { PrismaNotificationOutbox } from "../notifications/notifications.repository";
 
 /** Contenu de `PickemQuestion.config`. */
 export interface PickemConfig {
@@ -144,6 +145,26 @@ export async function loadPickemContext(
 /** Valide une question pour le constructeur : options et tranches, ou PickemError. */
 export const buildQuestion = buildPickemSpec;
 
+/** Notifie des participants dans la transaction (outbox) ; la livraison suit après le COMMIT. */
+export async function notifyPickem(
+  db: Prisma.TransactionClient,
+  rows: { userId: string; payload: Prisma.InputJsonValue }[],
+  type: "PICKEM_CANCELLED" | "PICKEM_RESOLVED",
+  questionId: string,
+  now: Date,
+): Promise<void> {
+  // Même clé par question : un recalcul qui rend la même décision ne renotifie personne
+  await new PrismaNotificationOutbox(db).insert(
+    rows.map((r) => ({
+      userId: r.userId,
+      type,
+      payload: r.payload,
+      dedupeKey: `pickem:${questionId}:${type}`,
+      createdAt: now,
+    })),
+  );
+}
+
 /**
  * Recalcul en cascade des Pick'em d'un tournoi (ADR 0005) : à chaque résultat, correction ou
  * litige, dans la transaction du recalcul. Résout les questions dont la portée est jouée,
@@ -158,7 +179,7 @@ export async function resolveTournamentPickem(
 ): Promise<void> {
   const questions = await db.pickemQuestion.findMany({
     where: { tournamentId },
-    include: { answers: { select: { id: true, value: true, points: true } } },
+    include: { answers: { select: { id: true, userId: true, value: true, points: true } } },
   });
   if (questions.length === 0) return;
   const ctx = await loadPickemContext(db, tournamentId);
@@ -201,6 +222,21 @@ export async function resolveTournamentPickem(
         where: { questionId: question.id },
         data: { points: null },
       });
+      await notifyPickem(
+        db,
+        question.answers.map((a) => ({
+          userId: a.userId,
+          payload: {
+            questionId: question.id,
+            tournamentId,
+            title: config.title,
+            reason: outcome.reason,
+          },
+        })),
+        "PICKEM_CANCELLED",
+        question.id,
+        now,
+      );
       await audit.record(
         {
           actorId: null,
@@ -233,6 +269,7 @@ export async function resolveTournamentPickem(
       },
     });
     const byPoints = new Map<number, string[]>();
+    const winners: { userId: string; payload: Prisma.InputJsonValue }[] = [];
     for (const answer of question.answers) {
       const points = pickemAnswerPoints(
         readChoice(answer.value),
@@ -240,7 +277,14 @@ export async function resolveTournamentPickem(
         question.points,
       );
       byPoints.set(points, [...(byPoints.get(points) ?? []), answer.id]);
+      if (points > 0) {
+        winners.push({
+          userId: answer.userId,
+          payload: { questionId: question.id, tournamentId, title: config.title, points },
+        });
+      }
     }
+    await notifyPickem(db, winners, "PICKEM_RESOLVED", question.id, now);
     for (const [points, ids] of byPoints) {
       await db.pickemAnswer.updateMany({ where: { id: { in: ids } }, data: { points } });
     }

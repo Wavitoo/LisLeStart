@@ -245,9 +245,15 @@ export class MemoryGroupsRepository extends GroupsRepository {
 
   /** Tournois publics du faux (id → nom) et leurs points par utilisateur. */
   readonly tournaments = new Map<string, { name: string; points: Map<string, number> }>();
+  /** Points par saison (année). */
+  readonly seasons = new Map<number, Map<string, number>>();
 
-  async rankingPoints(tournamentId: string | null): Promise<MemberPoints[]> {
-    const source = tournamentId ? this.tournaments.get(tournamentId)?.points : this.points;
+  async rankingPoints(filter: { tournamentId?: string; year?: number }): Promise<MemberPoints[]> {
+    const source = filter.tournamentId
+      ? this.tournaments.get(filter.tournamentId)?.points
+      : filter.year
+        ? this.seasons.get(filter.year)
+        : this.points;
     return [...(source ?? new Map<string, number>())].map(([userId, points]) => ({
       userId,
       displayName: this.names.get(userId) ?? userId,

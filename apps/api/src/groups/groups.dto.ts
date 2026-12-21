@@ -30,11 +30,13 @@ class LeaderboardEntryDto {
 }
 
 export class LeaderboardDto {
-  @ApiProperty({ enum: ["global", "tournament", "group"] }) scope!: string;
+  @ApiProperty({ enum: ["global", "season", "tournament", "group"] }) scope!: string;
   @ApiProperty({ example: "LAN du jeudi" }) title!: string;
   @ApiProperty({ type: [LeaderboardEntryDto], description: "Les 10 premiers." })
   entries!: LeaderboardEntryDto[];
   @ApiProperty({ type: LeaderboardEntryDto, nullable: true, description: "Ma ligne." })
   me!: LeaderboardEntryDto | null;
   @ApiProperty({ example: 8 }) participantCount!: number;
+  @ApiProperty({ example: 10, nullable: true, description: "Offset de la page suivante." })
+  nextOffset!: number | null;
 }

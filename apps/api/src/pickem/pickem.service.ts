@@ -29,6 +29,7 @@ import {
   readConfig,
   type PickemConfig,
 } from "./pickem.data";
+import { notifyPickem } from "./pickem.data";
 import type { CancelPickemInput, CreatePickemInput } from "./pickem.schemas";
 
 const FEED_LIMIT = 100;
@@ -319,7 +320,7 @@ export class PickemService {
   ): Promise<AdminWriteResponse> {
     const question = await this.prisma.pickemQuestion.findUnique({
       where: { id: questionId },
-      include: { _count: { select: { answers: true } } },
+      include: { _count: { select: { answers: true } }, answers: { select: { userId: true } } },
     });
     const config = question ? readConfig(question.config) : null;
     if (!question || !config) throw notFound();
@@ -338,6 +339,21 @@ export class PickemService {
         },
       });
       await tx.pickemAnswer.updateMany({ where: { questionId }, data: { points: null } });
+      await notifyPickem(
+        tx,
+        question.answers.map((a) => ({
+          userId: a.userId,
+          payload: {
+            questionId,
+            tournamentId: question.tournamentId,
+            title: config.title,
+            reason: input.reason,
+          },
+        })),
+        "PICKEM_CANCELLED",
+        questionId,
+        this.now(),
+      );
       await this.audit.record(
         {
           actorId: actor.id,

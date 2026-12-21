@@ -21,8 +21,11 @@ export abstract class GroupsRepository {
   /** Groupes de l'utilisateur, triés par nom. */
   abstract groupsOf(userId: string): Promise<FriendGroup[]>;
   abstract memberPoints(groupId: string): Promise<MemberPoints[]>;
-  /** Classement général (`null`) ou d'un tournoi : tous ceux qui ont marqué des points. */
-  abstract rankingPoints(tournamentId: string | null): Promise<MemberPoints[]>;
+  /**
+   * Classement général (filtre vide), d'un tournoi ou d'une saison (année du début des tournois) :
+   * tous ceux qui ont marqué des points.
+   */
+  abstract rankingPoints(filter: { tournamentId?: string; year?: number }): Promise<MemberPoints[]>;
   /** Nom du tournoi, ou null s'il n'existe pas ou n'est pas public. */
   abstract publicTournamentName(tournamentId: string): Promise<string | null>;
 }
@@ -104,23 +107,40 @@ export class PrismaGroupsRepository extends GroupsRepository {
   private async pointsOf(where: {
     userIds?: string[];
     tournamentId?: string;
+    year?: number;
   }): Promise<Map<string, number>> {
     const users = where.userIds ? { userId: { in: where.userIds } } : {};
     const t = where.tournamentId;
+    const y = where.year;
+    const season = y
+      ? { startsAt: { gte: new Date(Date.UTC(y, 0, 1)), lt: new Date(Date.UTC(y + 1, 0, 1)) } }
+      : null;
     const [predictions, brackets, pickems] = await Promise.all([
       this.prisma.prediction.groupBy({
         by: ["userId"],
-        where: { ...users, ...(t ? { match: { stage: { tournamentId: t } } } : {}) },
+        where: {
+          ...users,
+          ...(t ? { match: { stage: { tournamentId: t } } } : {}),
+          ...(season ? { match: { stage: { tournament: season } } } : {}),
+        },
         _sum: { points: true },
       }),
       this.prisma.bracketPrediction.groupBy({
         by: ["userId"],
-        where: { ...users, ...(t ? { stage: { tournamentId: t } } : {}) },
+        where: {
+          ...users,
+          ...(t ? { stage: { tournamentId: t } } : {}),
+          ...(season ? { stage: { tournament: season } } : {}),
+        },
         _sum: { points: true },
       }),
       this.prisma.pickemAnswer.groupBy({
         by: ["userId"],
-        where: { ...users, ...(t ? { question: { tournamentId: t } } : {}) },
+        where: {
+          ...users,
+          ...(t ? { question: { tournamentId: t } } : {}),
+          ...(season ? { question: { tournament: season } } : {}),
+        },
         _sum: { points: true },
       }),
     ]);
@@ -144,8 +164,8 @@ export class PrismaGroupsRepository extends GroupsRepository {
     }));
   }
 
-  async rankingPoints(tournamentId: string | null): Promise<MemberPoints[]> {
-    const total = await this.pointsOf(tournamentId ? { tournamentId } : {});
+  async rankingPoints(filter: { tournamentId?: string; year?: number }): Promise<MemberPoints[]> {
+    const total = await this.pointsOf(filter);
     const users = await this.prisma.user.findMany({
       where: { id: { in: [...total.keys()] } },
       select: { id: true, displayName: true },

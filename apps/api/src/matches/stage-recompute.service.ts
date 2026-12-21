@@ -36,6 +36,7 @@ import {
   type StoredResultEvent,
   type StoredTeamEvent,
 } from "./matches.repository";
+import { RealtimeService } from "../realtime/realtime.service";
 import { planPredictionPoints, stageScoring } from "./prediction-points";
 import { resolveTournamentPickem } from "../pickem/pickem.data";
 
@@ -165,6 +166,8 @@ export class StageRecomputeService {
     // Déclarations et litiges en cours d'un match décidé par une autre voie (#44) : clos dans la
     // même transaction ; facultatif pour les tests qui construisent le service à la main
     @Optional() private readonly claims?: ResultClaimsCloser,
+    // Diffusion temps réel après le COMMIT ; absente dans les tests qui construisent le service
+    @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
   /**
@@ -291,6 +294,33 @@ export class StageRecomputeService {
         saved.tournament.id,
         this.clock?.now() ?? new Date(),
       );
+    }
+
+    // Diffusion après le COMMIT : matchs réécrits, puis classements (points recalculés)
+    const realtime = this.realtime;
+    if (realtime && changed.size > 0) {
+      const tournamentId = saved.tournament.id;
+      const events = saved.matches
+        .filter((m) => changed.has(m.id))
+        .map((m) => {
+          const top = Math.max(-1, ...m.slots.map((s) => s.score ?? -1));
+          const leaders = m.slots.filter((s) => s.score !== null && s.score === top);
+          return {
+            tournamentId,
+            matchId: m.id,
+            status: m.status,
+            slots: m.slots.map((s) => ({ participantId: s.participantId, score: s.score })),
+            winnerId:
+              (m.status === "done" || m.status === "forfeit") && leaders.length === 1
+                ? (leaders[0]?.participantId ?? null)
+                : null,
+            updatedAt: (this.clock?.now() ?? new Date()).toISOString(),
+          };
+        });
+      tx.afterCommit?.(() => {
+        for (const event of events) realtime.matchUpdated(event);
+        realtime.standingsUpdated({ tournamentId, updatedAt: new Date().toISOString() });
+      });
     }
 
     return {

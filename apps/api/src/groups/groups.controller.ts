@@ -31,7 +31,7 @@ import {
   type CreateGroupInput,
   type JoinGroupInput,
 } from "./groups.schemas";
-import { GroupsService } from "./groups.service";
+import { GroupsService, LEADERBOARD_SIZE } from "./groups.service";
 
 /** Groupes d'amis : tout utilisateur connecté peut en créer, en rejoindre par code, voir leur classement. */
 @ApiTags("groupes")
@@ -77,16 +77,23 @@ export class GroupsController {
   @PublicWithOptionalUser()
   @ApiQuery({
     name: "scope",
-    enum: ["global", "tournament", "group"],
-    description: "Général, d'un tournoi ou d'un groupe d'amis (réservé à ses membres).",
+    enum: ["global", "season", "tournament", "group"],
+    description:
+      "Général, d'une saison (année), d'un tournoi ou d'un groupe d'amis (réservé à ses membres).",
   })
   @ApiQuery({
     name: "id",
     required: false,
-    description: "Identifiant du tournoi ou du groupe ; sans objet pour le classement général.",
+    description:
+      "Identifiant du tournoi ou du groupe, ou année de la saison (défaut : année en cours) ; sans objet pour le général.",
   })
-  @ApiOkResponse({ type: LeaderboardDto, description: "Les 10 premiers et ma ligne." })
-  @ApiBadRequestResponse({ description: "Portée inconnue ou identifiant manquant." })
+  @ApiQuery({ name: "limit", required: false, description: "1 à 50 lignes, 10 par défaut." })
+  @ApiQuery({ name: "offset", required: false, description: "Lignes à sauter, 0 par défaut." })
+  @ApiOkResponse({
+    type: LeaderboardDto,
+    description: "Une page du classement et ma ligne ; `nextOffset` null en fin de classement.",
+  })
+  @ApiBadRequestResponse({ description: "Portée, identifiant ou pagination invalides." })
   @ApiUnauthorizedResponse({ description: "Le classement d'un groupe demande une session." })
   @ApiForbiddenResponse({ description: "Je ne suis pas membre du groupe." })
   @ApiNotFoundResponse({ description: "Tournoi ou groupe introuvable." })
@@ -94,16 +101,46 @@ export class GroupsController {
     @OptionalUser() user: AuthUser | undefined,
     @Query("scope") scope: unknown,
     @Query("id") id: unknown,
+    @Query("limit") limit: unknown,
+    @Query("offset") offset: unknown,
   ): Promise<LeaderboardResponse> {
-    if (scope !== "global" && scope !== "tournament" && scope !== "group") {
-      throw new BadRequestException("Portée inconnue : scope=global, tournament ou group.");
+    const page = {
+      limit: intParam(limit, "limit", LEADERBOARD_SIZE, 1, 50),
+      offset: intParam(offset, "offset", 0, 0, 100_000),
+    };
+    const userId = user?.id ?? null;
+    if (scope === "global") return this.groups.ranking({ scope: "global" }, userId, page);
+    if (scope === "season") {
+      const year =
+        id === undefined ? new Date().getUTCFullYear() : intParam(id, "id", 0, 2000, 2100);
+      return this.groups.ranking({ scope: "season", year }, userId, page);
     }
-    if (scope === "global") return this.groups.ranking(null, user?.id ?? null);
+    if (scope !== "tournament" && scope !== "group") {
+      throw new BadRequestException("Portée inconnue : scope=global, season, tournament ou group.");
+    }
     if (typeof id !== "string" || id === "") {
       throw new BadRequestException("Indique l'identifiant : id=<tournoi ou groupe>.");
     }
-    if (scope === "tournament") return this.groups.ranking(id, user?.id ?? null);
+    if (scope === "tournament") {
+      return this.groups.ranking({ scope: "tournament", id }, userId, page);
+    }
     if (!user) throw new UnauthorizedException("Connecte-toi pour voir le classement d'un groupe.");
-    return this.groups.leaderboard(id, user.id);
+    return this.groups.leaderboard(id, user.id, page);
   }
+}
+
+/** Entier de la query string, avec valeur par défaut et bornes ; 400 sinon. */
+function intParam(
+  value: unknown,
+  name: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined || value === "") return fallback;
+  const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new BadRequestException(`${name} est un entier entre ${min} et ${max}.`);
+  }
+  return n;
 }

@@ -12,6 +12,7 @@ import { MatchesService } from "../src/matches/matches.service";
 import { StageRecomputeService } from "../src/matches/stage-recompute.service";
 import { PredictionFeedService } from "../src/predictions/prediction-feed.service";
 import { PrismaService } from "../src/prisma/prisma.service";
+import type { RealtimeService } from "../src/realtime/realtime.service";
 import { PublicTournamentsService } from "../src/tournaments/public-tournaments.service";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -162,5 +163,56 @@ describe.skipIf(!url)("lecture publique sur PostgreSQL", () => {
     expect(predicted.distribution).toBeNull();
     const anonymous = await feed.feed(undefined);
     expect(anonymous.matches.find((m) => m.id === target.id)!.myPrediction).toBeNull();
+  });
+
+  it("diffuse les matchs réécrits et le classement après le COMMIT seulement", async () => {
+    const t = await tournament();
+    const sent: string[] = [];
+    const realtime = {
+      matchUpdated: (e: { matchId: string; status: string; winnerId: string | null }) =>
+        sent.push(`match:${e.status}:${e.winnerId ? "gagnant" : "-"}`),
+      standingsUpdated: () => sent.push("classement"),
+    } as unknown as RealtimeService;
+    const audit = new AuditService(prisma);
+    const live = new MatchesService(
+      new PrismaMatchesRepository(prisma),
+      audit,
+      new StageRecomputeService(audit, undefined, undefined, realtime),
+    );
+    const [first] = (await live.listStage(t.stages[0]!.id)).matches;
+    await live.enterResult(
+      first!.id,
+      {
+        games: [
+          { scores: [1, 0], stats: {} },
+          { scores: [1, 0], stats: {} },
+        ],
+      },
+      admin,
+    );
+    expect(sent).toContain("match:done:gagnant");
+    expect(sent.at(-1)).toBe("classement");
+
+    // Transaction annulée : rien n'est diffusé
+    sent.length = 0;
+    const [, second] = (await live.listStage(t.stages[0]!.id)).matches;
+    const failing = new MatchesService(
+      new PrismaMatchesRepository(prisma),
+      { record: () => Promise.reject(new Error("panne simulée")) } as unknown as AuditService,
+      new StageRecomputeService(audit, undefined, undefined, realtime),
+    );
+    await expect(
+      failing.enterResult(
+        second!.id,
+        {
+          games: [
+            { scores: [1, 0], stats: {} },
+            { scores: [1, 0], stats: {} },
+          ],
+        },
+        admin,
+      ),
+    ).rejects.toThrow("panne simulée");
+    expect(sent).toEqual([]);
   });
 });
