@@ -25,13 +25,19 @@ async function openPicker(page: Page) {
   await page.goto("/tournois/open-echecs");
   const treeTab = page.getByRole("tab", { name: "Graphique" });
   await expect(treeTab).toHaveAttribute("aria-selected", "true");
-  await treeTab.focus();
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("tab", { name: "Pronostiquer" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  // Les touches pressées avant l'hydratation de React sont perdues : on rejoue jusqu'à ce que
+  // l'onglet réagisse (sinon le test est instable en CI).
+  await expect(async () => {
+    await treeTab.focus();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: "Pronostiquer" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+      { timeout: 1500 },
+    );
+  }).toPass({ timeout: 15_000 });
 }
 
 test.describe("Arbre de pronostics : clavier seul", () => {
