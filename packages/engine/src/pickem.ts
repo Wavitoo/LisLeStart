@@ -5,6 +5,8 @@
  * joués (`resolvePickem`) et annule la question quand une donnée manque. Aucune I/O.
  */
 
+import { sharePercents } from "./predictions.js";
+
 export type PickemTemplateName = "most_picked" | "best_on_stat" | "total" | "ranking" | "yes_no";
 export type PickemStatKind = "CHOICE" | "NUMBER" | "PLAYER";
 
@@ -297,23 +299,11 @@ export const pickemAnswerPoints = (
   points: number,
 ): number => (optionId !== null && correctOptionIds.includes(optionId) ? points : 0);
 
-/** Répartition des réponses en pourcentages entiers (somme 100, plus grands restes). */
+/** Répartition des réponses en pourcentages entiers (somme 100, voir `sharePercents`). */
 export function answerDistribution(
   optionIds: readonly string[],
   answers: readonly string[],
 ): { optionId: string; percent: number }[] {
-  const total = answers.length;
-  if (total === 0) return optionIds.map((optionId) => ({ optionId, percent: 0 }));
-  const raw = optionIds.map((id) => (answers.filter((a) => a === id).length * 100) / total);
-  const floors = raw.map(Math.floor);
-  let left = 100 - floors.reduce((a, b) => a + b, 0);
-  const order = raw
-    .map((r, i) => ({ i, rest: r - Math.floor(r) }))
-    .sort((a, b) => b.rest - a.rest || a.i - b.i);
-  for (const { i } of order) {
-    if (left <= 0) break;
-    floors[i] = (floors[i] ?? 0) + 1;
-    left -= 1;
-  }
-  return optionIds.map((optionId, i) => ({ optionId, percent: floors[i] ?? 0 }));
+  const percents = sharePercents(optionIds.map((id) => answers.filter((a) => a === id).length));
+  return optionIds.map((optionId, i) => ({ optionId, percent: percents[i] ?? 0 }));
 }
