@@ -8,11 +8,19 @@ import {
 } from "@nestjs/swagger";
 import type {
   AuthUser,
+  PredictionFeedResponse,
   TournamentCrowdResponse,
   TournamentFriendPredictionsResponse,
 } from "@lislestart/shared";
-import { CurrentUser, Public, SESSION_COOKIE } from "../auth/access";
+import {
+  CurrentUser,
+  OptionalUser,
+  Public,
+  PublicWithOptionalUser,
+  SESSION_COOKIE,
+} from "../auth/access";
 import { TournamentCrowdDto, TournamentFriendPredictionsDto } from "./dto/predictions.dto";
+import { PredictionFeedService } from "./prediction-feed.service";
 import { PredictionsService } from "./predictions.service";
 
 /** Ce que le public et les amis ont pronostiqué, une fois les matchs verrouillés. */
@@ -44,5 +52,23 @@ export class PredictionsController {
     @CurrentUser() user: AuthUser,
   ): Promise<TournamentFriendPredictionsResponse> {
     return this.predictions.friends(tournamentId, user.id);
+  }
+}
+
+/** Matchs à pronostiquer en ce moment, pour l'écran Pronos de l'application mobile. */
+@ApiTags("pronostics")
+@Controller("predictions")
+export class PredictionFeedController {
+  constructor(private readonly feed: PredictionFeedService) {}
+
+  @PublicWithOptionalUser()
+  @Get("feed")
+  @ApiOkResponse({
+    description:
+      "Matchs à venir et en cours des tournois publics en cours. `myPrediction` n'est rempli " +
+      "qu'avec une session ; la répartition du public n'apparaît qu'après le verrouillage.",
+  })
+  matches(@OptionalUser() user: AuthUser | undefined): Promise<PredictionFeedResponse> {
+    return this.feed.feed(user);
   }
 }

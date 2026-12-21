@@ -129,7 +129,7 @@ Points d'un membre : somme des points de ses pronostics et de ses Pick'em résol
 
 ### Contrat d'API du back-office (proposé, réservé aux administrateurs)
 
-Types dans `packages/shared`. Seules `GET/POST /games` et `POST /games/:id/statistics` existent côté API ; le reste est simulé par `createMockAdminStore()` avec `API_MOCK=true` (rechercher « panne » sur la page d'imports simule un start.gg qui ne répond pas). Les écritures répondent `AdminWriteResponse` (`message` affiché à l'administrateur) ou une erreur 400/404/409 avec `message`. Chaque écriture marquée « audit » est inscrite au journal d'audit.
+Types dans `packages/shared`. Existent côté API : `GET/POST /games`, `POST /games/:id/statistics`, et le Pick'em (`GET/POST /admin/tournaments/:id/pickem`, `POST /admin/pickem/:id/publish|cancel`) ; le reste est simulé par `createMockAdminStore()` avec `API_MOCK=true` (rechercher « panne » sur la page d'imports simule un start.gg qui ne répond pas). Les écritures répondent `AdminWriteResponse` (`message` affiché à l'administrateur) ou une erreur 400/404/409 avec `message`. Chaque écriture marquée « audit » est inscrite au journal d'audit.
 
 | Route                                                 | Corps / réponse                                        | Notes                                                  |
 | ----------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |

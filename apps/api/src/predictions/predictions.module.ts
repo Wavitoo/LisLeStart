@@ -18,13 +18,15 @@ import {
   PrismaMatchPredictionsRepository,
 } from "./match-predictions.repository";
 import { MatchPredictionsService } from "./match-predictions.service";
-import { PredictionsController } from "./predictions.controller";
+import { PredictionFeedController, PredictionsController } from "./predictions.controller";
+import { PredictionFeedService } from "./prediction-feed.service";
 import { PredictionsRepository, PrismaPredictionsRepository } from "./predictions.repository";
 import { PredictionsService } from "./predictions.service";
 
 @Module({
   controllers: [
     PredictionsController,
+    PredictionFeedController,
     MatchPredictionController,
     MyPredictionsController,
     StagePredictionLockController,
@@ -33,6 +35,7 @@ import { PredictionsService } from "./predictions.service";
   ],
   providers: [
     PredictionsService,
+    PredictionFeedService,
     { provide: PredictionsRepository, useClass: PrismaPredictionsRepository },
     MatchPredictionsService,
     { provide: MatchPredictionsRepository, useClass: PrismaMatchPredictionsRepository },
