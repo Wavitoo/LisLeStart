@@ -267,6 +267,15 @@ function MyPosition({
   signedIn: boolean;
   onSignIn: () => void;
 }) {
+  if (signedIn && !board.me) {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.body}>
+          Tu n'es pas encore classé : pronostique un match pour gagner tes premiers points.
+        </Text>
+      </View>
+    );
+  }
   if (!signedIn || !board.me) {
     return (
       <View style={styles.card}>
