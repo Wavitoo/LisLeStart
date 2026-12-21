@@ -70,7 +70,7 @@ export function parseCsv(text: string, limits: CsvLimits): CsvDocument {
   if (text.length > MAX_CSV_CHARS) {
     rejectFile(413, "file_too_large", "Fichier CSV trop volumineux.");
   }
-  const n = text.length;
+  const n = Math.min(text.length, MAX_CSV_CHARS);
 
   const endField = () => {
     // Au-delà de la limite de colonnes : on compte sans garder (mémoire bornée)
