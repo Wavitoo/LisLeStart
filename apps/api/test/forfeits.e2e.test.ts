@@ -611,3 +611,65 @@ describe("retard (informatif)", () => {
     expect((await request("POST", `/matches/${m.id}/late`, { teamId: a })).statusCode).toBe(409);
   });
 });
+
+describe("disqualification dans une phase de poules (sans arbre)", () => {
+  function pools() {
+    const { tournamentId, stageIds } = seedTournament(3, [
+      { format: "round_robin", settings: { bestOf: 1 } },
+    ]);
+    const stageId = stageIds[0]!;
+    const make = (a: string, b: string, number: number, games: StoredMatch["games"] = []) => {
+      const id = repo.id("match");
+      repo.state.matches.push({
+        id,
+        stageId,
+        round: 1,
+        number,
+        bestOf: 1,
+        status: games.length > 0 ? "done" : "scheduled",
+        scheduledAt: null,
+        startedAt: null,
+        games,
+        slots: [a, b].map((p, i) => ({
+          participantId: p,
+          seed: i + 1,
+          isBye: false,
+          from: null,
+          fromResult: null,
+          score: null,
+        })),
+      });
+      return id;
+    };
+    const played = make("t1", "t2", 1, [
+      {
+        number: 1,
+        scores: [1, 0],
+        stats: {},
+        ranking: [{ participantId: "t1", rank: 1 }],
+      } as never,
+    ]);
+    const open = make("t1", "t3", 2);
+    return { tournamentId, stageId, played, open };
+  }
+
+  it("CONSERVER, ANNULER et réintégration : aperçu et application sans plantage", async () => {
+    const { tournamentId } = pools();
+    for (const policy of ["keep", "void"]) {
+      const preview = await previewOf(tournamentId, "t1", `scope=tournament&policy=${policy}`);
+      expect([200, 400, 409]).toContain(preview.statusCode);
+      const res = await sanction(tournamentId, "t1", "disqualify", {
+        scope: "tournament",
+        policy,
+        reason: "motif",
+        confirmInvalidation: true,
+      });
+      expect([200, 400, 409]).toContain(res.statusCode);
+      const back = await sanction(tournamentId, "t1", "reinstate", {
+        scope: "tournament",
+        confirmInvalidation: true,
+      });
+      expect([200, 409]).toContain(back.statusCode);
+    }
+  });
+});
