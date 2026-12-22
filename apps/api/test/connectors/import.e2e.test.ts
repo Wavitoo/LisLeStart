@@ -476,6 +476,88 @@ describe("import d'un événement", () => {
     }
   });
 
+  it("connecteur tiers sans plafond : le service refuse trop d'inscrits ou de sets (413)", async () => {
+    const { DEFAULT_IMPORT_LIMITS } = await import("../../src/connectors/import.limits");
+    const base: ImportedTournament = {
+      source: "FILE_IMPORT",
+      externalId: "gros-1",
+      sourceSlug: null,
+      tournamentName: "Gros tournoi",
+      eventName: "Gros",
+      game: { name: "Jeu Gros", characters: [], maps: [] },
+      startsAt: null,
+      endsAt: null,
+      location: null,
+      teamSize: 1,
+      participants: [],
+      standings: [],
+      warnings: [],
+      stages: [],
+    };
+    const register = (id: string, event: ImportedTournament) =>
+      t.app.get(ConnectorRegistry).register({
+        id,
+        label: id,
+        source: "FILE_IMPORT",
+        homepage: "https://example.test",
+        isConfigured: () => true,
+        search: async () => ({ page: 1, perPage: 10, total: 0, totalPages: 0, results: [] }),
+        resolve: async () => {
+          throw new Error("non utilisé");
+        },
+        fetchEvent: async () => structuredClone(event),
+        sourceUrl: () => null,
+      });
+    register("trop-inscrits", {
+      ...base,
+      participants: Array.from({ length: DEFAULT_IMPORT_LIMITS.maxParticipants + 1 }, (_, i) => ({
+        externalId: `p${i}`,
+        name: `P${i}`,
+        seed: i + 1,
+      })),
+    });
+    const many = await request("POST", "/connectors/trop-inscrits/import", { reference: "x" });
+    expect(many.statusCode).toBe(413);
+    const match: ImportedTournament["stages"][number]["matches"][number] = {
+      externalId: "m",
+      groupRef: "g",
+      round: 1,
+      number: 1,
+      bracket: null,
+      bestOf: 1,
+      status: "scheduled",
+      scheduledAt: null,
+      startedAt: null,
+      slots: [
+        { participantRef: null, seed: null, isBye: true, from: null, fromResult: null },
+        { participantRef: null, seed: null, isBye: true, from: null, fromResult: null },
+      ],
+      winnerRef: null,
+      gamesWon: null,
+      games: [],
+    };
+    register("trop-de-sets", {
+      ...base,
+      stages: [
+        {
+          externalId: "s",
+          name: "Phase",
+          order: 1,
+          format: "single_elimination",
+          winnersRoundCount: null,
+          groups: [],
+          matches: Array.from({ length: DEFAULT_IMPORT_LIMITS.maxMatches + 1 }, (_, i) => ({
+            ...match,
+            externalId: `m${i}`,
+          })),
+        },
+      ],
+    });
+    const sets = await request("POST", "/connectors/trop-de-sets/import", { reference: "x" });
+    expect(sets.statusCode).toBe(413);
+    expect(imports.tournaments.size).toBe(0);
+  });
+
   it("réutilise un jeu existant de même nom (casse ignorée)", async () => {
     imports.games.set("jeu-1", { id: "jeu-1", name: "jeu exemple" });
     await imported();
