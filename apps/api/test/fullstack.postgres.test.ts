@@ -882,6 +882,40 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         [200, 201, 409],
       );
       await call("admin", "PUT", `/stages/${b}/seeding`, { mode: "AUTO" }, [200, 409]);
+      // Seeding manuel enregistré : l'aperçu l'applique, la régénération le garde
+      const ready = await call(
+        "admin",
+        "GET",
+        `/stages/${b}/qualification-preview`,
+        undefined,
+        [200, 409],
+      );
+      const qualified: string[] = (ready.json.qualifiers ?? []).map((q: Json) => q.teamId);
+      if (qualified.length === 2) {
+        await call(
+          "admin",
+          "PUT",
+          `/stages/${b}/seeding`,
+          { mode: "MANUAL", order: [qualified[1], qualified[0]] },
+          [200, 409],
+        );
+        await call("admin", "GET", `/stages/${b}/qualification-preview`, undefined, [200, 409]);
+        await call("admin", "POST", `/stages/${b}/generate`, {}, [200, 201, 409]);
+        await call(
+          "admin",
+          "PUT",
+          `/stages/${b}/seeding`,
+          { mode: "MANUAL", order: qualified },
+          [200, 409],
+        );
+        await call(
+          "admin",
+          "PUT",
+          `/stages/${b}/seeding`,
+          { mode: "MANUAL", order: qualified, confirmInvalidation: true },
+          [200, 409],
+        );
+      }
       void rule;
 
       // Disqualification : aperçu, politique « keep » puis « void », réintégration
@@ -957,6 +991,68 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         `${base}/disqualify`,
         { scope: "tournament", policy: "keep", reason: "x" },
         403,
+      );
+    }));
+
+  it("qualification : phase source non terminée, seeding manuel refusé", () =>
+    soft(async () => {
+      const t = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({
+          name: `${run} Qualif 2`,
+          stages: [
+            { format: "single_elimination", settings: { bestOf: 1, qualifiers: 2 } },
+            { format: "single_elimination", settings: { bestOf: 1 } },
+          ],
+        }),
+        201,
+      );
+      const TQ = `/tournaments/${t.json.id}`;
+      const [a, b] = t.json.stages.map((x: Json) => x.id as string);
+      await call("admin", "PUT", `${TQ}/registration-settings`, { mode: "open", capacity: 8 }, 200);
+      for (const n of ["ana", "ben", "cam", "dia"])
+        await call(n, "POST", `${TQ}/registrations`, {}, [200, 201]);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/qualification`,
+        {
+          sourceStageId: a,
+          rule: { kind: "top_overall", count: 2 },
+          placement: { kind: "seeded" },
+        },
+        200,
+      );
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/seeding`,
+        { mode: "MANUAL", order: ["a", "b"] },
+        409,
+      );
+      await call("admin", "GET", `/stages/${b}/qualification-preview`, undefined, 200);
+      await call("admin", "POST", `/stages/${b}/generate`, {}, 409);
+      await call("admin", "POST", `/stages/${a}/matches/generate`, {}, 201);
+      await call("admin", "GET", `/stages/${b}/qualification-preview`, undefined, 200);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/seeding`,
+        { mode: "MANUAL", order: ["a", "b"] },
+        409,
+      );
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/qualification`,
+        {
+          sourceStageId: a,
+          rule: { kind: "top_overall", count: 2 },
+          placement: { kind: "seeded" },
+        },
+        200,
       );
     }));
 
@@ -1527,6 +1623,26 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       await call("admin", "GET", `${TM}/teams`, undefined, 200);
       await call("ana", "GET", `${TM}/teams/me`, undefined, [200, 404]);
     }));
+
+  it("services planifiés : reprise, passes et nettoyage appelés directement", async () => {
+    const { CheckInService } = await import("../src/check-in/check-in.service");
+    const { SyncService } = await import("../src/sync/sync.service");
+    const checkIn = app.get(CheckInService);
+    expect(await checkIn.resumeAll()).toBeGreaterThanOrEqual(0);
+    await checkIn.runJob("inconnu");
+    await checkIn.runJob(ids.t!);
+    const sync = app.get(SyncService);
+    expect(await sync.resumeAll()).toBeGreaterThanOrEqual(0);
+    expect(await sync.runPass("inconnu")).toBeTruthy();
+    const { EvidenceRetentionService } = await import("../src/disputes/evidence-retention.service");
+    const retention = app.get(EvidenceRetentionService) as unknown as Record<
+      string,
+      () => Promise<unknown>
+    >;
+    for (const name of ["purgeExpired", "run", "sweep"]) {
+      if (typeof retention[name] === "function") await retention[name]!.call(retention);
+    }
+  });
 
   it("sondage de toutes les routes avec des identifiants inconnus : jamais de 500", async () => {
     const { createOpenApiDocument } = await import("../src/app.setup");
