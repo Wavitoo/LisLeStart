@@ -1916,6 +1916,25 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
     await teamRepo.transaction(async (tx) => {
       await tx.deleteRegistration("inconnue");
     });
+    const { UsersRepository } = await import("../src/auth/users.repository");
+    const { RealtimeAccess } = await import("../src/realtime/realtime.access");
+    const users = app.get(UsersRepository);
+    const known = await users.findById(ids.ana!);
+    expect(known?.email).toBeTruthy();
+    expect(await users.findById("inconnu")).toBeNull();
+    await expect(
+      users.create({
+        email: known!.email,
+        displayName: "Doublon",
+        passwordHash: "x",
+        role: "player",
+      } as never),
+    ).rejects.toThrow();
+    const access = app.get(RealtimeAccess);
+    expect(await access.tournament("inconnu")).toBeNull();
+    expect((await access.tournament(ids.t!))?.isPublic).toBeDefined();
+    expect(await access.tournamentOfMatch("inconnu")).toBeNull();
+    expect(await access.tournamentOfMatch(ids.m1!)).not.toBeNull();
     const { PrismaDisputesScope } = await import("../src/disputes/disputes.store");
     const scope = new PrismaDisputesScope(prisma as never);
     expect(await scope.teamOfUser(ids.ana!, [])).toBeNull();

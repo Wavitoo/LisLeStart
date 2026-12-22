@@ -319,3 +319,34 @@ describe("évolution des champs après les premières inscriptions", () => {
     );
   });
 });
+
+describe("champs à choix : cas limites", () => {
+  it("définition : clés de choix en double, bornes hors limites", () => {
+    const base = { key: "role", label: "Rôle", type: "multiple_choice" };
+    const dup = fieldDefinitionSchema.safeParse({
+      ...base,
+      choices: [
+        { key: "a", label: "A" },
+        { key: "a", label: "A bis" },
+      ],
+    });
+    expect(dup.success).toBe(false);
+    const outOfRange = fieldDefinitionSchema.safeParse({
+      ...base,
+      choices: choices,
+      min: 99,
+    });
+    expect(outOfRange.success).toBe(false);
+  });
+
+  it("réponse à choix multiples : liste attendue, choix inconnus, minimum", () => {
+    const multiple = field({ key: "postes", type: "multiple_choice", choices, min: 2, max: 3 });
+    expect(errorsOf([multiple], { postes: "attaque" })).toHaveLength(1);
+    expect(errorsOf([multiple], { postes: ["inconnu"] })).toHaveLength(1);
+    expect(errorsOf([multiple], { postes: ["attaque"] })).toHaveLength(1);
+    expect(errorsOf([multiple], { postes: ["attaque", "attaque"] })).toHaveLength(1);
+    expect(parse([multiple], { postes: ["gardien", "attaque"] })).toEqual({
+      postes: ["attaque", "gardien"],
+    });
+  });
+});
