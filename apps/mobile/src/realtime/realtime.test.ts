@@ -101,6 +101,23 @@ describe("client temps réel", () => {
     expect(socket.disconnected).toBe(true);
   });
 
+  it("tournoi suivi après la connexion : abonné tout de suite ; arrêt avant connexion : sans message", () => {
+    const { realtime, sockets } = setup();
+    const stopA = realtime.watchTournaments(["t1"], () => {});
+    sockets[0]!.connect();
+    const stopB = realtime.watchTournaments(["t1", "t2"], () => {});
+    const subscribes = sockets[0]!.emitted.filter(([name]) => name === "subscribe");
+    expect(subscribes.map(([, p]) => (p as { id: string }).id)).toEqual(["t1", "t2"]);
+    stopA();
+    stopB();
+    stopB(); // déjà arrêté : sans effet
+
+    const other = setup();
+    const stop = other.realtime.watchTournaments(["t9"], () => {});
+    stop();
+    expect(other.sockets[0]!.emitted).toEqual([]);
+  });
+
   it("rouvre une connexion si un écran suit à nouveau après la fermeture", () => {
     const { realtime, sockets } = setup();
     realtime.watchTournaments(["t1"], () => {})();

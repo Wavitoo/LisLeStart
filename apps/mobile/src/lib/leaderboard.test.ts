@@ -1,45 +1,40 @@
-import type { LeaderboardResponse } from "@lislestart/shared";
+import type { FriendGroup, LeaderboardResponse } from "@lislestart/shared";
 import { describe, expect, it } from "vitest";
 import { inviteMessage, isInTop, positionLabel } from "./leaderboard";
 
-const entry = (rank: number, userId: string) => ({
-  rank,
-  userId,
-  displayName: userId,
-  points: 100,
-});
-
-function board(me: LeaderboardResponse["me"], participantCount = 13): LeaderboardResponse {
-  return {
+const entry = (userId: string, rank: number) => ({ userId, displayName: userId, points: 1, rank });
+const board = (over: Partial<LeaderboardResponse>): LeaderboardResponse =>
+  ({
     scope: "global",
     title: "Général",
-    entries: [entry(1, "a"), entry(2, "b"), entry(3, "moi")],
-    me,
-    participantCount,
-  };
-}
+    entries: [entry("a", 1)],
+    me: null,
+    participantCount: 1,
+    ...over,
+  }) as LeaderboardResponse;
 
-describe("classement", () => {
-  it("sait si l'utilisateur est dans le haut du classement", () => {
-    expect(isInTop(board(entry(3, "moi")))).toBe(true);
-    expect(isInTop(board(entry(42, "loin")))).toBe(false);
-    expect(isInTop(board(null))).toBe(false);
+describe("lib/leaderboard", () => {
+  it("isInTop : sans position, dans le haut, ou plus bas", () => {
+    expect(isInTop(board({}))).toBe(false);
+    expect(isInTop(board({ me: entry("a", 1) }))).toBe(true);
+    expect(isInTop(board({ me: entry("z", 40) }))).toBe(false);
   });
 
-  it("écrit la position en toutes lettres", () => {
-    expect(positionLabel(board(entry(3, "moi")))).toBe("3e sur 13 pronostiqueurs");
-    expect(positionLabel(board(entry(1, "moi"), 1240))).toBe("1er sur 1 240 pronostiqueurs");
-    expect(positionLabel(board(entry(1, "moi"), 1))).toBe("1er sur 1 pronostiqueur");
+  it("positionLabel : rang, pluriel et séparateur de milliers", () => {
+    expect(positionLabel(board({}))).toBe("");
+    expect(positionLabel(board({ me: entry("a", 1) }))).toBe("1er sur 1 pronostiqueur");
+    expect(positionLabel(board({ me: entry("a", 3), participantCount: 13 }))).toBe(
+      "3e sur 13 pronostiqueurs",
+    );
+    expect(positionLabel(board({ me: entry("a", 2), participantCount: 1240 }))).toMatch(
+      /^2e sur 1\s240 pronostiqueurs$/,
+    );
   });
 
-  it("invite avec le nom du groupe et son code", () => {
-    const message = inviteMessage({
-      id: "g",
-      name: "Les potes du jeudi",
-      memberCount: 5,
-      inviteCode: "JEUDI-7Q2",
-    });
-    expect(message).toContain("« Les potes du jeudi »");
-    expect(message).toContain("JEUDI-7Q2");
+  it("inviteMessage : nom du groupe et code, sans marque tierce", () => {
+    const message = inviteMessage({ name: "Les amis", inviteCode: "ABC123" } as FriendGroup);
+    expect(message).toContain("« Les amis »");
+    expect(message).toContain("ABC123");
+    expect(message).toContain("Seedline");
   });
 });
