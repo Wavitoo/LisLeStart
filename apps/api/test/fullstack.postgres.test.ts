@@ -1528,6 +1528,52 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       await call("ben", "DELETE", `/teams/${team}/members/${ids.ana}`, undefined, [404, 409]);
       await call("admin", "GET", `${TT}/teams`, undefined, 200);
 
+      // Conflits d'unicité (courses) : traduits en erreurs métier par le dépôt
+      const { TeamsRepository } = await import("../src/teams/teams.repository");
+      const repo = app.get(TeamsRepository);
+      const stored = await prisma.team.findUniqueOrThrow({ where: { id: team } });
+      const attempt = (fn: (tx: Json) => Promise<unknown>) =>
+        repo.transaction(fn).then(
+          () => "ok",
+          (e: unknown) => (e as Error).constructor.name,
+        );
+      const kinds = [
+        await attempt((tx) =>
+          tx.createTeam({
+            tournamentId: t.json.id,
+            name: "Doublon",
+            nameKey: stored.nameKey,
+            captainId: ids.dia!,
+          }),
+        ),
+        await attempt((tx) =>
+          tx.createTeam({
+            tournamentId: t.json.id,
+            name: "Autre nom",
+            nameKey: "autre-nom-cle",
+            captainId: ids.ben!,
+          }),
+        ),
+        await attempt((tx) => tx.addMember(stored, ids.ben!, "starter")),
+        await attempt(async (tx) => {
+          const other = await tx.createTeam({
+            tournamentId: t.json.id,
+            name: "Troisième",
+            nameKey: "troisieme",
+            captainId: ids.dia!,
+          });
+          await tx.updateTeam(other.id, { nameKey: stored.nameKey });
+        }),
+        await attempt((tx) => tx.updateTeam("inconnue", { name: "x" })),
+      ];
+      expect(kinds.slice(0, 4)).toEqual([
+        "TeamNameTakenError",
+        "AlreadyInTeamError",
+        "AlreadyInTeamError",
+        "TeamNameTakenError",
+      ]);
+      expect(kinds[4]).not.toBe("ok");
+
       const solo = await call(
         "admin",
         "POST",
@@ -1634,6 +1680,60 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
     const sync = app.get(SyncService);
     expect(await sync.resumeAll()).toBeGreaterThanOrEqual(0);
     expect(await sync.runPass("inconnu")).toBeTruthy();
+    const { NotificationsService, DELIVERY_JOB, RETENTION_JOB } =
+      await import("../src/notifications/notifications.service");
+    const { PrismaNotificationOutbox } =
+      await import("../src/notifications/notifications.repository");
+    const notifications = app.get(NotificationsService);
+    const outbox = new PrismaNotificationOutbox(prisma);
+    const user = {
+      id: ids.ana!,
+      email: "a@example.test",
+      displayName: "ana",
+      role: "player",
+    } as never;
+    expect(
+      await notifications.notify(
+        outbox,
+        [ids.ana!, ids.ana!, ids.ben!],
+        "PICKEM_RESOLVED",
+        { title: "Q", points: 5 },
+        `${run}:n1`,
+      ),
+    ).toBe(2);
+    expect(
+      await notifications.notifyEach(
+        outbox,
+        [
+          { userId: ids.ana!, payload: { title: "Q2", points: 1 } },
+          { userId: ids.ana!, payload: { title: "Q3", points: 2 } },
+        ],
+        "PICKEM_RESOLVED",
+        `${run}:n2`,
+      ),
+    ).toBe(1);
+    const many = Array.from({ length: 501 }, (_, i) => `u${i}`);
+    await expect(notifications.notify(outbox, many, "PICKEM_RESOLVED", {}, null)).rejects.toThrow();
+    await expect(
+      notifications.notifyEach(
+        outbox,
+        many.map((userId) => ({ userId, payload: {} })),
+        "PICKEM_RESOLVED",
+        null,
+      ),
+    ).rejects.toThrow();
+    await call(
+      "ana",
+      "POST",
+      "/devices",
+      { token: `ExponentPushToken[${run}]`, platform: "android" },
+      [200, 201],
+    );
+    await notifications.kick();
+    expect(await notifications.runJob(DELIVERY_JOB)).toBeGreaterThanOrEqual(0);
+    expect(await notifications.runJob(RETENTION_JOB)).toBeGreaterThanOrEqual(0);
+    expect(await notifications.runJob("autre")).toBe(0);
+    await expect(notifications.markRead(user, {})).rejects.toThrow();
     const { EvidenceRetentionService } = await import("../src/disputes/evidence-retention.service");
     const retention = app.get(EvidenceRetentionService) as unknown as Record<
       string,

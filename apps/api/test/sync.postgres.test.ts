@@ -490,6 +490,40 @@ describe.skipIf(!url)("synchronisation start.gg sur PostgreSQL", () => {
       await clean(id);
     });
 
+    it("participant retiré avec ses sets, tournoi renommé et re-daté", async () => {
+      await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
+      const id = await importFresh();
+      transport.transforms = {
+        EventEntrants: (b) => {
+          const body = b as Json;
+          body.data.event.entrants.nodes = body.data.event.entrants.nodes.filter(
+            (n: Json) => n.id !== 508,
+          );
+          return body;
+        },
+        EventSets: (b) => {
+          const body = b as Json;
+          pendingFinal(body.data.event.sets.nodes);
+          body.data.event.sets.nodes = body.data.event.sets.nodes.filter(
+            (n: Json) => !n.slots.some((x: Json) => x.entrant?.id === 508),
+          );
+          return body;
+        },
+        TournamentBySlug: (b) => {
+          const body = b as Json;
+          body.data.tournament.name = "Tournoi renommé";
+          body.data.tournament.startAt = (body.data.tournament.startAt ?? START / 1000) - 7200;
+          body.data.tournament.endAt = (body.data.tournament.endAt ?? START / 1000) + 99_999;
+          for (const e of body.data.tournament.events) e.name = "Événement renommé";
+          return body;
+        },
+      };
+      clock.advance(16 * 60_000);
+      await scheduler.tick();
+      expect((await call("GET", `/tournaments/${id}/sync`)).status).toBe(200);
+      await clean(id);
+    });
+
     it.each(Object.keys(entrantCases))("passe complète, participants : %s", async (name) => {
       await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
       const id = await importFresh();
