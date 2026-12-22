@@ -123,7 +123,12 @@ export class MyCheckInDto {
 }
 
 export class CheckInReportRowDto {
-  @ApiProperty({ example: REGISTRATION }) registrationId!: string;
+  @ApiProperty({
+    example: REGISTRATION,
+    nullable: true,
+    description: "null : équipe importée par fichier (#47), sans inscription.",
+  })
+  registrationId!: string | null;
   @ApiProperty({ example: TEAM, nullable: true }) teamId!: string | null;
   @ApiProperty({ example: "Équipe Fictive", nullable: true }) teamName!: string | null;
   @ApiProperty({ example: ["Joueur Fictif 1", "Joueur Fictif 2"] }) members!: string[];
@@ -144,6 +149,11 @@ export class CheckInReportRowDto {
   @ApiProperty({ type: String, format: "date-time", nullable: true }) noShowAt!: string | null;
   @ApiProperty({ nullable: true, example: "clx0inscription000000007" }) replaces!: string | null;
   @ApiProperty({ nullable: true, example: null }) replacedBy!: string | null;
+  @ApiPropertyOptional({
+    enum: ["import"],
+    description: "Présent seulement pour une équipe importée par fichier (#47).",
+  })
+  origin?: "import";
 }
 
 export class CheckInReportDto {
@@ -205,7 +215,9 @@ export class CheckInConflictDto {
   })
   issues?: Array<{ code: string; message: string }>;
   @ApiPropertyOptional({
-    description: "check_in_pending (génération) : inscriptions dont l'échéance court encore.",
+    description:
+      "check_in_pending (génération) : inscriptions dont l'échéance court encore, et équipes " +
+      "importées par fichier (#47) sans check-in (registrationId et deadline à null).",
     example: [
       {
         registrationId: REGISTRATION,
@@ -216,9 +228,9 @@ export class CheckInConflictDto {
     ],
   })
   pending?: Array<{
-    registrationId: string;
+    registrationId: string | null;
     teamId: string | null;
-    deadline: string;
+    deadline: string | null;
     isReplacement: boolean;
   }>;
 }

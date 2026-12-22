@@ -70,6 +70,9 @@ export const AUDIT_ACTIONS = [
   "registration.noShow",
   "registration.replaced",
   "registration.reinstated",
+  /** Check-in d'une équipe importée par fichier (#47), par l'administrateur : identifiants. */
+  "team.checkedIn",
+  "team.checkInCancelled",
   /**
    * Forfaits, disqualifications et retards (#45) : identifiants (acteur, tournoi, phase, équipe,
    * match, événement), portée et politique seulement. Jamais de pseudo, de motif ni de note.
@@ -109,6 +112,15 @@ export const AUDIT_ACTIONS = [
   "station.deleted",
   "match.called",
   "match.call.cancelled",
+  /**
+   * Import de fichiers (#47) : identifiants (acteur, tournoi, phase, lot), type, format, comptes,
+   * taille et empreinte SHA-256 du fichier. Jamais de contenu du fichier, de nom ni de pseudo.
+   */
+  "import.previewed",
+  "import.committed",
+  "import.cancelled",
+  "import.expired",
+  "import.reverted",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

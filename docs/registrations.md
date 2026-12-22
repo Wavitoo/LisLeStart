@@ -50,7 +50,7 @@ Changer de mode ne touche pas aux demandes existantes : un `pending` reste à d�
 
 ## Places et liste d'attente
 
-- **Places** = `Tournament.capacity` (2 à 1 024 par l'API ; pas de mode illimité). Seuls les `accepted` comptent.
+- **Places** = `Tournament.capacity` (2 à 1 024 par l'API ; pas de mode illimité). Seuls les `accepted` comptent, ainsi que les équipes importées par fichier (#47, `Team.origin = IMPORT`, sans inscription) : chacune occupe une place. Voir [import.md](import.md#participants-externes).
 - **Ordre de la file** : `waitlistedAt`, puis l'identifiant de l'inscription (départage stable). Mon rang (`waitlistPosition`) = nombre de personnes en attente avant moi + 1.
 - **Promotion automatique** : quand une place se libère (annulation, refus ou retrait d'un accepté, hausse du nombre de places), les premières personnes en attente deviennent `accepted`, autant que de places libres, **dans la même transaction** que l'action. Chaque promotion est tracée (`registration.promoted`, acteur nul).
 - **Nombre de places** : réglé par `PUT …/registration-settings` (`capacity`, facultatif). Plus de places : promotions immédiates. Moins de places que d'acceptés : 409 `capacity_below_accepted` (personne n'est jamais retiré automatiquement). La capacité reste aussi au-dessus des qualifiés de la première étape (409 `capacity_below_qualifiers`).

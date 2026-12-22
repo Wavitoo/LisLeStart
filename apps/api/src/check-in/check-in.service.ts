@@ -3,10 +3,12 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from "@nestjs/common";
 import { validateRoster, type AuthUser, type RosterIssue } from "@lislestart/shared";
+import { AuditService } from "../audit/audit.service";
 import { Clock } from "../common/clock";
 import type {
   CheckInSettings,
@@ -34,6 +36,7 @@ import {
   notAccepted,
   notCaptain,
   notConfigured,
+  notImportedTeam,
   notOpenYet,
   notRegistered,
   pendingCheckIns,
@@ -44,7 +47,11 @@ import {
   type PendingCheckIn,
 } from "./check-in.errors";
 import { CHECK_IN_LIMITS } from "./check-in.limits";
-import { CheckInRepository, type CheckInTransaction } from "./check-in.repository";
+import {
+  CheckInRepository,
+  type CheckInTransaction,
+  type ImportedTeamCheckIn,
+} from "./check-in.repository";
 import {
   checkInState,
   checkInWindow,
@@ -126,7 +133,8 @@ export type ReportState =
   "confirmed" | "awaiting" | "pending_replacement" | "absent" | "no_show" | "replaced";
 
 export interface CheckInReportRow {
-  registrationId: string;
+  /** null : équipe importée par fichier (#47), sans inscription (`origin: "import"`). */
+  registrationId: string | null;
   teamId: string | null;
   teamName: string | null;
   members: string[];
@@ -144,6 +152,8 @@ export interface CheckInReportRow {
   noShowAt: Date | null;
   replaces: string | null;
   replacedBy: string | null;
+  /** Présent seulement pour une équipe importée par fichier (#47). */
+  origin?: "import";
 }
 
 export interface CheckInReportView {
@@ -215,6 +225,8 @@ export class CheckInService implements OnApplicationBootstrap, OnApplicationShut
     private readonly clock: Clock,
     @Inject(CHECK_IN_SCHEDULER) private readonly scheduler: SyncScheduler,
     private readonly redis: RedisConnections,
+    /** Journal du check-in des équipes importées (#47) ; absent des tests construits à la main. */
+    @Optional() @Inject(AuditService) private readonly audit: AuditService | null = null,
   ) {}
 
   // --- Réglage (administrateur) -------------------------------------------------------------
@@ -341,7 +353,17 @@ export class CheckInService implements OnApplicationBootstrap, OnApplicationShut
       const team = await tx.findTeam(teamId);
       if (!team || team.tournamentId !== t.id) throw teamNotFound();
       const registration = await tx.registrationOfTeam(team.id);
-      if (!registration) throw teamNotFound();
+      if (!registration) {
+        // Équipe importée par fichier (#47) : sans inscription ni composition (#31), check-in
+        // confirmé par l'administrateur, sans échéance ni remplacement automatique
+        const importedTeam = (await tx.importedTeams(t.id)).find((x) => x.id === team.id);
+        if (!importedTeam) throw teamNotFound();
+        if (!importedTeam.checkedIn) {
+          await tx.setImportedCheckIn(team.id, true);
+          await this.recordImported(tx, t.id, team.id, actor.id, true);
+        }
+        return importedRow({ ...importedTeam, checkedIn: true });
+      }
       const info = await this.info(tx, t.id);
       await this.assertComplete(tx, team.id, info);
       const now = this.clock.now();
@@ -380,6 +402,49 @@ export class CheckInService implements OnApplicationBootstrap, OnApplicationShut
     });
   }
 
+  /**
+   * Annulation par l'administrateur du check-in d'une équipe importée par fichier (#47), avant la
+   * génération. Une équipe inscrite annule le sien elle-même : 409 not_imported_team.
+   */
+  adminCancelImportedCheckIn(
+    tournamentId: string,
+    teamId: string,
+    actor: AuthUser,
+  ): Promise<CheckInReportRow> {
+    return this.repo.transaction(async (tx) => {
+      const t = await this.lockEditable(tx, tournamentId);
+      if (!t.checkIn) throw notConfigured();
+      if (await tx.isGenerated(t.id)) throw frozen();
+      const team = await tx.findTeam(teamId);
+      if (!team || team.tournamentId !== t.id) throw teamNotFound();
+      const importedTeam = (await tx.importedTeams(t.id)).find((x) => x.id === team.id);
+      if (!importedTeam) throw notImportedTeam();
+      if (importedTeam.checkedIn) {
+        await tx.setImportedCheckIn(team.id, false);
+        await this.recordImported(tx, t.id, team.id, actor.id, false);
+      }
+      return importedRow({ ...importedTeam, checkedIn: false });
+    });
+  }
+
+  private async recordImported(
+    tx: CheckInTransaction,
+    tournamentId: string,
+    teamId: string,
+    actorId: string,
+    checkedIn: boolean,
+  ): Promise<void> {
+    await this.audit?.record(
+      {
+        actorId,
+        action: checkedIn ? "team.checkedIn" : "team.checkInCancelled",
+        target: `team:${teamId}`,
+        after: { tournamentId, teamId, origin: "import", onBehalf: true },
+      },
+      tx.db,
+    );
+  }
+
   /** Traitement immédiat (déclencheur administrateur), idempotent. */
   async process(tournamentId: string, actorId: string | null = null): Promise<CheckInProcessView> {
     const result = await this.repo.transaction((tx) => this.processIn(tx, tournamentId, actorId));
@@ -408,9 +473,19 @@ export class CheckInService implements OnApplicationBootstrap, OnApplicationShut
       const pending = (await tx.registrationsWithStatus(t.id, ["accepted"])).filter(
         (r) => !r.checkedInAt && before(now, deadlineOf(r, t.checkIn!)),
       );
-      if (pending.length === 0) return 0;
+      // Équipes importées (#47) sans check-in : signalées, jamais écartées sans confirmation
+      const importedPending = (await tx.importedTeams(t.id)).filter((x) => !x.checkedIn);
+      if (pending.length === 0 && importedPending.length === 0) return 0;
       if (!options.confirmExcludeUnchecked) {
-        throw pendingCheckIns(pending.map((r) => this.pendingOf(r, t.checkIn!)));
+        throw pendingCheckIns([
+          ...pending.map((r) => this.pendingOf(r, t.checkIn!)),
+          ...importedPending.map((x) => ({
+            registrationId: null,
+            teamId: x.id,
+            deadline: null,
+            isReplacement: false,
+          })),
+        ]);
       }
       for (const registration of pending) {
         await this.markNoShow(
@@ -842,6 +917,8 @@ export class CheckInService implements OnApplicationBootstrap, OnApplicationShut
         replacedBy: replacedBy.get(r.id) ?? null,
       });
     }
+    // Équipes importées par fichier (#47) : lignes présentes seulement s'il y en a
+    for (const team of await tx.importedTeams(t.id)) out.push(importedRow(team));
     return {
       tournamentId: t.id,
       state: checkInState(t.checkIn, now),
@@ -873,4 +950,24 @@ export class CheckInService implements OnApplicationBootstrap, OnApplicationShut
       graceMinutes: settings.graceMinutes,
     };
   }
+}
+
+/** Ligne du rapport pour une équipe importée par fichier (#47) : sans inscription ni échéance. */
+function importedRow(team: ImportedTeamCheckIn): CheckInReportRow {
+  return {
+    registrationId: null,
+    teamId: team.id,
+    teamName: team.name,
+    members: [],
+    status: "accepted",
+    state: team.checkedIn ? "confirmed" : "awaiting",
+    checkedInAt: null,
+    deadline: null,
+    isReplacement: false,
+    complete: true,
+    noShowAt: null,
+    replaces: null,
+    replacedBy: null,
+    origin: "import",
+  };
 }

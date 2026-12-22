@@ -9,7 +9,7 @@
 
 L'administrateur choisit, phase par phase, laquelle est acceptée : voir « Mode de pronostic d'une phase (#53) ».
 
-Le verrouillage est vérifié par l'API sur l'horloge du serveur : un pronostic envoyé après le début est refusé, quel que soit l'affichage côté client.
+Le verrouillage est vérifié par l'API sur l'horloge du serveur : un pronostic envoyé après le début est refusé, quel que soit l'affichage côté client. Un résultat importé par fichier (#47) passe par la même saisie (#35) : il pose le même verrou et résout les pronostics de la même façon (voir [import.md](import.md#résultats--même-mécanique-que-la-saisie)) ; un tournoi créé depuis un fichier est interne.
 
 ### Pronostic match par match (#52)
 
@@ -19,7 +19,7 @@ Tout utilisateur connecté (administrateur, joueur ou spectateur) pronostique un
 
 **Règle de verrouillage** : voir « Verrouillage des pronostics (#54) » plus bas. En bref, un match est **ouvert** si ses deux participants sont connus, si ce n'est pas un exempt, si son statut est `scheduled` ou `called`, et si l'heure du serveur est **strictement avant** le plus tôt de `startedAt` et `scheduledAt`.
 
-**Tournoi importé** (start.gg, fichier, `readOnly`) : ses résultats viennent de la source, mais il est **pronostiquable** comme un tournoi interne. **Tournoi sur invitation** (`isPublic` faux) : 404, comme un match inexistant, pour ne rien divulguer (même règle que la répartition du public et le temps réel). **Visibilité** : chaque route ne lit et n'écrit que les pronostics de l'utilisateur de la session ; ceux des autres ne sont visibles qu'après verrouillage, par la répartition du public et les pronostics des amis.
+**Tournoi importé** (start.gg, `readOnly`) : ses résultats viennent de la source, mais il est **pronostiquable** comme un tournoi interne. **Tournoi sur invitation** (`isPublic` faux) : 404, comme un match inexistant, pour ne rien divulguer (même règle que la répartition du public et le temps réel). **Visibilité** : chaque route ne lit et n'écrit que les pronostics de l'utilisateur de la session ; ceux des autres ne sont visibles qu'après verrouillage, par la répartition du public et les pronostics des amis.
 
 | Route                                  | Rôle                                                                        | Codes                        |
 | -------------------------------------- | --------------------------------------------------------------------------- | ---------------------------- |

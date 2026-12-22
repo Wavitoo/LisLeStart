@@ -113,6 +113,7 @@ La génération ne prend ensuite que les équipes **acceptées et confirmées** 
 
 - `GET /tournaments/:id/check-in/report` : état de chaque inscription acceptée ou absente (`confirmed`, `awaiting`, `pending_replacement` avec son échéance, `absent` pas encore traité, `no_show`, `replaced` avec `replacedBy`), membres (pseudos), composition complète ou non. **Seule** vue du check-in avec des pseudos, réservée aux administrateurs.
 - `POST /tournaments/:id/teams/:teamId/check-in` : check-in au nom d'une équipe (complète), avant la génération, même échéance passée ; une équipe `no_show` est remise en `accepted` et confirmée **seulement s'il reste une place** (sinon 409 `no_free_place`). Audit `registration.reinstated` et `registration.checkedIn` (`onBehalf`).
+- **Équipes importées par fichier** (#47, sans inscription) : la même route `POST /tournaments/:id/teams/:teamId/check-in` les confirme (sans contrôle de composition, audit `team.checkedIn`), et `DELETE /tournaments/:id/teams/:teamId/check-in` annule leur check-in (équipes importées seulement, sinon 409 `not_imported_team` ; audit `team.checkInCancelled`). Le rapport les liste avec `registrationId: null` et `origin: "import"`. Elles n'ont pas d'échéance et ne sont jamais remplacées automatiquement ; tant qu'une d'elles n'est pas confirmée, la génération répond 409 `check_in_pending` (`registrationId` et `deadline` à null), sauf `confirmExcludeUnchecked`. Voir [import.md](import.md#participants-externes).
 - Une inscription `no_show` ne peut ni se réinscrire, ni créer une équipe (409 `no_show`) ; `POST …/registrations/:rid/accept` la refuse aussi et renvoie vers la route ci-dessus.
 
 ## Ce que le front doit afficher (pas de notification)
@@ -144,16 +145,17 @@ Une passe sans effet n'écrit rien (la tâche périodique ne remplit pas le jour
 
 ## Routes
 
-| Route                                          | Accès             | Effet                                                   |
-| ---------------------------------------------- | ----------------- | ------------------------------------------------------- |
-| `PUT /tournaments/:id/check-in-settings`       | admin             | `{ opensAt, closesAt, graceMinutes? }` ou `null` → état |
-| `GET /tournaments/:id/check-in`                | public            | État, fenêtre, compteurs (sans nom)                     |
-| `GET /tournaments/:id/check-in/me`             | connecté          | Mon état, mon échéance, mes blocages                    |
-| `POST /tournaments/:id/check-in`               | solo ou capitaine | Check-in (200, idempotent)                              |
-| `DELETE /tournaments/:id/check-in`             | solo ou capitaine | Annulation (204, idempotente)                           |
-| `GET /tournaments/:id/check-in/report`         | admin             | Rapport par équipe (pseudos)                            |
-| `POST /tournaments/:id/check-in/process`       | admin             | Traitement immédiat (comptes)                           |
-| `POST /tournaments/:id/teams/:teamId/check-in` | admin             | Check-in au nom d'une équipe, remise d'un absent        |
+| Route                                            | Accès             | Effet                                                   |
+| ------------------------------------------------ | ----------------- | ------------------------------------------------------- |
+| `PUT /tournaments/:id/check-in-settings`         | admin             | `{ opensAt, closesAt, graceMinutes? }` ou `null` → état |
+| `GET /tournaments/:id/check-in`                  | public            | État, fenêtre, compteurs (sans nom)                     |
+| `GET /tournaments/:id/check-in/me`               | connecté          | Mon état, mon échéance, mes blocages                    |
+| `POST /tournaments/:id/check-in`                 | solo ou capitaine | Check-in (200, idempotent)                              |
+| `DELETE /tournaments/:id/check-in`               | solo ou capitaine | Annulation (204, idempotente)                           |
+| `GET /tournaments/:id/check-in/report`           | admin             | Rapport par équipe (pseudos)                            |
+| `POST /tournaments/:id/check-in/process`         | admin             | Traitement immédiat (comptes)                           |
+| `POST /tournaments/:id/teams/:teamId/check-in`   | admin             | Check-in au nom d'une équipe, remise d'un absent        |
+| `DELETE /tournaments/:id/teams/:teamId/check-in` | admin             | Annule le check-in d'une équipe importée (#47)          |
 
 Limite de débit : 10 requêtes par minute sur `POST` et `DELETE …/check-in` (`CHECK_IN_THROTTLE`), 120 ailleurs.
 
