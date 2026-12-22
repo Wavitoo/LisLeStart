@@ -648,7 +648,68 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       await call("admin", "PUT", `${TQ}/registration-settings`, { mode: "open", capacity: 8 }, 200);
       for (const n of ["ana", "ben", "cam", "dia"])
         await call(n, "POST", `${TQ}/registrations`, {}, [200, 201]);
-      await call("admin", "POST", `/stages/${a}/matches/generate`, {}, 201);
+      const entrants: Json[] = (await call(null, "GET", `${TQ}/teams`, undefined, 200)).json.teams;
+      const order1 = entrants.map((x) => x.id as string);
+      // Phase 1 : seeding manuel avant génération (valide, incomplet, inconnu), puis automatique
+      await call("admin", "PUT", `/stages/${a}/seeding`, { mode: "MANUAL", order: order1 }, 200);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${a}/seeding`,
+        { mode: "MANUAL", order: order1.slice(1) },
+        400,
+      );
+      await call("admin", "PUT", `/stages/${a}/seeding`, { mode: "MANUAL" }, 400);
+      await call("admin", "PUT", `/stages/${a}/seeding`, { mode: "AUTO", order: order1 }, 400);
+      await call("admin", "PUT", `/stages/${b}/seeding`, { mode: "AUTO" }, [200, 409]);
+      await call("admin", "PUT", `/stages/${b}/seeding`, { mode: "MANUAL", order: order1 }, 409);
+      await call("admin", "POST", `/stages/${a}/generate`, {}, [200, 201, 409]);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${a}/seeding`,
+        { mode: "MANUAL", order: [...order1].reverse() },
+        [200, 409],
+      );
+      await call("admin", "PUT", `/stages/${a}/seeding`, { mode: "AUTO" }, [200, 409]);
+      await call("admin", "POST", `/stages/${a}/matches/generate`, {}, [201, 409]);
+      await call("ana", "PUT", `/stages/${a}/seeding`, { mode: "AUTO" }, 403);
+      await call("admin", "PUT", `/stages/inconnue/seeding`, { mode: "AUTO" }, 404);
+      await call("admin", "GET", `/stages/inconnue/qualification-preview`, undefined, 404);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${a}/qualification`,
+        { sourceStageId: b, rule: { kind: "top_overall", count: 2 } },
+        [400, 409],
+      );
+      for (const rule of [
+        { kind: "top_per_group", perGroup: 1 },
+        { kind: "explicit", refs: [{ group: "A", rank: 1 }] },
+        { kind: "top_overall", count: 3 },
+        { kind: "top_overall", count: 1 },
+      ]) {
+        await call(
+          "admin",
+          "PUT",
+          `/stages/${b}/qualification`,
+          { sourceStageId: a, rule, placement: { kind: "cross_groups" } },
+          [200, 400, 409],
+        );
+        await call("admin", "GET", `/stages/${b}/qualification-preview`, undefined, [200, 409]);
+      }
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/qualification`,
+        {
+          sourceStageId: a,
+          rule: { kind: "top_overall", count: 2 },
+          placement: { kind: "seeded" },
+          tiebreaks: [{ teams: order1.slice(0, 2) }],
+        },
+        [200, 400, 409],
+      );
 
       // Règles de qualification : refus (source = la phase elle-même, règle inconnue), puis valide
       await call(
@@ -810,6 +871,79 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       );
     }));
 
+  it("check-in ouvert : pointage, annulation, pointage par l'admin, exclusion des absents", () =>
+    soft(async () => {
+      const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+      const t = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({
+          name: `${run} Pointage`,
+          startsAt: at(40),
+          endsAt: at(400),
+          capacity: 4,
+        }),
+        201,
+      );
+      const TC = `/tournaments/${t.json.id}`;
+      const stage = t.json.stages[0].id as string;
+      await call("admin", "PUT", `${TC}/registration-settings`, { mode: "open", capacity: 4 }, 200);
+      for (const n of ["ana", "ben", "cam", "dia"])
+        await call(n, "POST", `${TC}/registrations`, {}, [200, 201]);
+      // Réglages invalides puis valides : le pointage est ouvert maintenant
+      await call(
+        "admin",
+        "PUT",
+        `${TC}/check-in-settings`,
+        { opensAt: at(30), closesAt: at(10) },
+        400,
+      );
+      await call(
+        "admin",
+        "PUT",
+        `${TC}/check-in-settings`,
+        { opensAt: at(-30), closesAt: at(-10) },
+        [400, 409],
+      );
+      await call(
+        "admin",
+        "PUT",
+        `${TC}/check-in-settings`,
+        { opensAt: at(-10), closesAt: at(30), graceMinutes: 5 },
+        200,
+      );
+      await call("ana", "GET", `${TC}/check-in/me`, undefined, 200);
+      await call("ana", "POST", `${TC}/check-in`, undefined, [200, 201]);
+      await call("ana", "POST", `${TC}/check-in`, undefined, [200, 201]);
+      await call("ana", "DELETE", `${TC}/check-in`, undefined, [200, 204]);
+      await call("ana", "DELETE", `${TC}/check-in`, undefined, [200, 204]);
+      await call("ana", "POST", `${TC}/check-in`, undefined, [200, 201]);
+      await call("eli", "GET", `${TC}/check-in/me`, undefined, [200, 404]);
+      await call("eli", "POST", `${TC}/check-in`, undefined, [403, 404, 409]);
+      await call(null, "GET", `${TC}/check-in`, undefined, 200);
+      const report = (await call("admin", "GET", `${TC}/check-in/report`, undefined, 200)).json;
+      const row = (report.rows as Json[]).find((r) => !r.checkedInAt);
+      if (row) {
+        await call("admin", "POST", `${TC}/teams/${row.teamId}/check-in`, undefined, [200, 201]);
+        await call("admin", "POST", `${TC}/teams/inconnue/check-in`, undefined, 404);
+      }
+      await call("admin", "POST", `${TC}/check-in/process`, undefined, 200);
+      // Génération avec des absents : confirmation exigée, puis exclusion
+      await call("admin", "POST", `/stages/${stage}/matches/generate`, {}, [201, 409]);
+      await call(
+        "admin",
+        "POST",
+        `/stages/${stage}/matches/generate`,
+        { confirmExcludeUnchecked: true },
+        [201, 409],
+      );
+      await call("admin", "PUT", `${TC}/check-in-settings`, null, [200, 409]);
+      await call("ana", "POST", `${TC}/check-in`, undefined, [200, 201, 409]);
+      await call("ana", "DELETE", `${TC}/check-in`, undefined, [200, 204, 409]);
+      await call("ana", "PUT", `${TC}/check-in-settings`, null, 403);
+    }));
+
   it("équipes : création, invitations, rôles, capitaine, dissolution", () =>
     soft(async () => {
       const t4 = await call(
@@ -899,6 +1033,150 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         );
       await call("ana", "DELETE", `/teams/${teamId}`, undefined, [200, 204, 403, 409]);
       await call("admin", "DELETE", `/teams/${teamId}`, undefined, [200, 204, 404, 409]);
+    }));
+
+  it("équipes : refus, échange, départ, capitanat et fenêtres", () =>
+    soft(async () => {
+      const tt = (over: Record<string, unknown>) =>
+        call(
+          "admin",
+          "POST",
+          "/tournaments",
+          baseTournament({
+            participantMode: "team",
+            teamSize: { min: 2, max: 2 },
+            maxSubs: 1,
+            capacity: 6,
+            ...over,
+          }),
+          201,
+        );
+      const t = await tt({ name: `${run} Equipes 2` });
+      const TT = `/tournaments/${t.json.id}`;
+      await call("admin", "PUT", `${TT}/registration-settings`, { mode: "open", capacity: 6 }, 200);
+      await call("ana", "GET", `${TT}/teams/me`, undefined, 404);
+      await call("ana", "GET", `/tournaments/inconnu/teams/me`, undefined, 404);
+      await call("ana", "POST", `/tournaments/inconnu/teams`, { name: "Xavier" }, 404);
+      await call("ana", "GET", `/teams/inconnue`, undefined, 404);
+      await call("ana", "POST", `${TT}/teams`, { name: "" }, 400);
+      const created = await call("ana", "POST", `${TT}/teams`, { name: "Les Ours" }, 201);
+      const team = created.json.team.id as string;
+      await call("ana", "POST", `${TT}/teams`, { name: "Autre" }, 409);
+      await call("ben", "POST", `${TT}/teams`, { name: "les ours" }, 409);
+      await call("cam", "GET", `/teams/${team}`, undefined, [200, 403]);
+      await call("cam", "PATCH", `/teams/${team}`, { name: "Piraté" }, 403);
+      await call("ana", "PATCH", `/teams/${team}`, { answers: {} }, [200, 400, 409]);
+      await call("ana", "PATCH", `/teams/${team}`, { name: "Les Ours" }, 200);
+      await call(
+        "ana",
+        "PATCH",
+        `/teams/${team}`,
+        { name: "Les Ours 2", answers: {} },
+        [200, 400, 409],
+      );
+
+      const invite = async (role: string) =>
+        (await call("ana", "POST", `/teams/${team}/invitations`, { role, maxUses: 1 }, 201)).json;
+      const si = await invite("starter");
+      await call("ben", "POST", "/invitations/accept", { token: si.token }, 200);
+      await call("cam", "POST", "/invitations/accept", { token: si.token }, [400, 404, 409, 410]);
+      await call("ben", "POST", "/invitations/accept", { token: "n'importe quoi" }, [400, 404]);
+      const sub = await invite("substitute");
+      await call("dia", "POST", "/invitations/preview", { token: sub.token }, 200);
+      await call("cam", "POST", "/invitations/accept", { token: sub.token }, 200);
+      await call("ana", "GET", `/teams/${team}/invitations`, undefined, 200);
+      const extra = (
+        await call(
+          "ana",
+          "POST",
+          `/teams/${team}/invitations`,
+          { role: "substitute", maxUses: 1 },
+          409,
+        )
+      ).json;
+      await call("ana", "DELETE", `/teams/${team}/invitations/${si.id}`, undefined, [200, 204]);
+      await call(
+        "ana",
+        "DELETE",
+        `/teams/${team}/invitations/${extra.id}`,
+        undefined,
+        [200, 204, 404],
+      );
+      await call(
+        "dia",
+        "POST",
+        "/invitations/accept",
+        { token: extra.token },
+        [400, 404, 409, 410],
+      );
+
+      await call("ana", "PATCH", `/teams/${team}/members/${ids.ben}`, { role: "starter" }, 200);
+      await call("ana", "PATCH", `/teams/${team}/members/${ids.dia}`, { role: "starter" }, 404);
+      await call(
+        "ana",
+        "PATCH",
+        `/teams/${team}/members/${ids.cam}`,
+        { role: "starter" },
+        [200, 409],
+      );
+      await call(
+        "ana",
+        "POST",
+        `/teams/${team}/members/swap`,
+        { starterUserId: ids.ben, substituteUserId: ids.cam },
+        [200, 409],
+      );
+      await call(
+        "ana",
+        "POST",
+        `/teams/${team}/members/swap`,
+        { starterUserId: ids.ben, substituteUserId: ids.ben },
+        400,
+      );
+      await call(
+        "ana",
+        "POST",
+        `/teams/${team}/members/swap`,
+        { starterUserId: ids.ben, substituteUserId: ids.dia },
+        [404, 409],
+      );
+
+      await call("ana", "POST", `/teams/${team}/captain`, { userId: ids.dia }, 404);
+      await call("ana", "POST", `/teams/${team}/captain`, { userId: ids.ana }, 409);
+      await call("cam", "POST", `/teams/${team}/captain`, { userId: ids.cam }, 403);
+      await call("dia", "DELETE", `/teams/${team}/members/me`, undefined, 404);
+      await call("cam", "DELETE", `/teams/${team}/members/me`, undefined, [200, 204]);
+      await call("ana", "POST", `/teams/${team}/captain`, { userId: ids.ben }, 200);
+      await call("ana", "DELETE", `/teams/${team}/members/me`, undefined, [200, 204]);
+      await call("ben", "DELETE", `/teams/${team}/members/${ids.ana}`, undefined, [404, 409]);
+      await call("admin", "GET", `${TT}/teams`, undefined, 200);
+
+      const solo = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({ name: `${run} Solo 3` }),
+        201,
+      );
+      await call("ana", "POST", `/tournaments/${solo.json.id}/teams`, { name: "Solo" }, 409);
+      const live = await tt({
+        name: `${run} Equipes 3`,
+        startsAt: new Date(Date.now() - 3_600_000).toISOString(),
+      });
+      await call(
+        "admin",
+        "PUT",
+        `/tournaments/${live.json.id}/registration-settings`,
+        { mode: "open", capacity: 6 },
+        [200, 400, 409],
+      );
+      await call(
+        "ana",
+        "POST",
+        `/tournaments/${live.json.id}/teams`,
+        { name: "Trop tard" },
+        [400, 409],
+      );
     }));
 
   it("classements, groupes, badges, notifications, audit, lecture publique, administration", () =>
