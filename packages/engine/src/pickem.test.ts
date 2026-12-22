@@ -229,3 +229,163 @@ describe("points et répartition", () => {
     ]);
   });
 });
+
+describe("buildPickemSpec : cas limites", () => {
+  const build = (input: Parameters<typeof buildPickemSpec>[0], over: Partial<PickemContext> = {}) =>
+    buildPickemSpec(input, ctx(over));
+
+  it("exige au moins deux choix pour le plus choisi", () => {
+    expect(() =>
+      build(
+        { template: "most_picked", subject: "map", stageId: null },
+        { stat: stat("CHOICE", "map", ["Nuit"]) },
+      ),
+    ).toThrow(/deux choix/);
+  });
+
+  it("propose les joueurs ou les équipes selon la statistique", () => {
+    const players = build(
+      { template: "best_on_stat", subject: "mvp", stageId: null },
+      { stat: stat("PLAYER", "mvp") },
+    );
+    expect(players.options.map((o) => o.id)).toEqual(["p2", "p1"]);
+    const teams = build(
+      { template: "best_on_stat", subject: "kills", stageId: null },
+      { stat: stat("NUMBER", "kills") },
+    );
+    expect(teams.options).toHaveLength(4);
+    expect(() =>
+      build(
+        { template: "best_on_stat", subject: "mvp", stageId: null },
+        { stat: stat("PLAYER", "mvp"), players: [{ id: "p1", name: "Pixel" }] },
+      ),
+    ).toThrow(/Pas assez/);
+  });
+
+  it("refuse un total sans match à plusieurs manches", () => {
+    expect(() =>
+      build(
+        { template: "total", subject: "decider_matches", stageId: null },
+        { matches: bracket().map((m) => ({ ...m, bestOf: 1 })) },
+      ),
+    ).toThrow(/plusieurs manches/);
+  });
+
+  it("refuse un classement à moins de deux participants et un oui/non sans élimination", () => {
+    expect(() =>
+      build({ template: "ranking", subject: "winner", stageId: null }, { teams: [] }),
+    ).toThrow(/Pas assez/);
+    expect(() =>
+      build(
+        { template: "yes_no", subject: "final_sweep", stageId: null },
+        { stages: [{ id: "s1", order: 1, format: "swiss" }] },
+      ),
+    ).toThrow(/élimination/);
+  });
+
+  it("cible la phase demandée, ou aucune si elle n'existe pas", () => {
+    expect(() => build({ template: "ranking", subject: "winner", stageId: "inconnue" })).toThrow(
+      /élimination/,
+    );
+  });
+});
+
+describe("resolvePickem : cas limites", () => {
+  const spec = (template: string, subject: string, extra: object = {}) =>
+    ({ template, subject, stageId: null, ...extra }) as never;
+
+  it("annule un classement ou un oui/non sans finale terminée", () => {
+    const unfinished = bracket().map((m) => (m.round === 2 ? { ...m, winnerId: null } : m));
+    for (const [t, s] of [
+      ["ranking", "winner"],
+      ["yes_no", "final_sweep"],
+    ] as const) {
+      expect(resolvePickem(spec(t, s), ctx({ matches: unfinished }))).toMatchObject({
+        status: "cancelled",
+      });
+    }
+  });
+
+  it("annule le dernier carré incomplet", () => {
+    const thin = bracket().filter((m) => m.round === 2);
+    expect(resolvePickem(spec("ranking", "top4"), ctx({ matches: thin }))).toMatchObject({
+      status: "cancelled",
+      reason: expect.stringContaining("quatre"),
+    });
+  });
+
+  it("annule quand les têtes de série ou le score sont inconnus", () => {
+    const noSeed = bracket().map((m) =>
+      m.round === 2 ? { ...m, slots: m.slots.map((x) => ({ ...x, seed: null })) } : m,
+    );
+    expect(resolvePickem(spec("yes_no", "top_seed_wins"), ctx({ matches: noSeed }))).toMatchObject({
+      status: "cancelled",
+    });
+    const noScore = bracket().map((m) =>
+      m.round === 2 ? { ...m, slots: m.slots.map((x) => ({ ...x, score: null })) } : m,
+    );
+    expect(resolvePickem(spec("yes_no", "final_sweep"), ctx({ matches: noScore }))).toMatchObject({
+      status: "cancelled",
+    });
+  });
+
+  it("résout le favori qui gagne et une finale non sèche", () => {
+    expect(resolvePickem(spec("yes_no", "top_seed_wins"), ctx())).toEqual({
+      status: "resolved",
+      correctOptionIds: ["yes"],
+    });
+    const close = bracket().map((m) =>
+      m.round === 2 ? { ...m, slots: slots(["A", 1, 2], ["C", 3, 1]) } : m,
+    );
+    expect(resolvePickem(spec("yes_no", "final_sweep"), ctx({ matches: close }))).toEqual({
+      status: "resolved",
+      correctOptionIds: ["no"],
+    });
+  });
+
+  it("garde tous les ex æquo de la plus grosse surprise et ignore les slots sans seed", () => {
+    const tie = [
+      match({ round: 1, number: 1, slots: slots(["A", 4, 2], ["B", 1, 0]), winnerId: "A" }),
+      match({ round: 1, number: 2, slots: slots(["C", 5, 2], ["D", 2, 0]), winnerId: "C" }),
+      match({
+        round: 1,
+        number: 3,
+        slots: [
+          { participantId: "E", seed: null, score: 2 },
+          { participantId: "F", seed: 1, score: 0 },
+        ],
+        winnerId: "E",
+      }),
+    ];
+    const out = resolvePickem(spec("ranking", "upset"), ctx({ matches: tie }));
+    expect(out).toMatchObject({ status: "resolved" });
+    expect((out as { correctOptionIds: string[] }).correctOptionIds.sort()).toEqual(["A", "C"]);
+  });
+
+  it("annule le meilleur joueur sans aucune valeur et gère une phase sans match", () => {
+    expect(
+      resolvePickem(spec("best_on_stat", "inconnu", { statKind: "PLAYER" }), ctx()),
+    ).toMatchObject({ status: "cancelled" });
+    expect(resolvePickem(spec("ranking", "winner", { stageId: "vide" }), ctx())).toEqual({
+      status: "pending",
+    });
+  });
+
+  it("plafonne un total à la dernière tranche", () => {
+    const many = Array.from({ length: 9 }, (_, i) =>
+      match({
+        round: 1,
+        number: i + 1,
+        games: [
+          { winnerId: "A", stats: {} },
+          { winnerId: "A", stats: {} },
+          { winnerId: "B", stats: {} },
+        ],
+      }),
+    );
+    expect(resolvePickem(spec("total", "decider_matches"), ctx({ matches: many }))).toEqual({
+      status: "resolved",
+      correctOptionIds: ["b3"],
+    });
+  });
+});

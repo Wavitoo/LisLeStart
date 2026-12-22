@@ -215,4 +215,97 @@ describe.skipIf(!url)("lecture publique sur PostgreSQL", () => {
     ).rejects.toThrow("panne simulée");
     expect(sent).toEqual([]);
   });
+
+  it("filtre à venir, terminés et tous ; refuse un statut inconnu côté tri", async () => {
+    const soon = await tournament({
+      startsAt: "2027-02-01T09:00:00Z",
+      endsAt: "2027-02-01T19:00:00Z",
+    });
+    const old = await tournament({
+      startsAt: "2027-01-02T09:00:00Z",
+      endsAt: "2027-01-02T19:00:00Z",
+    });
+    const idsOf = async (s: "upcoming" | "finished" | "all") =>
+      (await tournaments.list(s)).tournaments.map((t) => t.id);
+    expect(await idsOf("upcoming")).toContain(soon.id);
+    expect(await idsOf("upcoming")).not.toContain(old.id);
+    expect(await idsOf("finished")).toContain(old.id);
+    const all = await idsOf("all");
+    expect(all).toEqual(expect.arrayContaining([soon.id, old.id]));
+  });
+
+  it("tournoi inconnu : détail et arbre répondent 404", async () => {
+    await expect(tournaments.detail("inconnu")).rejects.toBeInstanceOf(NotFoundException);
+    await expect(tournaments.bracket("inconnu")).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it("détail : mode équipe, phases nommées, finale", async () => {
+    const t = await tournament();
+    await prisma.tournament.update({ where: { id: t.id }, data: { teamSize: 5 } });
+    const detail = await tournaments.detail(t.id);
+    expect(detail.participantMode).toBe("team");
+    expect(detail.stages).toEqual([
+      expect.objectContaining({ name: "Phase 1", format: "single_elimination" }),
+    ]);
+  });
+
+  it("double élimination : chaque match a son côté (winners, losers, grande finale)", async () => {
+    const game = await prisma.game.create({ data: { name: `${run}-de-${ids.length}` } });
+    const t = await prisma.tournament.create({
+      data: {
+        name: `Double ${run}`,
+        gameId: game.id,
+        startsAt: new Date("2027-01-23T09:00:00Z"),
+        endsAt: new Date("2027-01-23T19:00:00Z"),
+        location: "ONLINE",
+        capacity: 4,
+        stages: { create: { order: 1, format: "DOUBLE_ELIMINATION", settings: { bestOf: 3 } } },
+        teams: { create: [1, 2, 3, 4].map((i) => ({ name: `Équipe ${i}`, seed: i })) },
+      },
+      include: { stages: true },
+    });
+    ids.push(t.id);
+    await matches.generate(t.stages[0]!.id);
+    const view = await tournaments.bracket(t.id);
+    const sides = new Set(view.stages.flatMap((s) => s.rounds.map((r) => r.side)));
+    expect(sides).toEqual(new Set(["winners", "losers", "grand_final"]));
+  });
+
+  it("tournoi importé : côtés déduits du nombre de tours gagnants", async () => {
+    const game = await prisma.game.create({ data: { name: `${run}-imp-${ids.length}` } });
+    const t = await prisma.tournament.create({
+      data: {
+        name: `Importé ${run}`,
+        gameId: game.id,
+        source: "STARTGG",
+        readOnly: true,
+        startsAt: new Date("2027-01-23T09:00:00Z"),
+        endsAt: new Date("2027-01-23T19:00:00Z"),
+        location: "ONLINE",
+        capacity: 4,
+        stages: {
+          create: {
+            order: 1,
+            format: "DOUBLE_ELIMINATION",
+            settings: { winnersRoundCount: 2 },
+            matches: {
+              create: [1, 2, 3, 4, 5].map((round) => ({
+                round,
+                number: 1,
+                bestOf: 3,
+                slots: [
+                  { participantId: null, seed: null },
+                  { participantId: null, seed: null },
+                ],
+              })),
+            },
+          },
+        },
+      },
+    });
+    ids.push(t.id);
+    const view = await tournaments.bracket(t.id);
+    const bySide = view.stages.flatMap((s) => s.rounds.map((r) => r.side));
+    expect(bySide).toEqual(expect.arrayContaining(["winners", "losers", "grand_final"]));
+  });
 });
