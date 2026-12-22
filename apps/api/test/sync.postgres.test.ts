@@ -500,6 +500,57 @@ describe.skipIf(!url)("synchronisation start.gg sur PostgreSQL", () => {
       await clean(id);
     });
 
+    const failing: [
+      string,
+      () => { status: number; headers: Record<string, string>; body: unknown; latencyMs: number },
+    ][] = [
+      ["jeton refusé", () => ({ status: 401, headers: {}, body: {}, latencyMs: 0 })],
+      [
+        "limite atteinte",
+        () => ({ status: 429, headers: { "retry-after": "1" }, body: {}, latencyMs: 0 }),
+      ],
+      ["source en panne", () => ({ status: 503, headers: {}, body: {}, latencyMs: 0 })],
+      ["réponse illisible", () => ({ status: 200, headers: {}, body: "<html>", latencyMs: 0 })],
+      [
+        "source introuvable",
+        () => ({ status: 200, headers: {}, body: { data: { event: null } }, latencyMs: 0 }),
+      ],
+    ];
+    it.each(failing)("pannes de la source : %s", async (_name, response) => {
+      await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
+      const id = await importFresh();
+      transport.transforms = {};
+      transport.intercept = () => response();
+      for (let i = 0; i < 7; i++) {
+        clock.advance(40 * 60_000);
+        await scheduler.tick();
+      }
+      expect((await call("GET", `/tournaments/${id}/sync`)).status).toBe(200);
+      // La source revient : reprise manuelle ou sonde du disjoncteur
+      transport.intercept = null;
+      clock.advance(20 * 60_000);
+      await call("POST", `/tournaments/${id}/sync/run`);
+      await scheduler.tick();
+      expect((await call("GET", `/tournaments/${id}/sync`)).status).toBe(200);
+      await clean(id);
+    });
+
+    it("fenêtre fermée, passe sur un tournoi arrêté ou purgé, reprise au démarrage", async () => {
+      await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
+      const id = await importFresh();
+      const { SyncService } = await import("../src/sync/sync.service");
+      const service = app.get(SyncService);
+      expect(await service.resumeAll()).toBeGreaterThanOrEqual(0);
+      scheduler.up = false;
+      expect(await service.resumeAll()).toBe(0);
+      scheduler.up = true;
+      clock.advance(5 * 24 * 3600_000);
+      expect(await service.runPass(id)).toBeTruthy();
+      expect(await service.runPass(id)).toBe("disabled");
+      expect(await service.runPass("inconnu")).toBe("gone");
+      await clean(id);
+    });
+
     it("passes légères : set connu, set inconnu, participant inconnu", async () => {
       await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
       const id = await importFresh();

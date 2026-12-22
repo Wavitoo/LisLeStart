@@ -54,7 +54,7 @@ async function operationBodies(
 async function fuzz(
   label: string,
   run: (h: ReturnType<typeof harness>) => Promise<unknown>,
-  maxPaths = 500,
+  maxPaths = 100000,
 ) {
   const bodies = await operationBodies(run);
   expect(bodies.size, label).toBeGreaterThan(0);
@@ -128,7 +128,7 @@ describe("start.gg : réponses corrompues champ par champ", () => {
     expect(result.matches.length).toBeGreaterThan(0);
 
     const all = leaves(page1);
-    const step = Math.max(1, Math.floor(all.length / 400));
+    const step = Math.max(1, Math.floor(all.length / 100000));
     for (let i = 0; i < all.length; i += step) {
       for (const mutation of MUTATIONS) {
         const h = harness();
