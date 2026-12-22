@@ -2013,7 +2013,7 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
     const doc = createOpenApiDocument(app) as unknown as {
       paths: Record<string, Record<string, unknown>>;
     };
-    const skip = /\/auth\/(logout|register|login)|\/devices$/;
+    const skip = /^(?:\/auth\/(?:logout|register|login)|.*\/devices)$/;
     const failures: string[] = [];
     let count = 0;
     for (const [path, methods] of Object.entries(doc.paths)) {
