@@ -1969,6 +1969,15 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
     });
     await badgesRepo.history(some.id, new Date());
     expect(await app.get(GroupsRepository).publicTournamentName("inconnu")).toBeNull();
+    const lonely = await prisma.friendGroup.create({
+      data: {
+        name: `${run} Groupe`,
+        inviteCode: `${run}`.slice(-9).toUpperCase(),
+        ownerId: ids.fan!,
+      },
+    });
+    await prisma.friendGroupMember.create({ data: { groupId: lonely.id, userId: ids.fan! } });
+    expect((await app.get(GroupsRepository).memberPoints(lonely.id)).length).toBe(1);
     const { PrismaDisputesScope } = await import("../src/disputes/disputes.store");
     const scope = new PrismaDisputesScope(prisma as never);
     expect(await scope.teamOfUser(ids.ana!, [])).toBeNull();

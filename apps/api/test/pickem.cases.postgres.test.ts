@@ -394,4 +394,46 @@ describe.skipIf(!url)("Pick'em sur PostgreSQL : cas limites", () => {
       pickem.create(tournamentId, input({ template: "inexistant" }), admin),
     ).rejects.toBeDefined();
   });
+
+  it("diffusion temps réel après le COMMIT : événements, panne ignorée, horloge du serveur", async () => {
+    const { Clock } = await import("../src/common/clock");
+    const audit = new AuditService(prisma);
+    const sent: string[] = [];
+    let failing = false;
+    const realtime = {
+      matchUpdated: (e: { matchId: string; updatedAt: string; winnerId: string | null }) => {
+        if (failing) throw new Error("diffusion en panne");
+        sent.push(`match:${e.matchId}:${e.winnerId ?? "-"}`);
+      },
+      standingsUpdated: () => {
+        sent.push("standings");
+      },
+    };
+    class Fixed extends Clock {
+      now(): Date {
+        return new Date("2027-01-23T12:00:00Z");
+      }
+    }
+    const service = new MatchesService(
+      new PrismaMatchesRepository(prisma),
+      audit,
+      new StageRecomputeService(audit, new Fixed(), undefined, realtime as never),
+    );
+    const { stageId, generated } = await setup();
+    const first = generated.find((g) => g.round === 1)!;
+    await service.enterResult(first.id, { games: games("Nuit") }, admin);
+    expect(sent.some((e) => e.startsWith("match:"))).toBe(true);
+    expect(sent).toContain("standings");
+    // Une diffusion en panne ne remet jamais en cause le résultat enregistré
+    failing = true;
+    const second = generated.filter((g) => g.round === 1)[1]!;
+    await service.enterResult(second.id, { games: games("Aube") }, admin);
+    expect((await prisma.match.findUniqueOrThrow({ where: { id: second.id } })).status).toBe(
+      "DONE",
+    );
+    // Recalcul sans changement : rien à diffuser
+    sent.length = 0;
+    await service.recompute(stageId, admin);
+    expect(sent).toEqual([]);
+  });
 });

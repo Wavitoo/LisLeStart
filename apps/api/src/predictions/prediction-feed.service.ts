@@ -109,7 +109,7 @@ export class PredictionFeedService {
         locksAt: lock.lockAt?.toISOString() ?? null,
         slots: slots.map((s) => ({
           participantId: s.participantId,
-          name: s.participantId ? (names.get(s.participantId) ?? null) : null,
+          name: names.get(s.participantId!) ?? null,
           score: s.score,
         })),
         myPrediction: prediction

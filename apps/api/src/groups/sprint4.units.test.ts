@@ -65,4 +65,16 @@ describe("badges : service et règles", () => {
     expect(profile.title?.id).toBe("top-predictor:t1");
     expect((await service(h, "inconnu").profile("u1")).title).toBeNull();
   });
+
+  it("badges à seuil : obtenus sans tournoi associé", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({
+      tournamentId: "t1",
+      at: new Date(Date.UTC(2027, 0, 1, 10, i)),
+      points: 5,
+    }));
+    const earned = await service(history({ predictions: many, pickems: many })).earned("u1");
+    const plain = earned.filter((b) => !b.id.startsWith("top-predictor:"));
+    expect(plain.length).toBeGreaterThan(0);
+    expect(plain.every((b) => !b.description.includes(" : "))).toBe(true);
+  });
 });
