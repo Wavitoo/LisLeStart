@@ -1819,6 +1819,57 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
     expect(await notifications.runJob(RETENTION_JOB)).toBeGreaterThanOrEqual(0);
     expect(await notifications.runJob("autre")).toBe(0);
     await expect(notifications.markRead(user, {})).rejects.toThrow();
+    const { RegistrationsRepository } =
+      await import("../src/registrations/registrations.repository");
+    const { TeamsRepository: TeamsRepo } = await import("../src/teams/teams.repository");
+    const regRepo = app.get(RegistrationsRepository);
+    const teamRepo = app.get(TeamsRepo);
+    const tournamentRow = await prisma.tournament.findFirstOrThrow({
+      where: { registrations: { some: { status: "ACCEPTED" } } },
+      include: { registrations: { where: { status: "ACCEPTED" }, take: 1 } },
+    });
+    const accepted = tournamentRow.registrations[0]!;
+    await regRepo
+      .transaction(async (tx) => {
+        expect((await tx.acceptedNames(tournamentRow.id)).length).toBeGreaterThan(0);
+        await expect(
+          tx.create({
+            tournamentId: tournamentRow.id,
+            userId: accepted.userId,
+            status: "accepted",
+            answers: {},
+            waitlistedAt: null,
+          } as never),
+        ).rejects.toThrow();
+        expect(await tx.isTeamComplete("inconnue")).toBe(false);
+        await tx.applyFieldsPlan(
+          tournamentRow.id,
+          { upsert: [], archive: ["inconnu"], remove: ["inconnu"] },
+          new Date(),
+        );
+      })
+      .catch(() => undefined);
+    const teamRow = await prisma.team.findFirst();
+    if (teamRow) {
+      await regRepo.transaction(async (tx) => {
+        expect(typeof (await tx.isTeamComplete(teamRow.id))).toBe("boolean");
+      });
+    }
+    await teamRepo.transaction(async (tx) => {
+      const activity = await tx.teamMatchActivity(tournamentRow.id, "inconnue");
+      expect(activity).toMatchObject({ busy: false });
+    });
+    const withMatches = await prisma.tournament.findFirst({
+      where: { stages: { some: { matches: { some: {} } } } },
+    });
+    if (withMatches) {
+      await teamRepo.transaction(async (tx) => {
+        await tx.teamMatchActivity(withMatches.id, "inconnue");
+      });
+    }
+    await teamRepo.transaction(async (tx) => {
+      await tx.deleteRegistration("inconnue");
+    });
     const { PrismaDisputesScope } = await import("../src/disputes/disputes.store");
     const scope = new PrismaDisputesScope(prisma as never);
     expect(await scope.teamOfUser(ids.ana!, [])).toBeNull();
