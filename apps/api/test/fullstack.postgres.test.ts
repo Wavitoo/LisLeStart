@@ -1734,6 +1734,12 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
     expect(await notifications.runJob(RETENTION_JOB)).toBeGreaterThanOrEqual(0);
     expect(await notifications.runJob("autre")).toBe(0);
     await expect(notifications.markRead(user, {})).rejects.toThrow();
+    const { PrismaDisputesScope } = await import("../src/disputes/disputes.store");
+    const scope = new PrismaDisputesScope(prisma as never);
+    expect(await scope.teamOfUser(ids.ana!, [])).toBeNull();
+    expect(await scope.closeDeclarations([], "withdrawn" as never, new Date())).toBe(0);
+    await scope.linkDeclarations([], "inconnu");
+    expect((await scope.existingStorageKeys([])).size).toBe(0);
     const { EvidenceRetentionService } = await import("../src/disputes/evidence-retention.service");
     const retention = app.get(EvidenceRetentionService) as unknown as Record<
       string,
