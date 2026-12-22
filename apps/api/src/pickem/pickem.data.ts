@@ -94,8 +94,7 @@ export async function loadPickemContext(
       const finished = m.status === "DONE" || m.status === "FORFEIT";
       const top = Math.max(-1, ...slots.map((s) => s.score ?? -1));
       const leaders = slots.filter((s) => s.score !== null && s.score === top);
-      const winnerId =
-        finished && leaders.length === 1 ? (leaders[0]?.participantId ?? null) : null;
+      const winnerId = finished && leaders.length === 1 ? leaders[0]!.participantId : null;
       return {
         stageId: stage.id,
         round: m.round,

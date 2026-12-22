@@ -2115,6 +2115,30 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       );
       await call("admin", "GET", `/admin/tournaments/${ids.t}/pickem`, undefined, 200);
       await call(null, "GET", "/pickem/feed", undefined, 200);
+      const qid =
+        q.json?.id ??
+        (await call("fan", "GET", "/pickem/feed", undefined, 200)).json.questions?.[0]?.id;
+      if (qid) {
+        const option = (await call("fan", "GET", "/pickem/feed", undefined, 200)).json
+          .questions?.[0]?.options?.[0]?.id;
+        await call(
+          "fan",
+          "PUT",
+          `/pickem/questions/${qid}/answer`,
+          { optionId: option ?? "x" },
+          [200, 400, 409],
+        );
+        await call(
+          "fan",
+          "PUT",
+          `/pickem/questions/${qid}/answer`,
+          { optionId: "pas-un-choix" },
+          [400, 409],
+        );
+        await call("fan", "POST", `/admin/pickem/${qid}/cancel`, { reason: "Interdit" }, 403);
+        await call("admin", "POST", `/admin/pickem/${qid}/cancel`, { reason: "Arbitrage" }, 200);
+        await call("admin", "POST", `/admin/pickem/${qid}/cancel`, { reason: "Encore" }, 409);
+      }
       void q;
     }));
 });
