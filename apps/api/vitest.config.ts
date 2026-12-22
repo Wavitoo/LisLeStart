@@ -6,5 +6,7 @@ export default defineConfig({
   plugins: [swc.vite({ module: { type: "es6" } })],
   test: {
     include: ["src/**/*.test.ts", "test/**/*.test.ts"],
+    // Les tests PostgreSQL partagent une base (flux de pronostics global) : fichiers en série
+    fileParallelism: false,
   },
 });

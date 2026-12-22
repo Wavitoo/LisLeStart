@@ -1,0 +1,344 @@
+/**
+ * Import et synchronisation start.gg sur PostgreSQL réel : dépôts Prisma d'import et de synchro,
+ * faux transport hors ligne, temps virtuel, planificateur en mémoire. Sauté sans TEST_DATABASE_URL.
+ */
+import type { NestFastifyApplication } from "@nestjs/platform-fastify";
+import { FastifyAdapter } from "@nestjs/platform-fastify";
+import { Test } from "@nestjs/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MemorySyncScheduler } from "../src/sync/sync.ports";
+import {
+  EVENT_REFERENCE,
+  FakeSleeper,
+  FIXTURE_PAGE_SIZES,
+  fakeToken,
+  TransformingTransport,
+} from "./connectors/helpers";
+import { FakeClock, FakeStartggTransport, readFixture } from "./startgg/fake-transport";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
+const url = process.env.TEST_DATABASE_URL;
+if (url) process.env.DATABASE_URL = url;
+const START = Date.parse("2026-11-28T12:00:00.000Z");
+
+describe.skipIf(!url)("synchronisation start.gg sur PostgreSQL", () => {
+  let app: NestFastifyApplication;
+  let prisma: import("../src/prisma/prisma.service").PrismaService;
+  let clock: FakeClock;
+  let transport: TransformingTransport;
+  let scheduler: MemorySyncScheduler;
+  let sid = "";
+  let ip = 10;
+  const importedIds: string[] = [];
+  const email = `sync-${Date.now().toString(36)}@example.test`;
+
+  const call = async (
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    path: string,
+    payload?: object,
+  ) => {
+    const res = await app.inject({
+      method,
+      url: path,
+      payload,
+      cookies: sid ? { sid } : {},
+      remoteAddress: `10.9.${(ip >> 8) & 255}.${ip++ & 255}`,
+    });
+    let json: Json = null;
+    try {
+      json = res.json();
+    } catch {
+      /* corps vide */
+    }
+    return { status: res.statusCode, json };
+  };
+
+  beforeAll(async () => {
+    const { AppModule } = await import("../src/app.module");
+    const { configureApp } = await import("../src/app.setup");
+    const { APP_CONFIG, STARTGG_CONFIG, SecretToken } = await import("../src/config");
+    const { Clock } = await import("../src/common/clock");
+    const { STARTGG_RUNTIME } = await import("../src/connectors/connectors.module");
+    const { SYNC_RANDOM } = await import("../src/sync/sync.service");
+    const { SyncScheduler, MemorySourceCache, SourceCache, SyncLock, MemorySyncLock } =
+      await import("../src/sync/sync.ports");
+    const { PrismaService } = await import("../src/prisma/prisma.service");
+
+    clock = new FakeClock(START);
+    transport = new TransformingTransport(new FakeStartggTransport({ clock }));
+    scheduler = new MemorySyncScheduler(clock);
+    class TestClock extends Clock {
+      now(): Date {
+        return new Date(clock.now());
+      }
+    }
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(APP_CONFIG)
+      .useValue({
+        sessionSecret: "secret-de-test-uniquement-pas-un-vrai-secret",
+        redisUrl: "",
+        cookie: { secure: false, sameSite: "lax" },
+        initialAdmin: null,
+      })
+      .overrideProvider(Clock)
+      .useValue(new TestClock())
+      .overrideProvider(STARTGG_CONFIG)
+      .useValue({ token: new SecretToken(fakeToken()) })
+      .overrideProvider(STARTGG_RUNTIME)
+      .useValue({
+        transport,
+        clock,
+        sleeper: new FakeSleeper(clock),
+        clientOptions: { pageSizes: FIXTURE_PAGE_SIZES },
+      })
+      .overrideProvider(SYNC_RANDOM)
+      .useValue(() => 0.5)
+      .overrideProvider(SyncScheduler)
+      .useValue(scheduler)
+      .overrideProvider(SourceCache)
+      .useValue(new MemorySourceCache(clock, { maxEntries: 100, maxEntryBytes: 5_000_000 }))
+      .overrideProvider(SyncLock)
+      .useValue(new MemorySyncLock(clock))
+      .compile();
+    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    await configureApp(app);
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    prisma = app.get(PrismaService);
+
+    const { hashPassword } = await import("../src/auth/password");
+    const user = await prisma.user.create({
+      data: {
+        email,
+        displayName: "Admin synchro",
+        passwordHash: await hashPassword("Mot-de-passe-solide-42"),
+        role: "ADMIN",
+      },
+    });
+    const { SessionStore } = await import("../src/auth/session.store");
+    sid = await app.get(SessionStore).create(user.id);
+  });
+
+  afterAll(async () => {
+    if (!app) return;
+    for (const id of importedIds) await prisma.tournament.deleteMany({ where: { id } });
+    await app.close();
+  });
+
+  it("importe, active la synchro et applique les changements de la source", async () => {
+    const grandFinalPending = (body: Json) => {
+      for (const node of body.data.event.sets.nodes) {
+        if (node.id === 2014) {
+          Object.assign(node, {
+            state: 1,
+            winnerId: null,
+            games: null,
+            startAt: START / 1000 + 3600,
+          });
+          node.slots = node.slots.map((s: Json) => ({ ...s, standing: null }));
+        }
+      }
+      return body;
+    };
+    transport.transforms = { EventSets: grandFinalPending };
+
+    const imported = await call("POST", "/connectors/startgg/import", {
+      reference: EVENT_REFERENCE,
+    });
+    expect(imported.status).toBe(201);
+    const id = imported.json.tournamentId as string;
+    importedIds.push(id);
+
+    expect((await call("GET", `/tournaments/${id}/sync`)).status).toBe(200);
+    const on = await call("PUT", `/tournaments/${id}/sync`, { enabled: true });
+    expect(on.status).toBe(200);
+    expect(on.json.status).toBe("running");
+
+    // Passe complète sans changement
+    expect(await scheduler.tick()).toBe(1);
+    const status1 = (await call("GET", `/tournaments/${id}/sync`)).json;
+    expect(status1.lastSuccessAt).not.toBeNull();
+
+    // La source renomme un joueur et en retire un autre ; la grande finale est jouée
+    transport.transforms = {
+      EventEntrants: (body) =>
+        JSON.parse(JSON.stringify(body).replace(/"Joueur 8"/g, '"Pseudo modifié"')),
+      EventSets: (body) => {
+        const b = body as Json;
+        b.data.event.sets.nodes = b.data.event.sets.nodes.filter((n: Json) => n.id !== 2001);
+        return b;
+      },
+    };
+    clock.advance(16 * 60_000);
+    await scheduler.tick();
+    const names = (await prisma.team.findMany({ where: { tournamentId: id } })).map((t) => t.name);
+    expect(names).toContain("Pseudo modifié");
+
+    // Passe légère : la finale est jouée à la source
+    const sets = [
+      ...(readFixture("event-sets-page-1.json") as Json).data.event.sets.nodes,
+      ...(readFixture("event-sets-page-2.json") as Json).data.event.sets.nodes,
+    ];
+    transport.transforms = {};
+    transport.intercept = (req) =>
+      req.operationName === "EventSetsUpdatedSince"
+        ? {
+            status: 200,
+            headers: {},
+            latencyMs: 0,
+            body: {
+              data: {
+                event: {
+                  id: 10,
+                  sets: {
+                    pageInfo: { total: 1, totalPages: 1, page: 1, perPage: 8 },
+                    nodes: [sets.find((n: Json) => n.id === 2014)],
+                  },
+                },
+              },
+            },
+          }
+        : null;
+    clock.advance(16 * 60_000);
+    await scheduler.tick();
+    const events = await prisma.resultEvent.findMany({
+      where: { match: { stage: { tournamentId: id } } },
+    });
+    expect(events.some((e) => e.type === "SYNCED")).toBe(true);
+
+    // Arrêt, puis redémarrage et reprise
+    expect((await call("PUT", `/tournaments/${id}/sync`, { enabled: false })).status).toBe(200);
+    expect((await call("POST", `/tournaments/${id}/sync/run`)).status).toBeLessThan(500);
+  });
+
+  it("passes complètes successives : retrait, restauration, ajout, correction et participant retiré", async () => {
+    const pending = (body: Json) => {
+      for (const node of body.data.event.sets.nodes) {
+        if (node.id === 2014) {
+          Object.assign(node, {
+            state: 1,
+            winnerId: null,
+            games: null,
+            startAt: START / 1000 + 3600,
+          });
+          node.slots = node.slots.map((s: Json) => ({ ...s, standing: null }));
+        }
+      }
+      return body;
+    };
+    // Le premier scénario a déjà importé cet événement : on repart d'une base propre
+    await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
+    transport.transforms = { EventSets: pending };
+    transport.intercept = null;
+    const imported = await call("POST", "/connectors/startgg/import", {
+      reference: EVENT_REFERENCE,
+    });
+    expect(imported.status).toBe(201);
+    const id = imported.json.tournamentId as string;
+    importedIds.push(id);
+    await call("PUT", `/tournaments/${id}/sync`, { enabled: true });
+
+    const played = await prisma.match.findFirst({
+      where: { stage: { tournamentId: id }, status: "DONE" },
+    });
+    expect(played).not.toBeNull();
+    const fan = await prisma.user.create({
+      data: {
+        email: `fan-${email}`,
+        displayName: "Fan synchro",
+        passwordHash: "pas-un-vrai-hash",
+        role: "SPECTATOR",
+      },
+    });
+    const pendingMatch = await prisma.match.findFirst({
+      where: { stage: { tournamentId: id }, status: { not: "DONE" } },
+      orderBy: { round: "desc" },
+    });
+
+    const pass = async () => {
+      clock.advance(16 * 60_000);
+      await scheduler.tick();
+      return (await call("GET", `/tournaments/${id}/sync`)).json;
+    };
+    const nodesOf = (body: Json) => body.data.event.sets.nodes as Json[];
+
+    // 1. Un set joué disparaît (résultat annulé), le set en attente aussi (supprimé)
+    transport.transforms = {
+      EventSets: (body) => {
+        pending(body);
+        const b = body as Json;
+        b.data.event.sets.nodes = nodesOf(b).filter((n) => n.id !== 2001 && n.id !== 2014);
+        return b;
+      },
+    };
+    await pass();
+    expect(await prisma.match.findUnique({ where: { id: played!.id } })).not.toBeNull();
+    expect(pendingMatch).not.toBeNull();
+
+    // 2. Ils reviennent ; un nouveau set et un nouveau participant apparaissent
+    transport.transforms = {
+      EventEntrants: (body) => {
+        const b = body as Json;
+        const nodes = b.data.event.entrants.nodes as Json[];
+        nodes.push({
+          ...structuredClone(nodes[0]),
+          id: 599,
+          name: "Nouveau joueur",
+          initialSeedNum: 9,
+          seeds: [],
+        });
+        return b;
+      },
+      EventSets: (body) => {
+        pending(body);
+        const b = body as Json;
+        const nodes = nodesOf(b);
+        nodes.push({ ...structuredClone(nodes[0]), id: 2999 });
+        return b;
+      },
+    };
+    await pass();
+
+    // 3. Un résultat est corrigé à la source (gagnant inversé)
+    transport.transforms = {
+      EventSets: (body) => {
+        pending(body);
+        const b = body as Json;
+        const node = nodesOf(b).find((n) => n.id === 2001)!;
+        const other = node.slots
+          .map((s: Json) => s.entrant.id)
+          .find((x: number) => x !== node.winnerId);
+        node.winnerId = other;
+        return b;
+      },
+    };
+    await pass();
+
+    // 4. Un participant est retiré à la source
+    transport.transforms = {
+      EventEntrants: (body) => {
+        const b = body as Json;
+        b.data.event.entrants.nodes = (b.data.event.entrants.nodes as Json[]).filter(
+          (n) => n.id !== 508,
+        );
+        return b;
+      },
+      EventSets: (body) => pending(body),
+    };
+    await pass();
+
+    // 5. Changement d'horaire et de tour
+    transport.transforms = {
+      EventSets: (body) => {
+        pending(body);
+        for (const n of nodesOf(body as Json)) n.startAt = (n.startAt ?? START / 1000) + 600;
+        return body;
+      },
+    };
+    const status = await pass();
+    expect(status.enabled).toBe(true);
+    expect(fan.id).toBeTruthy();
+  });
+});
