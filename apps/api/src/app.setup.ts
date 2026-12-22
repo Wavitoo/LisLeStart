@@ -40,6 +40,13 @@ export async function configureApp(app: NestFastifyApplication): Promise<void> {
       headerPairs: 20,
     },
   });
+  // Import de fichiers (#47) : un corps text/csv reste un flux brut, lu par la route avec sa
+  // taille maximale (aucune analyse ni mise en mémoire par Fastify). Aucune autre route ne
+  // l'accepte : elles répondent 415 comme avant.
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .addContentTypeParser("text/csv", (_request, payload, done) => done(null, payload));
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

@@ -22,6 +22,16 @@ export interface CheckInTransaction extends TeamsTransaction {
     tournamentId: string,
     statuses: readonly RegistrationStatusName[],
   ): Promise<StoredRegistration[]>;
+  /** Équipes importées par fichier (#47) : sans inscription, check-in par l'administrateur. */
+  importedTeams(tournamentId: string): Promise<ImportedTeamCheckIn[]>;
+  setImportedCheckIn(teamId: string, checkedIn: boolean): Promise<void>;
+}
+
+/** Équipe importée par fichier (#47), vue par le check-in. */
+export interface ImportedTeamCheckIn {
+  id: string;
+  name: string;
+  checkedIn: boolean;
 }
 
 /** Accès du check-in ; remplacé par un faux en mémoire dans les tests. */
@@ -60,6 +70,18 @@ export class PrismaCheckInTransaction extends PrismaTeamsTransaction implements 
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
     return rows.map(toStoredRegistration);
+  }
+
+  importedTeams(tournamentId: string): Promise<ImportedTeamCheckIn[]> {
+    return this.db.team.findMany({
+      where: { tournamentId, origin: "IMPORT" },
+      select: { id: true, name: true, checkedIn: true },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    });
+  }
+
+  async setImportedCheckIn(teamId: string, checkedIn: boolean): Promise<void> {
+    await this.db.team.updateMany({ where: { id: teamId, origin: "IMPORT" }, data: { checkedIn } });
   }
 }
 

@@ -177,6 +177,8 @@ model User {
   /// Boîte de réception et appareils (#46) : supprimés avec le compte
   notifications         Notification[]
   devices               DeviceToken[]
+  /// Lots d'import de fichier créés par cet administrateur (#47)
+  importBatches         ImportBatch[]
 }
 
 model Game {
@@ -243,6 +245,8 @@ model Tournament {
   registrationFields      RegistrationField[]
   teamInvites             TeamInvite[]
   competitionEvents       CompetitionEvent[]
+  /// Lots d'import de fichier (#47)
+  importBatches           ImportBatch[]
   createdAt               DateTime            @default(now())
 
   @@unique([source, externalId])
@@ -297,8 +301,15 @@ model Team {
   captain         User?               @relation("TeamCaptain", fields: [captainId], references: [id], onDelete: SetNull)
   seed            Int?
   checkedIn       Boolean             @default(false)
-  /// Identifiant de l'inscrit à la source (tournoi importé) ; null pour une équipe interne
+  /// Tournoi importé (start.gg, #56) : identifiant de l'inscrit à la source. Équipe importée par
+  /// fichier (#47, origin = IMPORT) : référence externe choisie par l'administrateur. Null sinon
   externalId      String?
+  /// Origine (#47) : REGISTRATION (inscription, jeu de démonstration, source start.gg) ou IMPORT
+  /// (fichier CSV/JSON : sans compte, sans membre, sans inscription)
+  origin          TeamOrigin          @default(REGISTRATION)
+  /// Lot d'import qui a créé l'équipe (#47) ; null sinon
+  importBatchId   String?
+  importBatch     ImportBatch?        @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
   /// Retiré de la source (synchronisation #57) : nom remplacé, ligne gardée pour les pronostics
   sourceRemovedAt DateTime?
   members         TeamMember[]
@@ -317,6 +328,7 @@ model Team {
   @@unique([id, tournamentId])
   @@index([tournamentId])
   @@index([captainId])
+  @@index([importBatchId])
 }
 
 /// Membre d'une équipe. Un joueur appartient à une seule équipe par tournoi (#31).
@@ -921,4 +933,72 @@ model DeviceToken {
   lastSeenAt DateTime
 
   @@index([userId])
+}
+
+// --- Import de fichiers CSV/JSON (#47) -----------------------------------------------------------
+
+enum TeamOrigin {
+  REGISTRATION
+  IMPORT
+}
+
+enum ImportKind {
+  PARTICIPANTS
+  SEEDING
+  RESULTS
+  TOURNAMENT
+}
+
+enum ImportFormat {
+  CSV
+  JSON
+}
+
+enum ImportStatus {
+  PREVIEW
+  COMMITTED
+  CANCELLED
+  EXPIRED
+  REVERTED
+}
+
+/// Lot d'import (#47) : aperçu, puis validation, annulation, expiration ou retour arrière. Le
+/// fichier brut n'est jamais stocké : empreinte, taille, comptes et résumé seulement ; les lignes
+/// normalisées (`rows`) ne vivent que le temps de l'aperçu.
+model ImportBatch {
+  id               String       @id @default(cuid())
+  /// Null pendant l'aperçu d'un import de tournoi (kind TOURNAMENT), renseigné à la validation ;
+  /// remis à null si le tournoi est supprimé (retour arrière d'un import de tournoi) : le lot reste
+  tournamentId     String?
+  tournament       Tournament?  @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
+  kind             ImportKind
+  format           ImportFormat
+  stageId          String?
+  allowCorrections Boolean      @default(false)
+  status           ImportStatus @default(PREVIEW)
+  /// « tournoi:type » tant que le lot est en aperçu, null ensuite : un seul lot actif par
+  /// tournoi et par type (contrainte unique, sans index partiel)
+  activeKey        String?      @unique
+  createdById      String?
+  createdBy        User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt        DateTime     @default(now())
+  expiresAt        DateTime
+  committedAt      DateTime?
+  cancelledAt      DateTime?
+  revertedAt       DateTime?
+  /// Empreinte de l'état concerné au moment de l'aperçu : « aperçu périmé » si elle change
+  stateVersion     String
+  fileSha256       String       @db.Char(64)
+  fileSize         Int
+  rowCount         Int
+  errorCount       Int
+  /// Comptes, effets et identifiants créés (pour le retour arrière) ; jamais de contenu du fichier
+  summary          Json
+  /// Lignes normalisées et leurs erreurs, effacées à la fin du lot (null ensuite)
+  rows             Json?
+  teams            Team[]
+
+  @@index([tournamentId])
+  @@index([status, expiresAt])
+  @@index([createdById])
 }

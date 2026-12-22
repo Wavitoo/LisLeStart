@@ -44,7 +44,8 @@ export abstract class QualificationRepository {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-class PrismaQualificationTransaction implements QualificationTransaction {
+/** Exportée pour l'import de fichier (#47), qui compose ses transactions sur le même client. */
+export class PrismaQualificationTransaction implements QualificationTransaction {
   readonly matches: PrismaMatchesTransaction;
 
   constructor(readonly db: Prisma.TransactionClient) {

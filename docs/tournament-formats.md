@@ -15,6 +15,8 @@ Un tournoi est une suite d'étapes, chacune avec son format. Toute la logique vi
 
 Placement standard : les têtes de série 1 et 2 ne peuvent se croiser qu'en finale. Pour 8 places : `1-8, 4-5, 2-7, 3-6`. Les exempts vont aux meilleures têtes de série.
 
+Les têtes de série peuvent aussi venir d'un fichier (#47) : la colonne `seed` d'un import de participants remplit `Team.seed`, et un import de seeding (`rank,team`) a exactement l'effet de `PUT /stages/{id}/seeding` en mode `MANUAL` (même chemin de code, mêmes refus). Voir [import.md](import.md#seeding).
+
 ## Ronde suisse
 
 Code : `packages/engine/src/swiss.ts`. Chaque tour apparie des participants de niveau proche, sans

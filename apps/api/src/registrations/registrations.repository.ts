@@ -309,6 +309,9 @@ export class PrismaRegistrationsTransaction implements RegistrationsTransaction 
     for (const group of groups) {
       counts[group.status.toLowerCase() as RegistrationStatusName] = group._count._all;
     }
+    // Équipes importées par fichier (#47) : sans inscription, elles occupent chacune une place
+    // acceptée (capacité de #30, places libres du check-in de #32)
+    counts.accepted += await this.db.team.count({ where: { tournamentId, origin: "IMPORT" } });
     return counts;
   }
 
