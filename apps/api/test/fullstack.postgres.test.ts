@@ -7,6 +7,7 @@ import type { NestFastifyApplication } from "@nestjs/platform-fastify";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { Test } from "@nestjs/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { fakeExe, makeJpeg, makePng, makeWebp, svg } from "./evidence-images";
 
 /** Réponse JSON non typée : le test la lit au fil du scénario. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -70,7 +71,11 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
     const { configureApp } = await import("../src/app.setup");
     const { APP_CONFIG } = await import("../src/config");
     const { PrismaService } = await import("../src/prisma/prisma.service");
+    const { EvidenceStorage, MemoryEvidenceStorage } =
+      await import("../src/disputes/evidence/evidence-storage");
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(EvidenceStorage)
+      .useValue(new MemoryEvidenceStorage(() => new Date()))
       .overrideProvider(APP_CONFIG)
       .useValue({
         sessionSecret: "secret-de-test-uniquement-pas-un-vrai-secret",
@@ -489,6 +494,90 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
           { url: "https://exemple.test/clip" },
           [200, 201],
         );
+        const send = async (who: string, data: Buffer, type: string, name = "preuve") => {
+          const boundary = "----fs-boundary";
+          const payload = Buffer.concat([
+            Buffer.from(
+              `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${type}\r\n\r\n`,
+            ),
+            data,
+            Buffer.from(`\r\n--${boundary}--\r\n`),
+          ]);
+          const res = await app.inject({
+            method: "POST",
+            url: `/disputes/${dispute.id}/evidence`,
+            payload,
+            headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+            cookies: { sid: cookies[who]! },
+            remoteAddress: `10.8.${(ip >> 8) & 255}.${ip++ & 255}`,
+          });
+          return res;
+        };
+        const okUp = await send(ua2, makePng(), "image/png");
+        if (okUp.statusCode !== 201)
+          mismatches.push(`upload png → ${okUp.statusCode} ${okUp.body}`);
+        for (const [data, type] of [
+          [makeJpeg(), "image/jpeg"],
+          [makeWebp(), "image/webp"],
+        ] as const) {
+          const r = await send(ub2, data, type);
+          if (r.statusCode !== 201) mismatches.push(`upload ${type} → ${r.statusCode} ${r.body}`);
+        }
+        for (const [data, type, code] of [
+          [fakeExe(), "image/png", 415],
+          [svg(), "image/svg+xml", 415],
+          [Buffer.from("x"), "image/png", 415],
+        ] as const) {
+          const r = await send(ua2, data, type);
+          if (![400, 413, 415, 422].includes(r.statusCode))
+            mismatches.push(`upload refusé ${code} → ${r.statusCode}`);
+        }
+        const outsider = await send("fan", makePng(), "image/png");
+        if (![403, 404].includes(outsider.statusCode))
+          mismatches.push(`upload tiers → ${outsider.statusCode}`);
+        const evidenceId = (okUp.json().evidence as Json[] | undefined)?.at(-1)?.id;
+        if (evidenceId) {
+          await call(ua2, "GET", `/disputes/${dispute.id}/evidence/${evidenceId}`, undefined, 200);
+          await call(
+            "admin",
+            "GET",
+            `/disputes/${dispute.id}/evidence/${evidenceId}`,
+            undefined,
+            200,
+          );
+          await call(
+            "fan",
+            "GET",
+            `/disputes/${dispute.id}/evidence/${evidenceId}`,
+            undefined,
+            [403, 404],
+          );
+          await call(
+            "fan",
+            "DELETE",
+            `/disputes/${dispute.id}/evidence/${evidenceId}`,
+            undefined,
+            [403, 404],
+          );
+          await call(
+            ua2,
+            "DELETE",
+            `/disputes/${dispute.id}/evidence/${evidenceId}`,
+            undefined,
+            [200, 204],
+          );
+          await call(ua2, "GET", `/disputes/${dispute.id}/evidence/${evidenceId}`, undefined, 404);
+        }
+        await call(ua2, "POST", `/disputes/${dispute.id}/statements`, { text: "" }, 400);
+        await call(
+          ub2,
+          "POST",
+          `/disputes/${dispute.id}/evidence-links`,
+          { url: "javascript:alert(1)" },
+          400,
+        );
+        await call("fan", "GET", `/disputes/${dispute.id}`, undefined, [403, 404]);
+        await call("admin", "GET", `/disputes/inconnu`, undefined, 404);
         await call(
           "admin",
           "POST",
@@ -1033,6 +1122,198 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         );
       await call("ana", "DELETE", `/teams/${teamId}`, undefined, [200, 204, 403, 409]);
       await call("admin", "DELETE", `/teams/${teamId}`, undefined, [200, 204, 404, 409]);
+    }));
+
+  it("forfaits et disqualifications : refus et invalidations", () =>
+    soft(async () => {
+      const t = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({
+          name: `${run} Forfaits 2`,
+          capacity: 8,
+          stages: [
+            { format: "single_elimination", settings: { bestOf: 1, qualifiers: 2 } },
+            { format: "single_elimination", settings: { bestOf: 1 } },
+          ],
+        }),
+        201,
+      );
+      const TF = `/tournaments/${t.json.id}`;
+      const [sa, sb] = t.json.stages.map((x: Json) => x.id as string);
+      await call("admin", "PUT", `${TF}/registration-settings`, { mode: "open", capacity: 8 }, 200);
+      for (const n of ["ana", "ben", "cam", "dia"])
+        await call(n, "POST", `${TF}/registrations`, {}, [200, 201]);
+      const teams: Json[] = (await call(null, "GET", `${TF}/teams`, undefined, 200)).json.teams;
+      const [t1, t2, t3] = teams.map((x) => x.id as string);
+      const dq = (team: string, suffix: string) => `${TF}/teams/${team}/${suffix}`;
+
+      // Avant génération : rien à disqualifier ; équipe ou tournoi inconnus
+      await call(
+        "admin",
+        "POST",
+        dq(t1!, "disqualify"),
+        { scope: "tournament", policy: "keep", reason: "x" },
+        409,
+      );
+      await call(
+        "admin",
+        "POST",
+        dq("inconnue", "disqualify"),
+        { scope: "tournament", policy: "keep", reason: "x" },
+        404,
+      );
+      await call(
+        "admin",
+        "POST",
+        `/tournaments/inconnu/teams/${t1}/disqualify`,
+        { scope: "tournament", policy: "keep", reason: "x" },
+        404,
+      );
+      await call(
+        "admin",
+        "GET",
+        dq(t1!, "disqualification-preview?scope=stage&stageId=inconnue"),
+        undefined,
+        404,
+      );
+      await call("admin", "POST", "/matches/inconnu/forfeit", { both: true }, 404);
+      await call("admin", "POST", "/matches/inconnu/late", { teamId: t1 }, 404);
+
+      await call("admin", "POST", `/stages/${sa}/matches/generate`, {}, 201);
+      await call(
+        "admin",
+        "GET",
+        dq(t1!, `disqualification-preview?scope=stage&stageId=${sb}`),
+        undefined,
+        409,
+      );
+      await call(
+        "admin",
+        "POST",
+        dq(t1!, "disqualify"),
+        { scope: "stage", stageId: sb, policy: "keep", reason: "x" },
+        409,
+      );
+      const list: Json[] = (await call("admin", "GET", `/stages/${sa}/matches`, undefined, 200))
+        .json.matches;
+      const semi = list.filter((m) => m.round === 1);
+      const final = list.find((m) => m.round === 2)!;
+
+      // Forfait d'un match sans participants connus, d'une équipe étrangère, validations
+      await call("admin", "POST", `/matches/${final.id}/forfeit`, { both: true }, 409);
+      await call(
+        "admin",
+        "POST",
+        `/matches/${semi[0].id}/forfeit`,
+        { forfeitingTeamId: "etrangere" },
+        400,
+      );
+      await call("admin", "POST", `/matches/${semi[0].id}/forfeit`, {}, 400);
+      await call(
+        "admin",
+        "POST",
+        `/matches/${semi[0].id}/forfeit`,
+        { both: true, forfeitingTeamId: t1 },
+        400,
+      );
+      await call("ana", "POST", `/matches/${semi[0].id}/forfeit`, { both: true }, 403);
+      const loser = semi[0].slots[0].participantId as string;
+      await call(
+        "admin",
+        "POST",
+        `/matches/${semi[0].id}/forfeit`,
+        { forfeitingTeamId: loser, reason: "Absent" },
+        200,
+      );
+      // Corrections d'un forfait : autre équipe, double forfait
+      await call(
+        "admin",
+        "POST",
+        `/matches/${semi[0].id}/forfeit`,
+        { forfeitingTeamId: semi[0].slots[1].participantId },
+        [200, 409],
+      );
+      await call("admin", "POST", `/matches/${semi[0].id}/forfeit`, { both: true }, [200, 409]);
+      // Match joué : ni forfait ni retard
+      await call("admin", "POST", `/matches/${semi[1].id}/start`, undefined, [200, 201]);
+      await call(
+        "admin",
+        "POST",
+        `/matches/${semi[1].id}/result`,
+        { games: games(1, 0) },
+        [200, 201],
+      );
+      await call(
+        "admin",
+        "POST",
+        `/matches/${semi[1].id}/late`,
+        { teamId: semi[1].slots[0].participantId },
+        409,
+      );
+      await call(
+        "admin",
+        "POST",
+        `/matches/${semi[1].id}/forfeit`,
+        { forfeitingTeamId: semi[1].slots[0].participantId },
+        [200, 409],
+      );
+      await call(
+        "admin",
+        "POST",
+        `/matches/${semi[1].id}/late`,
+        { teamId: "etrangere" },
+        [400, 409],
+      );
+
+      // Disqualifier un vainqueur déjà joué : confirmation exigée
+      const winner = semi[1].slots.map((s: Json) => s.participantId as string)[0]!;
+      await call(
+        "admin",
+        "GET",
+        dq(winner, "disqualification-preview?scope=tournament"),
+        undefined,
+        200,
+      );
+      await call(
+        "admin",
+        "POST",
+        dq(winner, "disqualify"),
+        { scope: "tournament", policy: "keep", reason: "Triche" },
+        [200, 409],
+      );
+      await call(
+        "admin",
+        "POST",
+        dq(winner, "disqualify"),
+        { scope: "tournament", policy: "keep", reason: "Triche", confirmInvalidation: true },
+        [200, 201, 409],
+      );
+      await call(
+        "admin",
+        "POST",
+        dq(winner, "disqualify"),
+        { scope: "tournament", policy: "keep", reason: "Encore" },
+        [200, 409],
+      );
+      await call("admin", "POST", dq(winner, "reinstate"), { scope: "tournament" }, [200, 409]);
+      await call(
+        "admin",
+        "POST",
+        dq(winner, "reinstate"),
+        { scope: "tournament", confirmInvalidation: true },
+        [200, 409],
+      );
+      await call(
+        "admin",
+        "POST",
+        dq(winner, "reinstate"),
+        { scope: "tournament", confirmInvalidation: true },
+        [200, 409],
+      );
+      void t2;
+      void t3;
     }));
 
   it("équipes : refus, échange, départ, capitanat et fenêtres", () =>
