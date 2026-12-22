@@ -1,0 +1,824 @@
+/**
+ * Application complète sur PostgreSQL et Redis réels, pilotée en HTTP : exerce tous les dépôts
+ * Prisma et les services derrière les routes. Sauté sans TEST_DATABASE_URL.
+ */
+import type { NestFastifyApplication } from "@nestjs/platform-fastify";
+import { FastifyAdapter } from "@nestjs/platform-fastify";
+import { Test } from "@nestjs/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+/** Réponse JSON non typée : le test la lit au fil du scénario. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
+const url = process.env.TEST_DATABASE_URL;
+if (url) process.env.DATABASE_URL = url;
+
+describe.skipIf(!url)("application complète sur PostgreSQL", () => {
+  let app: NestFastifyApplication;
+  let prisma: import("../src/prisma/prisma.service").PrismaService;
+  const run = `fs${Date.now().toString(36)}`;
+  const cookies: Record<string, string> = {};
+  const ids: Record<string, string> = {};
+  let ip = 10;
+  const mismatches: string[] = [];
+
+  async function call(
+    who: string | null,
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    path: string,
+    payload?: unknown,
+    expected?: number | number[],
+  ) {
+    const res = await app.inject({
+      method,
+      url: path,
+      payload: payload === null ? "null" : (payload as object | undefined),
+      headers: payload === null ? { "content-type": "application/json" } : undefined,
+      cookies: who && cookies[who] ? { sid: cookies[who] } : {},
+      remoteAddress: `10.${(ip >> 16) & 255}.${(ip >> 8) & 255}.${ip++ & 255}`,
+    });
+    if (expected !== undefined) {
+      const ok = [expected].flat();
+      if (!ok.includes(res.statusCode)) {
+        mismatches.push(
+          `${method} ${path} → ${res.statusCode} (attendu ${ok}) : ${res.body.slice(0, 300)}`,
+        );
+      }
+    }
+    let json: Json = null;
+    try {
+      json = res.json();
+    } catch {
+      /* corps vide ou binaire */
+    }
+    return { status: res.statusCode, json, raw: res };
+  }
+
+  beforeAll(async () => {
+    if (!["localhost", "127.0.0.1", "::1", "db"].includes(new URL(url!).hostname)) {
+      throw new Error("TEST_DATABASE_URL doit viser une base locale.");
+    }
+    const { AppModule } = await import("../src/app.module");
+    const { configureApp } = await import("../src/app.setup");
+    const { APP_CONFIG } = await import("../src/config");
+    const { PrismaService } = await import("../src/prisma/prisma.service");
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(APP_CONFIG)
+      .useValue({
+        sessionSecret: "secret-de-test-uniquement-pas-un-vrai-secret",
+        redisUrl: process.env.TEST_REDIS_URL ?? "redis://localhost:6379",
+        cookie: { secure: false, sameSite: "lax" },
+        initialAdmin: null,
+      })
+      .compile();
+    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    await configureApp(app);
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    prisma = app.get(PrismaService);
+  });
+
+  afterAll(async () => {
+    if (!app) return;
+    await prisma.tournament.deleteMany({ where: { name: { startsWith: run } } });
+    await prisma.statDefinition.deleteMany({ where: { game: { name: { startsWith: run } } } });
+    await prisma.game.deleteMany({ where: { name: { startsWith: run } } });
+    await app.close();
+  });
+
+  const password = "Mot-de-passe-solide-42";
+  async function signUp(name: string, role: "player" | "spectator" = "player") {
+    const res = await call(
+      null,
+      "POST",
+      "/auth/register",
+      {
+        email: `${run}-${name}@example.test`,
+        displayName: name,
+        password,
+        role,
+      },
+      201,
+    );
+    cookies[name] = decodeURIComponent(
+      String([res.raw.headers["set-cookie"]].flat().find((c) => String(c).startsWith("sid=")))
+        .split(";")[0]!
+        .slice(4),
+    );
+    ids[name] = res.json.id ?? res.json.user?.id;
+    return res;
+  }
+
+  it("socle : comptes, jeu, tournoi", async () => {
+    await signUp("admin");
+    await prisma.user.update({ where: { id: ids.admin! }, data: { role: "ADMIN" } });
+    // La session est relue en base : le rôle admin est pris en compte à la requête suivante
+    for (const n of ["ana", "ben", "cam", "dia", "eli", "fan"])
+      await signUp(n, n === "fan" ? "spectator" : "player");
+    const me = await call("admin", "GET", "/auth/me", undefined, 200);
+    expect(me.json.role).toBe("admin");
+
+    const game = await call("admin", "POST", "/games", { name: `${run} Jeu` }, 201);
+    ids.game = game.json.id;
+    await call(
+      "admin",
+      "POST",
+      `/games/${ids.game}/statistics`,
+      {
+        key: "carte",
+        label: "Carte",
+        kind: "CHOICE",
+        choices: ["Nuit", "Aube"],
+      },
+      201,
+    );
+    await call("admin", "GET", "/games", undefined, 200);
+    await call("admin", "GET", `/games/${ids.game}`, undefined, 200);
+
+    const t = await call(
+      "admin",
+      "POST",
+      "/tournaments",
+      {
+        name: `${run} Open`,
+        gameId: ids.game,
+        startsAt: "2027-01-23T09:00:00+01:00",
+        endsAt: "2027-01-23T19:00:00+01:00",
+        location: "onsite",
+        visibility: "public",
+        participantMode: "solo",
+        capacity: 8,
+        stages: [{ format: "single_elimination", settings: { bestOf: 3 } }],
+      },
+      201,
+    );
+    ids.t = t.json.id;
+    ids.stage = t.json.stages[0].id;
+    expect(ids.t && ids.stage).toBeTruthy();
+  });
+
+  async function soft(body: () => Promise<void>) {
+    try {
+      await body();
+    } catch (error) {
+      mismatches.push(`CRASH ${(error as Error).stack?.split("\n").slice(0, 3).join(" | ")}`);
+    }
+    const found = mismatches.splice(0);
+    if (found.length) console.warn("ÉCARTS:\n" + found.join("\n"));
+    expect(found).toEqual([]);
+  }
+
+  it("inscriptions, équipes, check-in, génération, planning", () =>
+    soft(async () => {
+      const T = `/tournaments/${ids.t}`;
+      await call(
+        "admin",
+        "PUT",
+        `${T}/registration-settings`,
+        { mode: "validation", capacity: 4 },
+        200,
+      );
+      await call(
+        "admin",
+        "PUT",
+        `${T}/registration-fields`,
+        {
+          fields: [
+            { key: "pseudo", label: "Pseudo en jeu", type: "short_text", required: true },
+            {
+              key: "niveau",
+              label: "Niveau",
+              type: "single_choice",
+              required: false,
+              choices: [
+                { key: "deb", label: "Débutant" },
+                { key: "pro", label: "Pro" },
+              ],
+            },
+          ],
+        },
+        200,
+      );
+      await call(null, "GET", `${T}/registration-fields`, undefined, 200);
+      await call("ana", "GET", `${T}/registrations/me`, undefined, [200, 404]);
+      for (const n of ["ana", "ben", "cam", "dia", "eli"]) {
+        await call(
+          n,
+          "POST",
+          `${T}/registrations`,
+          { answers: { pseudo: `${n}-pseudo` } },
+          [200, 201],
+        );
+      }
+      await call(
+        "ana",
+        "PUT",
+        `${T}/registrations/me`,
+        { answers: { pseudo: "ana2", niveau: "pro" } },
+        200,
+      );
+      await call("ana", "GET", `${T}/registrations/me`, undefined, 200);
+      const list = await call("admin", "GET", `${T}/registrations`, undefined, 200);
+      const regs: {
+        id: string;
+        status: string;
+        userId?: string;
+        user?: { displayName: string };
+      }[] = list.json.registrations ?? list.json.items ?? list.json;
+      await call("admin", "GET", `${T}/registrations?status=pending&limit=2`, undefined, 200);
+      await call(null, "GET", `${T}/registrations/summary`, undefined, 200);
+      await call(null, "GET", `${T}/registrations/accepted`, undefined, 200);
+      const [r1, r2, r3, r4, r5] = regs;
+      for (const r of [r1, r2, r3, r4])
+        await call("admin", "POST", `${T}/registrations/${r!.id}/accept`, undefined, [200, 201]);
+      await call(
+        "admin",
+        "POST",
+        `${T}/registrations/${r5!.id}/reject`,
+        { reason: "Complet" },
+        [200, 201],
+      );
+      await call("eli", "DELETE", `${T}/registrations/me`, undefined, [200, 204, 409]);
+      await call("admin", "DELETE", `${T}/registrations/${r5!.id}`, undefined, [200, 204, 404]);
+
+      await call(
+        "admin",
+        "PUT",
+        `${T}/check-in-settings`,
+        {
+          opensAt: "2027-01-23T08:00:00+01:00",
+          closesAt: "2027-01-23T08:50:00+01:00",
+          graceMinutes: 5,
+        },
+        200,
+      );
+      await call("ana", "GET", `${T}/check-in`, undefined, [200, 403]);
+      await call("admin", "GET", `${T}/check-in/report`, undefined, 200);
+      await call("ana", "GET", `${T}/check-in/me`, undefined, [200, 404]);
+      await call("ana", "POST", `${T}/check-in`, undefined, [200, 201, 409, 403]);
+      await call("ana", "DELETE", `${T}/check-in`, undefined, [200, 204, 409, 403]);
+      await call("admin", "POST", `${T}/check-in/process`, undefined, [200, 201, 409]);
+      await call("admin", "PUT", `${T}/check-in-settings`, null, 200);
+
+      const gen = await call(
+        "admin",
+        "POST",
+        `/stages/${ids.stage}/matches/generate`,
+        {},
+        [200, 201],
+      );
+      if (gen.status >= 300) mismatches.push(`generate: ${JSON.stringify(gen.json)}`);
+      const matches = await call("admin", "GET", `/stages/${ids.stage}/matches`, undefined, 200);
+      ids.m1 = (matches.json.matches ?? matches.json).find(
+        (m: Json) => m.round === 1 && m.number === 1,
+      ).id;
+      ids.m2 = (matches.json.matches ?? matches.json).find(
+        (m: Json) => m.round === 1 && m.number === 2,
+      ).id;
+      ids.m3 = (matches.json.matches ?? matches.json).find((m: Json) => m.round === 2).id;
+      await call("admin", "GET", `/stages/${ids.stage}/events`, undefined, 200);
+      await call("admin", "GET", `/matches/${ids.m1}`, undefined, 200);
+      await call("admin", "GET", `/matches/${ids.m1}/events`, undefined, 200);
+      const teams = await call(null, "GET", `${T}/teams`, undefined, 200);
+      ids.team1 = (teams.json.teams ?? teams.json)[0]?.id;
+
+      // Planning
+      await call("admin", "POST", `${T}/stations`, { name: "Poste 1", kind: "POSTE" }, 201);
+      const st = await call("admin", "GET", `${T}/stations`, undefined, 200);
+      ids.station = (st.json.stations ?? st.json)[0]?.id;
+      await call(
+        "admin",
+        "PATCH",
+        `${T}/stations/${ids.station}`,
+        { name: "Poste A", active: true },
+        200,
+      );
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${ids.stage}/schedule/rounds`,
+        {
+          tours: [
+            { round: 1, startsAt: "2027-01-23T09:00:00+01:00", durationMinutes: 30 },
+            { round: 2, startsAt: "2027-01-23T11:00:00+01:00", durationMinutes: 30 },
+          ],
+        },
+        200,
+      );
+      await call("admin", "GET", `/stages/${ids.stage}/schedule/rounds`, undefined, 200);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${ids.stage}/schedule/matches`,
+        {
+          matches: [{ matchId: ids.m1, stationId: ids.station, estimatedDurationMinutes: 20 }],
+        },
+        [200, 409],
+      );
+      await call(
+        "admin",
+        "POST",
+        `/stages/${ids.stage}/schedule/preview`,
+        {
+          tours: [{ round: 1, startsAt: "2027-01-23T09:30:00+01:00" }],
+        },
+        200,
+      );
+      await call(
+        "admin",
+        "POST",
+        `/stages/${ids.stage}/schedule/shift`,
+        { minutes: 10 },
+        [200, 409],
+      );
+      await call(
+        "admin",
+        "GET",
+        `/stages/${ids.stage}/schedule/station-suggestion?matchId=${ids.m2}`,
+        undefined,
+        [200, 400],
+      );
+      await call(
+        "admin",
+        "PATCH",
+        `/matches/${ids.m2}/schedule`,
+        { scheduledAt: "2027-01-23T09:45:00+01:00" },
+        [200, 409],
+      );
+      await call(null, "GET", `${T}/schedule`, undefined, 200);
+      await call(null, "GET", `${T}/schedule?day=2027-01-23`, undefined, 200);
+      await call("ana", "GET", `${T}/schedule/me`, undefined, 200);
+      await call(
+        "admin",
+        "POST",
+        `/matches/${ids.m1}/call`,
+        { stationId: ids.station },
+        [200, 409],
+      );
+      await call("admin", "DELETE", `/matches/${ids.m1}/call`, undefined, [200, 409]);
+      await call("admin", "DELETE", `/stages/${ids.stage}/schedule/rounds?round=2`, undefined, 200);
+      await call("admin", "DELETE", `${T}/stations/${ids.station}`, undefined, [200, 204, 409]);
+    }));
+
+  /** a manches pour le premier, b pour le second ; le perdant gagne d'abord (jamais de manche en trop). */
+  const games = (a: number, b: number, map = "Nuit") => {
+    const win = { scores: [1, 0], stats: { carte: map } };
+    const lose = { scores: [0, 1], stats: { carte: map } };
+    return a >= b
+      ? [...Array.from({ length: b }, () => lose), ...Array.from({ length: a }, () => win)]
+      : [...Array.from({ length: a }, () => win), ...Array.from({ length: b }, () => lose)];
+  };
+  const userOfTeam = async (teamId: string) =>
+    (await prisma.teamMember.findFirstOrThrow({ where: { teamId } })).userId;
+  const nameOfUser = (userId: string) => Object.entries(ids).find(([, v]) => v === userId)?.[0];
+
+  it("pronostics, déclarations, litiges, résultats, forfaits", () =>
+    soft(async () => {
+      const T = `/tournaments/${ids.t}`;
+      const ms = (await call("admin", "GET", `/stages/${ids.stage}/matches`, undefined, 200)).json;
+      const list: Json[] = ms.matches ?? ms;
+      const m1 = list.find((m) => m.round === 1 && m.number === 1);
+      const m2 = list.find((m) => m.round === 1 && m.number === 2);
+      const fin = list.find((m) => m.round === 2);
+      const teamsOf = (m: Json) => m.slots.map((x: Json) => x.participantId as string);
+      const [a1, b1] = teamsOf(m1);
+      const [a2, b2] = teamsOf(m2);
+      const ua1 = nameOfUser(await userOfTeam(a1))!;
+      const ub1 = nameOfUser(await userOfTeam(b1))!;
+      const ua2 = nameOfUser(await userOfTeam(a2))!;
+      const ub2 = nameOfUser(await userOfTeam(b2))!;
+
+      // Pronostics (match par match et arbre complet)
+      await call(
+        "fan",
+        "PUT",
+        `/matches/${m1.id}/prediction`,
+        { winnerId: a1, score: [2, 0] },
+        [200, 201],
+      );
+      await call("fan", "PUT", `/matches/${m1.id}/prediction`, { winnerId: b1 }, [200, 201]);
+      await call("fan", "GET", `/matches/${m1.id}/prediction`, undefined, 200);
+      await call(
+        "fan",
+        "PUT",
+        `/matches/${m2.id}/prediction`,
+        { winnerId: a2, score: [2, 1] },
+        [200, 201],
+      );
+      await call("fan", "GET", "/predictions/me", undefined, 200);
+      await call("fan", "GET", `/predictions/me?tournamentId=${ids.t}`, undefined, 200);
+      await call("admin", "PUT", `/stages/${ids.stage}/prediction-mode`, { mode: "BOTH" }, 200);
+      await call(null, "GET", `/stages/${ids.stage}/prediction-mode`, undefined, 200);
+      await call("fan", "GET", `/stages/${ids.stage}/prediction-lock`, undefined, 200);
+      await call(
+        "fan",
+        "PUT",
+        `/stages/${ids.stage}/bracket-prediction`,
+        {
+          picks: [
+            { matchId: m1.id, winnerTeamId: a1 },
+            { matchId: m2.id, winnerTeamId: a2 },
+            { matchId: fin.id, winnerTeamId: a1 },
+          ],
+        },
+        [200, 201],
+      );
+      await call("fan", "GET", `/stages/${ids.stage}/bracket-prediction`, undefined, 200);
+
+      // Démarrage, déclaration double confirmation
+      await call("admin", "POST", `/matches/${m1.id}/start`, undefined, [200, 201]);
+      await call(ua1, "GET", `/matches/${m1.id}/result-declaration/status`, undefined, 200);
+      await call(
+        ua1,
+        "PUT",
+        `/matches/${m1.id}/result-declaration`,
+        { games: games(2, 0) },
+        [200, 201],
+      );
+      await call(ua1, "GET", `/matches/${m1.id}/result-declaration`, undefined, 200);
+      const dec = await call(ub1, "GET", `/matches/${m1.id}/result-declaration`, undefined, 200);
+      const decId = dec.json.declaration?.id ?? dec.json.declarations?.[0]?.id ?? dec.json.id;
+      await call(
+        ub1,
+        "POST",
+        `/matches/${m1.id}/result-declaration/confirm`,
+        { declarationId: decId },
+        [200, 201],
+      );
+
+      // Contestation puis litige tranché par l'administrateur
+      await call("admin", "POST", `/matches/${m2.id}/start`, undefined, [200, 201]);
+      await call(
+        ua2,
+        "PUT",
+        `/matches/${m2.id}/result-declaration`,
+        { games: games(2, 0) },
+        [200, 201],
+      );
+      await call(
+        ub2,
+        "POST",
+        `/matches/${m2.id}/result-declaration/contest`,
+        { statement: "Le score est faux." },
+        [200, 201],
+      );
+      const disputes = await call("admin", "GET", `${T}/disputes`, undefined, 200);
+      const dispute = (disputes.json.disputes ?? disputes.json)[0];
+      await call("admin", "GET", `${T}/result-declarations/pending`, undefined, [200, 404]);
+      if (dispute) {
+        await call("admin", "GET", `/disputes/${dispute.id}`, undefined, 200);
+        await call(
+          ua2,
+          "POST",
+          `/disputes/${dispute.id}/statements`,
+          { text: "On a gagné 2-0." },
+          [200, 201],
+        );
+        await call(
+          ub2,
+          "POST",
+          `/disputes/${dispute.id}/evidence-links`,
+          { url: "https://exemple.test/clip" },
+          [200, 201],
+        );
+        await call(
+          "admin",
+          "POST",
+          `/disputes/${dispute.id}/resolve`,
+          { decision: "SET_RESULT", games: games(2, 1), note: "Vu au replay." },
+          [200, 201],
+        );
+      } else mismatches.push("aucun litige créé");
+
+      // Finale : saisie admin puis correction
+      await call("admin", "GET", `/matches/${fin.id}`, undefined, 200);
+      const fm = (await call("admin", "GET", `/stages/${ids.stage}/matches`, undefined, 200)).json;
+      const finalNow = (fm.matches ?? fm).find((m: Json) => m.round === 2);
+      await call("admin", "POST", `/matches/${fin.id}/result`, { games: games(2, 0) }, [200, 201]);
+      await call(
+        "admin",
+        "POST",
+        `/matches/${fin.id}/result/correct`,
+        { games: games(1, 2), reason: "Erreur de saisie", confirmInvalidation: true },
+        [200, 201],
+      );
+      await call("admin", "POST", `/stages/${ids.stage}/recompute`, undefined, [200, 201]);
+      expect(finalNow).toBeTruthy();
+
+      // Tournoi 2 pour forfaits, retards, disqualifications
+      void teamsOf;
+    }));
+
+  const baseTournament = (over: Record<string, unknown> = {}) => ({
+    name: `${run} Autre`,
+    gameId: ids.game,
+    startsAt: "2027-02-20T09:00:00+01:00",
+    endsAt: "2027-02-20T19:00:00+01:00",
+    location: "onsite",
+    visibility: "public",
+    participantMode: "solo",
+    capacity: 8,
+    stages: [{ format: "single_elimination", settings: { bestOf: 3 } }],
+    ...over,
+  });
+
+  it("forfaits, retards, disqualifications, qualification et seeding", () =>
+    soft(async () => {
+      const t2 = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({
+          stages: [
+            { format: "round_robin", settings: { bestOf: 1, qualifiers: 2 } },
+            { format: "single_elimination", settings: { bestOf: 3 } },
+          ],
+        }),
+        201,
+      );
+      const T2 = `/tournaments/${t2.json.id}`;
+      const [grp, ko] = t2.json.stages.map((x: Json) => x.id as string);
+      await call("admin", "PUT", `${T2}/registration-settings`, { mode: "open", capacity: 4 }, 200);
+      for (const n of ["ana", "ben", "cam", "dia"])
+        await call(n, "POST", `${T2}/registrations`, {}, [200, 201]);
+      await call("admin", "PUT", `/stages/${grp}/seeding`, { mode: "AUTO" }, [200, 409]);
+      await call("admin", "GET", `/stages/${ko}/qualification-preview`, undefined, [200, 409]);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${ko}/qualification`,
+        {
+          sourceStageId: grp,
+          rules: [{ kind: "group_rank", group: 1, rank: 1 }],
+          placement: { kind: "seeded" },
+        },
+        [200, 400, 409],
+      );
+      await call("admin", "POST", `/stages/${grp}/generate`, {}, [200, 201, 409]);
+      await call("admin", "POST", `/stages/${grp}/matches/generate`, {}, [200, 201, 409]);
+
+      const t3 = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({ name: `${run} Forfaits` }),
+        201,
+      );
+      const T3 = `/tournaments/${t3.json.id}`;
+      const s3 = t3.json.stages[0].id as string;
+      await call("admin", "PUT", `${T3}/registration-settings`, { mode: "open", capacity: 4 }, 200);
+      for (const n of ["ana", "ben", "cam", "dia"])
+        await call(n, "POST", `${T3}/registrations`, {}, [200, 201]);
+      await call("admin", "POST", `/stages/${s3}/matches/generate`, {}, [200, 201]);
+      const list: Json[] = (await call("admin", "GET", `/stages/${s3}/matches`, undefined, 200))
+        .json.matches;
+      const first = list.find((m) => m.round === 1 && m.number === 1);
+      const second = list.find((m) => m.round === 1 && m.number === 2);
+      const team = first.slots[0].participantId as string;
+      await call(
+        "admin",
+        "POST",
+        `/matches/${first.id}/late`,
+        { teamId: team, note: "Embouteillages", expectedDelayMinutes: 10 },
+        [200, 201],
+      );
+      await call(
+        "admin",
+        "POST",
+        `/matches/${first.id}/forfeit`,
+        { forfeitingTeamId: team, reason: "Absent" },
+        [200, 201],
+      );
+      await call(
+        "admin",
+        "POST",
+        `/matches/${second.id}/forfeit`,
+        { both: true, reason: "Absents" },
+        [200, 201, 409],
+      );
+      const other = second.slots[0].participantId as string;
+      await call(
+        "admin",
+        "GET",
+        `${T3}/disqualification-preview?teamId=${other}&scope=tournament`,
+        undefined,
+        [200, 400, 404],
+      );
+      await call(
+        "admin",
+        "POST",
+        `${T3}/disqualify`,
+        { teamId: other, scope: "tournament", policy: "keep", reason: "Triche" },
+        [200, 201, 400, 404, 409],
+      );
+      await call(
+        "admin",
+        "POST",
+        `${T3}/reinstate`,
+        { teamId: other, scope: "tournament", reason: "Erreur" },
+        [200, 201, 400, 404, 409],
+      );
+    }));
+
+  it("équipes : création, invitations, rôles, capitaine, dissolution", () =>
+    soft(async () => {
+      const t4 = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({
+          name: `${run} Equipes`,
+          participantMode: "team",
+          teamSize: { min: 2, max: 2 },
+          maxSubs: 1,
+          capacity: 4,
+        }),
+        201,
+      );
+      const T4 = `/tournaments/${t4.json.id}`;
+      await call("admin", "PUT", `${T4}/registration-settings`, { mode: "open", capacity: 4 }, 200);
+      const created = await call("ana", "POST", `${T4}/teams`, { name: "Les Lynx" }, [200, 201]);
+      const teamId = created.json.id ?? created.json.team?.id;
+      await call("ana", "GET", `${T4}/teams/me`, undefined, 200);
+      await call(null, "GET", `${T4}/teams`, undefined, 200);
+      await call("ana", "GET", `/teams/${teamId}`, undefined, 200);
+      await call("ana", "PATCH", `/teams/${teamId}`, { name: "Les Lynx Bleus" }, 200);
+      const inv = await call(
+        "ana",
+        "POST",
+        `/teams/${teamId}/invitations`,
+        { role: "starter", maxUses: 1, expiresInHours: 24 },
+        [200, 201],
+      );
+      const token = inv.json.token ?? inv.json.invitation?.token;
+      await call("ana", "GET", `/teams/${teamId}/invitations`, undefined, 200);
+      await call("ben", "POST", "/invitations/preview", { token }, [200, 201]);
+      await call("ben", "POST", "/invitations/accept", { token }, [200, 201]);
+      const inv2 = await call(
+        "ana",
+        "POST",
+        `/teams/${teamId}/invitations`,
+        { role: "substitute", maxUses: 1 },
+        [200, 201],
+      );
+      await call(
+        "cam",
+        "POST",
+        "/invitations/accept",
+        { token: inv2.json.token ?? inv2.json.invitation?.token },
+        [200, 201],
+      );
+      await call(
+        "ana",
+        "PATCH",
+        `/teams/${teamId}/members/${ids.cam}`,
+        { role: "substitute" },
+        [200, 409],
+      );
+      await call(
+        "ana",
+        "POST",
+        `/teams/${teamId}/members/swap`,
+        { starterUserId: ids.ben, subUserId: ids.cam },
+        [200, 400, 409],
+      );
+      await call(
+        "ana",
+        "POST",
+        `/teams/${teamId}/captain`,
+        { userId: ids.ben },
+        [200, 201, 400, 409],
+      );
+      await call("ben", "DELETE", `/teams/${teamId}/members/me`, undefined, [200, 204, 409]);
+      await call(
+        "ben",
+        "DELETE",
+        `/teams/${teamId}/members/${ids.cam}`,
+        undefined,
+        [200, 204, 403, 409],
+      );
+      const invs = await call("ana", "GET", `/teams/${teamId}/invitations`, undefined, [200, 403]);
+      const invId = (invs.json.invitations ?? invs.json)?.[0]?.id;
+      if (invId)
+        await call(
+          "ben",
+          "DELETE",
+          `/teams/${teamId}/invitations/${invId}`,
+          undefined,
+          [200, 204, 403],
+        );
+      await call("ana", "DELETE", `/teams/${teamId}`, undefined, [200, 204, 403, 409]);
+      await call("admin", "DELETE", `/teams/${teamId}`, undefined, [200, 204, 404, 409]);
+    }));
+
+  it("classements, groupes, badges, notifications, audit, lecture publique, administration", () =>
+    soft(async () => {
+      const T = `/tournaments/${ids.t}`;
+      const g = await call("fan", "POST", "/groups", { name: "LAN du jeudi" }, [200, 201]);
+      await call("ana", "POST", "/groups/join", { code: g.json.inviteCode }, [200, 201]);
+      await call("ana", "POST", "/groups/join", { code: "CODE-INCONNU" }, [400, 404]);
+      await call("fan", "GET", "/me/groups", undefined, 200);
+      await call("fan", "GET", `/leaderboards?scope=group&id=${g.json.id}`, undefined, 200);
+      await call(null, "GET", "/leaderboards?scope=global", undefined, 200);
+      await call(null, "GET", `/leaderboards?scope=tournament&id=${ids.t}`, undefined, 200);
+      await call(
+        null,
+        "GET",
+        "/leaderboards?scope=season&id=2027&limit=5&offset=0",
+        undefined,
+        200,
+      );
+      await call(null, "GET", `${T}/predictions/crowd`, undefined, [200, 409]);
+      await call("fan", "GET", `${T}/predictions/friends`, undefined, [200, 409]);
+      await call("fan", "GET", "/predictions/feed", undefined, 200);
+      await call("fan", "GET", "/me/profile", undefined, 200);
+      const badges = await call("fan", "GET", "/me/badges", undefined, 200);
+      const badgeId = (badges.json.badges ?? badges.json)?.[0]?.id;
+      await call("fan", "PUT", "/me/title", { badgeId: badgeId ?? "inconnu" }, [200, 400]);
+      await call("fan", "GET", "/notifications", undefined, 200);
+      await call("fan", "GET", "/notifications?unread=true&limit=5", undefined, 200);
+      await call("fan", "GET", "/notifications/unread-count", undefined, 200);
+      await call("fan", "POST", "/notifications/read", { all: true }, [200, 201]);
+      await call("fan", "POST", "/notifications/read", { ids: ["inconnue"] }, [200, 201]);
+      const dev = await call(
+        "fan",
+        "POST",
+        "/devices",
+        { token: "jeton-appareil-de-test-0001", platform: "android" },
+        [200, 201],
+      );
+      if (dev.json?.id)
+        await call("fan", "DELETE", `/devices/${dev.json.id}`, undefined, [200, 204]);
+      await call("admin", "GET", "/audit", undefined, 200);
+      await call("admin", "GET", "/audit?limit=5", undefined, 200);
+
+      await call(null, "GET", "/tournaments", undefined, 200);
+      await call(null, "GET", "/tournaments?status=all", undefined, 200);
+      await call(null, "GET", `/tournaments/${ids.t}`, undefined, 200);
+      await call(null, "GET", `/tournaments/${ids.t}/bracket`, undefined, 200);
+      await call("admin", "GET", "/health", undefined, [200, 404]);
+      await call(null, "GET", "/health", undefined, 200);
+      await call("admin", "GET", `/tournaments/${ids.t}`, undefined, 200);
+      await call(
+        "admin",
+        "POST",
+        `/tournaments/${ids.t}/duplicate`,
+        {
+          name: `${run} Copie`,
+          startsAt: "2027-03-01T09:00:00+01:00",
+          endsAt: "2027-03-01T19:00:00+01:00",
+        },
+        [200, 201],
+      );
+      const tpl = await call(
+        "admin",
+        "POST",
+        `/tournaments/${ids.t}/template`,
+        { name: `${run} Modèle` },
+        [200, 201],
+      );
+      await call("admin", "GET", "/tournament-templates", undefined, 200);
+      if (tpl.json?.id) {
+        await call("admin", "GET", `/tournament-templates/${tpl.json.id}`, undefined, 200);
+        await call(
+          "admin",
+          "POST",
+          `/tournament-templates/${tpl.json.id}/tournaments`,
+          {
+            name: `${run} Édition`,
+            startsAt: "2027-04-01T09:00:00+01:00",
+            endsAt: "2027-04-01T19:00:00+01:00",
+          },
+          [200, 201],
+        );
+        await call(
+          "admin",
+          "DELETE",
+          `/tournament-templates/${tpl.json.id}`,
+          undefined,
+          [200, 204],
+        );
+      }
+      await call("admin", "GET", `${T}/sync`, undefined, [200, 404, 409]);
+
+      const q = await call(
+        "admin",
+        "POST",
+        `/admin/tournaments/${ids.t}/pickem`,
+        {
+          template: "ranking",
+          title: "Qui gagne ?",
+          stageId: null,
+          subject: "winner",
+          points: 40,
+          closesAt: "2027-01-23T08:00:00+01:00",
+          publish: true,
+        },
+        [200, 201],
+      );
+      await call("admin", "GET", `/admin/tournaments/${ids.t}/pickem`, undefined, 200);
+      await call(null, "GET", "/pickem/feed", undefined, 200);
+      void q;
+    }));
+});

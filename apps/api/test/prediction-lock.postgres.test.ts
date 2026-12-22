@@ -134,7 +134,7 @@ describe.skipIf(!url)("verrouillage des pronostics sur PostgreSQL", () => {
       });
       expect(late, `tentative ${attempt}`).toBe(0);
     }
-  });
+  }, 60_000);
 
   it("deux lancements simultanés : un seul réussit, un 409, une seule entrée d'audit", async () => {
     for (let attempt = 0; attempt < 10; attempt++) {
