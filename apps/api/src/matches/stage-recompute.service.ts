@@ -312,7 +312,7 @@ export class StageRecomputeService {
             slots: m.slots.map((s) => ({ participantId: s.participantId, score: s.score })),
             winnerId:
               (m.status === "done" || m.status === "forfeit") && leaders.length === 1
-                ? (leaders[0]?.participantId ?? null)
+                ? leaders[0]!.participantId
                 : null,
             updatedAt: (this.clock?.now() ?? new Date()).toISOString(),
           };

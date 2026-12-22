@@ -1976,8 +1976,22 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         ownerId: ids.fan!,
       },
     });
-    await prisma.friendGroupMember.create({ data: { groupId: lonely.id, userId: ids.fan! } });
-    expect((await app.get(GroupsRepository).memberPoints(lonely.id)).length).toBe(1);
+    const nobody = await prisma.user.create({
+      data: {
+        email: `${run}-nobody@example.test`,
+        displayName: "Sans points",
+        passwordHash: "x",
+        role: "SPECTATOR",
+      },
+    });
+    await prisma.friendGroupMember.createMany({
+      data: [
+        { groupId: lonely.id, userId: ids.fan! },
+        { groupId: lonely.id, userId: nobody.id },
+      ],
+    });
+    const memberPoints = await app.get(GroupsRepository).memberPoints(lonely.id);
+    expect(memberPoints.find((m) => m.userId === nobody.id)?.points).toBe(0);
     const { PrismaDisputesScope } = await import("../src/disputes/disputes.store");
     const scope = new PrismaDisputesScope(prisma as never);
     expect(await scope.teamOfUser(ids.ana!, [])).toBeNull();
