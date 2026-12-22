@@ -2,6 +2,7 @@
  * Application complète sur PostgreSQL et Redis réels, pilotée en HTTP : exerce tous les dépôts
  * Prisma et les services derrière les routes. Sauté sans TEST_DATABASE_URL.
  */
+import { appendFileSync } from "node:fs";
 import type { NestFastifyApplication } from "@nestjs/platform-fastify";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { Test } from "@nestjs/testing";
@@ -38,6 +39,12 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       cookies: who && cookies[who] ? { sid: cookies[who] } : {},
       remoteAddress: `10.${(ip >> 16) & 255}.${(ip >> 8) & 255}.${ip++ & 255}`,
     });
+    if (process.env.TRACE_CALLS) {
+      appendFileSync(
+        process.env.TRACE_CALLS,
+        `${method} ${path} → ${res.statusCode} ${res.body.slice(0, 200)}\n`,
+      );
+    }
     if (expected !== undefined) {
       const ok = [expected].flat();
       if (!ok.includes(res.statusCode)) {
@@ -601,23 +608,205 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       await call(
         "admin",
         "GET",
-        `${T3}/disqualification-preview?teamId=${other}&scope=tournament`,
+        `${T3}/teams/${other}/disqualification-preview?scope=tournament`,
         undefined,
         [200, 400, 404],
       );
       await call(
         "admin",
         "POST",
-        `${T3}/disqualify`,
-        { teamId: other, scope: "tournament", policy: "keep", reason: "Triche" },
+        `${T3}/teams/${other}/disqualify`,
+        { scope: "tournament", policy: "keep", reason: "Triche", confirmInvalidation: true },
         [200, 201, 400, 404, 409],
       );
       await call(
         "admin",
         "POST",
-        `${T3}/reinstate`,
-        { teamId: other, scope: "tournament", reason: "Erreur" },
+        `${T3}/teams/${other}/reinstate`,
+        { scope: "tournament", reason: "Erreur", confirmInvalidation: true },
         [200, 201, 400, 404, 409],
+      );
+    }));
+
+  it("qualification entre deux phases, seeding, disqualification et réintégration", () =>
+    soft(async () => {
+      const t = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({
+          name: `${run} Qualif`,
+          stages: [
+            { format: "single_elimination", settings: { bestOf: 1, qualifiers: 2 } },
+            { format: "single_elimination", settings: { bestOf: 1 } },
+          ],
+        }),
+        201,
+      );
+      const TQ = `/tournaments/${t.json.id}`;
+      const [a, b] = t.json.stages.map((x: Json) => x.id as string);
+      await call("admin", "PUT", `${TQ}/registration-settings`, { mode: "open", capacity: 8 }, 200);
+      for (const n of ["ana", "ben", "cam", "dia"])
+        await call(n, "POST", `${TQ}/registrations`, {}, [200, 201]);
+      await call("admin", "POST", `/stages/${a}/matches/generate`, {}, 201);
+
+      // Règles de qualification : refus (source = la phase elle-même, règle inconnue), puis valide
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/qualification`,
+        { sourceStageId: b, rule: { kind: "top_overall", count: 2 } },
+        [400, 409],
+      );
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/qualification`,
+        { sourceStageId: "inconnue", rule: { kind: "top_overall", count: 2 } },
+        [400, 404, 409],
+      );
+      const rule = await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/qualification`,
+        {
+          sourceStageId: a,
+          rule: { kind: "top_overall", count: 2 },
+          placement: { kind: "seeded" },
+        },
+        [200, 409],
+      );
+      await call("admin", "GET", `/stages/${b}/qualification-preview`, undefined, [200, 409]);
+      // Source non terminée : génération refusée
+      await call("admin", "POST", `/stages/${b}/generate`, {}, [200, 201, 409]);
+
+      // Jeu complet de la phase source
+      const first: Json[] = (await call("admin", "GET", `/stages/${a}/matches`, undefined, 200))
+        .json.matches;
+      for (const m of first.filter((x) => x.round === 1)) {
+        await call("admin", "POST", `/matches/${m.id}/start`, undefined, [200, 201]);
+        await call("admin", "POST", `/matches/${m.id}/result`, { games: games(1, 0) }, [200, 201]);
+      }
+      const after: Json[] = (await call("admin", "GET", `/stages/${a}/matches`, undefined, 200))
+        .json.matches;
+      const fin = after.find((x) => x.round === 2);
+      if (fin?.slots.every((s: Json) => s.participantId)) {
+        await call("admin", "POST", `/matches/${fin.id}/start`, undefined, [200, 201]);
+        await call(
+          "admin",
+          "POST",
+          `/matches/${fin.id}/result`,
+          { games: games(1, 0) },
+          [200, 201],
+        );
+      }
+      const preview = await call(
+        "admin",
+        "GET",
+        `/stages/${b}/qualification-preview`,
+        undefined,
+        [200, 409],
+      );
+      const order: string[] = (preview.json.qualifiers ?? []).map((q: Json) => q.teamId);
+      await call("admin", "PUT", `/stages/${b}/seeding`, { mode: "AUTO" }, [200, 409]);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/seeding`,
+        { mode: "MANUAL", order: [...order].reverse() },
+        [200, 400, 409],
+      );
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/seeding`,
+        { mode: "MANUAL", order: ["x"] },
+        [400, 409],
+      );
+      await call("admin", "POST", `/stages/${b}/generate`, {}, [200, 201, 409]);
+      await call(
+        "admin",
+        "POST",
+        `/stages/${b}/generate`,
+        { confirmInvalidation: true },
+        [200, 201, 409],
+      );
+      await call("admin", "PUT", `/stages/${b}/seeding`, { mode: "AUTO" }, [200, 409]);
+      void rule;
+
+      // Disqualification : aperçu, politique « keep » puis « void », réintégration
+      const teams: Json[] = (await call(null, "GET", `${TQ}/teams`, undefined, 200)).json.teams;
+      const victim = teams[0]!.id as string;
+      const base = `${TQ}/teams/${victim}`;
+      await call(
+        "admin",
+        "GET",
+        `${base}/disqualification-preview?scope=tournament`,
+        undefined,
+        200,
+      );
+      await call(
+        "admin",
+        "GET",
+        `${base}/disqualification-preview?scope=stage&stageId=${a}&policy=void`,
+        undefined,
+        400,
+      );
+      await call("admin", "GET", `${base}/disqualification-preview?scope=stage`, undefined, 400);
+      await call(
+        "admin",
+        "POST",
+        `${base}/disqualify`,
+        { scope: "stage", stageId: a, policy: "keep", reason: "Triche" },
+        [200, 201, 409],
+      );
+      await call(
+        "admin",
+        "POST",
+        `${base}/disqualify`,
+        { scope: "tournament", policy: "void", reason: "Triche", confirmInvalidation: true },
+        400,
+      );
+      await call("admin", "POST", `${base}/reinstate`, { scope: "tournament" }, 409);
+      await call(
+        "admin",
+        "POST",
+        `${base}/disqualify`,
+        {
+          scope: "tournament",
+          policy: "keep",
+          reason: "Forfait général",
+          confirmInvalidation: true,
+        },
+        [200, 201, 409],
+      );
+      await call(
+        "admin",
+        "GET",
+        `${base}/disqualification-preview?scope=tournament`,
+        undefined,
+        200,
+      );
+      await call(
+        "admin",
+        "POST",
+        `${base}/reinstate`,
+        { scope: "tournament", confirmInvalidation: true },
+        [200, 201, 409],
+      );
+      await call(
+        "admin",
+        "POST",
+        `${base}/reinstate`,
+        { scope: "stage", stageId: a, reason: "Erreur", confirmInvalidation: true },
+        [200, 201, 409],
+      );
+      await call(
+        "ana",
+        "POST",
+        `${base}/disqualify`,
+        { scope: "tournament", policy: "keep", reason: "x" },
+        403,
       );
     }));
 
@@ -680,7 +869,7 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         "ana",
         "POST",
         `/teams/${teamId}/members/swap`,
-        { starterUserId: ids.ben, subUserId: ids.cam },
+        { starterUserId: ids.ben, substituteUserId: ids.cam },
         [200, 400, 409],
       );
       await call(
