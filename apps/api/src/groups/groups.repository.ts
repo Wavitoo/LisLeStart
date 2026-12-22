@@ -173,7 +173,7 @@ export class PrismaGroupsRepository extends GroupsRepository {
     return users.map((u) => ({
       userId: u.id,
       displayName: u.displayName,
-      points: total.get(u.id) ?? 0,
+      points: total.get(u.id)!,
     }));
   }
 

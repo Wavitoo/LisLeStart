@@ -134,7 +134,7 @@ export function buildPickemSpec(
 
   switch (input.template) {
     case "most_picked": {
-      const choices = ctx.stat?.choices ?? [];
+      const choices = ctx.stat!.choices;
       if (choices.length < 2) throw new PickemError("Il faut au moins deux choix pour ce sujet.");
       return { spec: base, options: choices.map((c) => ({ id: c, label: c })) };
     }
@@ -305,5 +305,5 @@ export function answerDistribution(
   answers: readonly string[],
 ): { optionId: string; percent: number }[] {
   const percents = sharePercents(optionIds.map((id) => answers.filter((a) => a === id).length));
-  return optionIds.map((optionId, i) => ({ optionId, percent: percents[i] ?? 0 }));
+  return optionIds.map((optionId, i) => ({ optionId, percent: percents[i]! }));
 }

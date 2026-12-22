@@ -52,7 +52,7 @@ function winnerOf(match: StoredMatch): string | null {
   if (match.status !== "done" && match.status !== "forfeit") return null;
   const top = Math.max(-1, ...match.slots.map((s) => s.score ?? -1));
   const leaders = match.slots.filter((s) => s.score !== null && s.score === top);
-  return leaders.length === 1 ? (leaders[0]?.participantId ?? null) : null;
+  return leaders.length === 1 ? leaders[0]!.participantId : null;
 }
 
 /** Lecture publique des tournois : liste, page d'un tournoi et arbre, sans session. */
@@ -214,12 +214,10 @@ function sidesOf(
       return sides;
     }
     const built = rebuild("double_elimination", matches, record);
-    if (built.format === "double_elimination") {
-      const ids = new Map(matches.map((m) => [`${m.round}:${m.number}`, m.id]));
-      for (const m of built.bracket.matches) {
-        const id = ids.get(`${m.round}:${m.number}`);
-        if (id) sides.set(id, m.bracket);
-      }
+    const ids = new Map(matches.map((m) => [`${m.round}:${m.number}`, m.id]));
+    const bracket = (built as Extract<typeof built, { format: "double_elimination" }>).bracket;
+    for (const m of bracket.matches) {
+      sides.set(ids.get(`${m.round}:${m.number}`)!, m.bracket);
     }
   } catch {
     // Arbre incohérent : les tours restent affichés, sans côté

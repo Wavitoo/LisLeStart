@@ -8,5 +8,7 @@ export default defineConfig({
     include: ["src/**/*.test.ts", "test/**/*.test.ts"],
     // Les tests PostgreSQL partagent une base (flux de pronostics global) : fichiers en série
     fileParallelism: false,
+    // Les scénarios PostgreSQL de bout en bout dépassent 5 s sous instrumentation de couverture
+    testTimeout: 30_000,
   },
 });

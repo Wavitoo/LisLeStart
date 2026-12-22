@@ -1935,6 +1935,40 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
     expect((await access.tournament(ids.t!))?.isPublic).toBeDefined();
     expect(await access.tournamentOfMatch("inconnu")).toBeNull();
     expect(await access.tournamentOfMatch(ids.m1!)).not.toBeNull();
+    const { BadgesRepository } = await import("../src/badges/badges.repository");
+    const { GroupsRepository } = await import("../src/groups/groups.repository");
+    const badgesRepo = app.get(BadgesRepository);
+    const some = await prisma.user.findUniqueOrThrow({ where: { id: ids.ana! } });
+    expect(await badgesRepo.titleOf("inconnu")).toBeNull();
+    await badgesRepo.setTitle(some.id, null);
+    expect(await badgesRepo.titleOf(some.id)).toBeNull();
+    const pickMatch = await prisma.match.findUniqueOrThrow({ where: { id: ids.m1! } });
+    await prisma.prediction.upsert({
+      where: { userId_matchId: { userId: some.id, matchId: pickMatch.id } },
+      create: { userId: some.id, matchId: pickMatch.id, winner: "t", points: 5 },
+      update: { points: 5 },
+    });
+    const stageOfMatch = await prisma.stage.findFirstOrThrow({ where: { id: pickMatch.stageId } });
+    const resolvedQuestion = await prisma.pickemQuestion.create({
+      data: {
+        tournamentId: stageOfMatch.tournamentId,
+        template: "RANKING",
+        config: {},
+        points: 3,
+        status: "RESOLVED",
+        closesAt: new Date("2020-01-01T00:00:00Z"),
+      },
+    });
+    await prisma.pickemAnswer.create({
+      data: { questionId: resolvedQuestion.id, userId: some.id, value: {}, points: 3 },
+    });
+    await badgesRepo.history(some.id, new Date());
+    await prisma.match.update({
+      where: { id: pickMatch.id },
+      data: { startedAt: null, scheduledAt: null },
+    });
+    await badgesRepo.history(some.id, new Date());
+    expect(await app.get(GroupsRepository).publicTournamentName("inconnu")).toBeNull();
     const { PrismaDisputesScope } = await import("../src/disputes/disputes.store");
     const scope = new PrismaDisputesScope(prisma as never);
     expect(await scope.teamOfUser(ids.ana!, [])).toBeNull();
@@ -2115,6 +2149,9 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       );
       await call("admin", "GET", `/admin/tournaments/${ids.t}/pickem`, undefined, 200);
       await call(null, "GET", "/pickem/feed", undefined, 200);
+      await call(null, "GET", "/tournaments?status=bogus", undefined, 400);
+      for (const status of ["live", "upcoming", "finished", "all"])
+        await call(null, "GET", `/tournaments?status=${status}`, undefined, 200);
       const qid =
         q.json?.id ??
         (await call("fan", "GET", "/pickem/feed", undefined, 200)).json.questions?.[0]?.id;

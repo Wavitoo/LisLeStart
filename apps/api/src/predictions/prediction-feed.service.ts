@@ -120,7 +120,7 @@ export class PredictionFeedService {
           : null,
         distribution: lock.open
           ? null
-          : slots.map((s, i) => ({ participantId: s.participantId!, percent: percents[i] ?? 0 })),
+          : slots.map((s, i) => ({ participantId: s.participantId!, percent: percents[i]! })),
         predictionCount: perSlot.reduce((a, b) => a + b, 0),
       };
     });

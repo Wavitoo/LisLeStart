@@ -54,7 +54,7 @@ export function localDay(date: Date, timezone: string): string {
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(date);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+  const get = (type: string) => parts.find((p) => p.type === type)!.value;
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 

@@ -389,3 +389,70 @@ describe("resolvePickem : cas limites", () => {
     });
   });
 });
+
+describe("cas limites de la construction et de la résolution", () => {
+  const base = { template: "ranking" as const, subject: "winner", stageId: null };
+
+  it("classement : un seul participant refusé, sinon options triées par nom", () => {
+    expect(() => buildPickemSpec(base, ctx({ teams: [{ id: "A", name: "Seule" }] }))).toThrow(
+      "Pas assez de participants.",
+    );
+    const built = buildPickemSpec(base, ctx());
+    expect(built.options.map((o) => o.id)).toEqual(["A", "B", "C", "D"]);
+  });
+
+  it("oui/non : options Oui et Non ; phase sans élimination ou absente refusée", () => {
+    const yesNo = { template: "yes_no" as const, subject: "top_seed_wins", stageId: null };
+    expect(buildPickemSpec(yesNo, ctx()).options.map((o) => o.id)).toEqual(["yes", "no"]);
+    expect(() => buildPickemSpec(yesNo, ctx({ stages: [] }))).toThrow(PickemError);
+    expect(() => buildPickemSpec({ ...yesNo, stageId: "inconnue" }, ctx())).toThrow(PickemError);
+  });
+
+  it("le plus choisi : sans statistique, moins de deux choix", () => {
+    expect(() =>
+      buildPickemSpec(
+        { template: "most_picked", subject: "map", stageId: null },
+        ctx({ stat: null }),
+      ),
+    ).toThrow(PickemError);
+  });
+
+  it("résolution oui/non : tête de série inconnue annulée, sans phase aucune finale", () => {
+    const spec = {
+      template: "yes_no" as const,
+      subject: "top_seed_wins",
+      stageId: null,
+      statKind: null,
+      bucketWidth: null,
+    };
+    const noSeed = bracket().map((m) =>
+      m.round === 2 ? { ...m, slots: m.slots.map((s) => ({ ...s, seed: null })) } : m,
+    );
+    expect(resolvePickem(spec, ctx({ matches: noSeed })).status).toBe("cancelled");
+    expect(resolvePickem(spec, ctx({ stages: [], matches: [] })).status).toBe("pending");
+    const lost = bracket().map((m) =>
+      m.round === 2 ? { ...m, slots: m.slots.map((s) => ({ ...s, score: null })) } : m,
+    );
+    expect(resolvePickem({ ...spec, subject: "final_sweep" }, ctx({ matches: lost })).status).toBe(
+      "cancelled",
+    );
+    // Phase sans match joué, ou aucune phase déclarée alors que des matchs existent
+    const twoStages = ctx({
+      stages: [
+        { id: "s1", order: 1, format: "single_elimination" },
+        { id: "s2", order: 2, format: "single_elimination" },
+      ],
+    });
+    expect(resolvePickem(spec, twoStages).status).toBe("cancelled");
+    expect(resolvePickem(spec, ctx({ stages: [] })).status).toBe("cancelled");
+    const upset = bracket().map((m) => (m.round === 2 ? { ...m, winnerId: "C" } : m));
+    expect(resolvePickem(spec, ctx({ matches: upset })).status).toBe("resolved");
+  });
+
+  it("répartition : option sans réponse", () => {
+    expect(answerDistribution(["a", "b"], [])).toEqual([
+      { optionId: "a", percent: 0 },
+      { optionId: "b", percent: 0 },
+    ]);
+  });
+});
