@@ -1055,6 +1055,30 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         409,
       );
       await call("admin", "GET", `/stages/${b}/qualification-preview`, undefined, 200);
+      const rule = {
+        sourceStageId: a,
+        rule: { kind: "top_overall", count: 2 },
+        placement: { kind: "seeded" },
+      };
+      await call("admin", "PUT", "/stages/inconnu/qualification", rule, 404);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/qualification`,
+        { ...rule, sourceStageId: "inconnu" },
+        [400, 404, 409],
+      );
+      await call("admin", "PUT", `/stages/${a}/qualification`, rule, [400, 409]);
+      await call("admin", "PUT", "/stages/inconnu/seeding", { mode: "AUTO" }, 404);
+      await call("admin", "GET", "/stages/inconnu/qualification-preview", undefined, 404);
+      await call("admin", "POST", "/stages/inconnu/generate", {}, 404);
+      await call(
+        "admin",
+        "PUT",
+        `/stages/${b}/seeding`,
+        { mode: "MANUAL", order: ["a", "a"] },
+        [400, 409],
+      );
       await call("admin", "POST", `/stages/${b}/generate`, {}, 409);
       await call("admin", "POST", `/stages/${a}/matches/generate`, {}, 201);
       await call("admin", "GET", `/stages/${b}/qualification-preview`, undefined, 200);
@@ -1149,6 +1173,45 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       await call("ana", "POST", `${TC}/check-in`, undefined, [200, 201, 409]);
       await call("ana", "DELETE", `${TC}/check-in`, undefined, [200, 204, 409]);
       await call("ana", "PUT", `${TC}/check-in-settings`, null, 403);
+      // Après la génération : réglages et pointage figés
+      await call(
+        "admin",
+        "POST",
+        `${TC}/teams/${row?.teamId ?? "x"}/check-in`,
+        undefined,
+        [200, 201, 409],
+      );
+      await call(
+        "admin",
+        "PUT",
+        `${TC}/check-in-settings`,
+        { opensAt: at(-10), closesAt: at(30) },
+        [200, 409],
+      );
+    }));
+
+  it("check-in : tournoi sans pointage, tournoi inconnu", () =>
+    soft(async () => {
+      const t = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({ name: `${run} Sans pointage` }),
+        201,
+      );
+      const TN = `/tournaments/${t.json.id}`;
+      await call("admin", "PUT", `${TN}/check-in-settings`, null, 200);
+      await call("admin", "POST", `${TN}/teams/x/check-in`, undefined, [409, 404]);
+      await call("admin", "POST", `${TN}/check-in/process`, undefined, [200, 409]);
+      await call("admin", "GET", `${TN}/check-in/report`, undefined, [200, 409]);
+      await call("ana", "POST", `${TN}/check-in`, undefined, [403, 404, 409]);
+      for (const path of ["check-in", "check-in/me", "check-in/report"])
+        await call("admin", "GET", `/tournaments/inconnu/${path}`, undefined, 404);
+      await call("admin", "POST", "/tournaments/inconnu/check-in/process", undefined, 404);
+      await call("admin", "POST", "/tournaments/inconnu/teams/x/check-in", undefined, 404);
+      await call("admin", "PUT", "/tournaments/inconnu/check-in-settings", null, 404);
+      await call("ana", "POST", "/tournaments/inconnu/check-in", undefined, 404);
+      await call("ana", "DELETE", "/tournaments/inconnu/check-in", undefined, 404);
     }));
 
   it("équipes : création, invitations, rôles, capitaine, dissolution", () =>

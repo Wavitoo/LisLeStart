@@ -407,6 +407,20 @@ describe.skipIf(!url)("synchronisation start.gg sur PostgreSQL", () => {
           }
         return n;
       },
+      "meilleur-des changé": (n) => {
+        for (const x of n) x.totalGames = 5;
+        return n;
+      },
+      "sets en cours sans début": (n) => {
+        for (const x of n.filter((y) => y.state !== 3))
+          Object.assign(x, { state: 2, startedAt: null, startAt: null });
+        return n;
+      },
+      "sets appelés": (n) => {
+        for (const x of n.filter((y) => y.state !== 3))
+          Object.assign(x, { state: 6, startedAt: null });
+        return n;
+      },
       forfait: (n) => {
         Object.assign(byId(n, 2003), { state: 3, displayScore: "DQ" });
         return n;
@@ -487,6 +501,33 @@ describe.skipIf(!url)("synchronisation start.gg sur PostgreSQL", () => {
       const status = (await call("GET", `/tournaments/${id}/sync`)).json;
       expect(status).toBeTruthy();
       await prisma.prediction.deleteMany({ where: { userId: fan.id } });
+      await clean(id);
+    });
+
+    it("set retiré puis de retour, phase au format changé", async () => {
+      await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
+      const id = await importFresh();
+      mutate((n) => n.filter((x) => x.id !== 2001));
+      clock.advance(16 * 60_000);
+      await scheduler.tick();
+      mutate();
+      clock.advance(16 * 60_000);
+      await scheduler.tick();
+      transport.transforms = {
+        EventPhases: (b) => {
+          const body = b as Json;
+          for (const phase of body.data.event.phases) phase.bracketType = "SINGLE_ELIMINATION";
+          return body;
+        },
+        EventSets: (b) => {
+          const body = b as Json;
+          pendingFinal(body.data.event.sets.nodes);
+          return body;
+        },
+      };
+      clock.advance(16 * 60_000);
+      await scheduler.tick();
+      expect((await call("GET", `/tournaments/${id}/sync`)).status).toBe(200);
       await clean(id);
     });
 
