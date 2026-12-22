@@ -600,13 +600,20 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         );
         await call("fan", "GET", `/disputes/${dispute.id}`, undefined, [403, 404]);
         await call("admin", "GET", `/disputes/inconnu`, undefined, 404);
-        await call(
-          "admin",
-          "POST",
-          `/disputes/${dispute.id}/resolve`,
+        const resolve = (body: object, status: number | number[]) =>
+          call("admin", "POST", `/disputes/${dispute.id}/resolve`, body, status);
+        await resolve(
+          { decision: "ACCEPT_DECLARATION", teamId: "inconnue", note: "x" },
+          [400, 409],
+        );
+        await resolve({ decision: "FORFEIT", forfeitingTeamId: "inconnue", note: "x" }, [400, 409]);
+        await resolve({ decision: "ACCEPT_DECLARATION", note: "x" }, 400);
+        await resolve(
           { decision: "SET_RESULT", games: games(2, 1), note: "Vu au replay." },
           [200, 201],
         );
+        await resolve({ decision: "SET_RESULT", games: games(2, 1), note: "Encore." }, [200, 409]);
+        await resolve({ decision: "REPLAY", note: "Encore." }, [409, 404]);
       } else mismatches.push("aucun litige créé");
 
       // Finale : saisie admin puis correction
@@ -1685,6 +1692,45 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         { name: "Trop tard" },
         [400, 409],
       );
+    }));
+
+  it("équipes : inscription refusée, déjà inscrit, réponses figées", () =>
+    soft(async () => {
+      const t = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({
+          name: `${run} Equipes 3`,
+          participantMode: "team",
+          teamSize: { min: 2, max: 2 },
+          maxSubs: 1,
+          capacity: 6,
+        }),
+        201,
+      );
+      const TT = `/tournaments/${t.json.id}`;
+      await call("admin", "PUT", `${TT}/registration-settings`, { mode: "open", capacity: 6 }, 200);
+      const created = await call("ana", "POST", `${TT}/teams`, { name: "Les Cerfs" }, 201);
+      const team = created.json.team.id as string;
+      // Inscription refusée par l'administrateur : plus de nouvelle équipe ni de réponses
+      const regs = await call("admin", "GET", `${TT}/registrations`, undefined, 200);
+      const listed = regs.json.registrations ?? regs.json.items ?? regs.json.rows ?? regs.json;
+      const rows = (Array.isArray(listed) ? listed : []) as Json[];
+      const mine = rows.find((r) => r.userId === ids.ana || r.teamId === team);
+      if (mine) {
+        await call("admin", "POST", `${TT}/registrations/${mine.id}/reject`, {}, [200, 409]);
+        await call("ana", "PATCH", `/teams/${team}`, { answers: {} }, [200, 400, 404, 409]);
+      }
+      await call("ben", "POST", `${TT}/registrations`, {}, [200, 201, 400, 409]);
+      await call("ben", "POST", `${TT}/teams`, { name: "Les Biches" }, [201, 409]);
+      await call("ben", "POST", `${TT}/teams`, { name: "Les Faons" }, 409);
+      await call("ben", "DELETE", `${TT}/registrations/me`, undefined, [200, 204, 404, 409]);
+      await call("ben", "PATCH", `/teams/${team}`, { answers: {} }, [403, 404]);
+      // Fenêtre d'inscription fermée : les réponses ne bougent plus
+      await call("admin", "PUT", `${TT}/registration-settings`, { mode: "closed" }, [200, 400]);
+      await call("ana", "PATCH", `/teams/${team}`, { answers: {} }, [200, 400, 404, 409]);
+      await call("cam", "POST", `${TT}/teams`, { name: "Les Daims" }, [201, 409]);
     }));
 
   it("équipes en tournoi lancé : composition figée, équipe occupée, équipe terminée", () =>
