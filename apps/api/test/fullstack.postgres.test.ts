@@ -145,6 +145,23 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       },
       201,
     );
+    // Conflits : nom de jeu pris, clé de statistique prise, jeu inconnu
+    await call("admin", "POST", "/games", { name: `${run} Jeu` }, 409);
+    await call(
+      "admin",
+      "POST",
+      `/games/${ids.game}/statistics`,
+      { key: "carte", label: "Autre", kind: "NUMBER" },
+      409,
+    );
+    await call(
+      "admin",
+      "POST",
+      "/games/inconnu/statistics",
+      { key: "kills", label: "Kills", kind: "NUMBER" },
+      404,
+    );
+    await call("admin", "GET", "/games/inconnu", undefined, 404);
     await call("admin", "GET", "/games", undefined, 200);
     await call("admin", "GET", `/games/${ids.game}`, undefined, 200);
 
@@ -299,6 +316,11 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       await call("admin", "POST", `${T}/stations`, { name: "Poste 1", kind: "POSTE" }, 201);
       const st = await call("admin", "GET", `${T}/stations`, undefined, 200);
       ids.station = (st.json.stations ?? st.json)[0]?.id;
+      await call("admin", "POST", `${T}/stations`, { name: "poste 1", kind: "POSTE" }, 409);
+      await call("admin", "POST", `${T}/stations`, { name: "Poste B", kind: "POSTE" }, 201);
+      await call("admin", "PATCH", `${T}/stations/${ids.station}`, { name: "POSTE b" }, 409);
+      await call("admin", "PATCH", `${T}/stations/inconnu`, { note: "x" }, 404);
+      await call("admin", "DELETE", `${T}/stations/inconnu`, undefined, 404);
       await call(
         "admin",
         "PATCH",
@@ -1851,6 +1873,27 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         `/tournaments/${ids.t}/template`,
         { name: `${run} Modèle` },
         [200, 201],
+      );
+      await call("admin", "POST", `/tournaments/${ids.t}/template`, { name: `${run} Modèle` }, 409);
+      await call("admin", "POST", `/tournaments/inconnu/template`, { name: `${run} X` }, 404);
+      await call(
+        "admin",
+        "POST",
+        `/tournaments/inconnu/duplicate`,
+        {
+          name: `${run} X`,
+          startsAt: "2027-03-01T09:00:00+01:00",
+          endsAt: "2027-03-01T19:00:00+01:00",
+        },
+        404,
+      );
+      await call("admin", "POST", "/tournaments", baseTournament({ gameId: "inconnu" }), 404);
+      await call(
+        "admin",
+        "POST",
+        "/tournament-templates",
+        { name: `${run} Modèle fantôme`, config: { gameId: "inconnu" } },
+        [400, 404],
       );
       await call("admin", "GET", "/tournament-templates", undefined, 200);
       if (tpl.json?.id) {
