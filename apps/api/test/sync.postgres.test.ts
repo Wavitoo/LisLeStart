@@ -341,4 +341,218 @@ describe.skipIf(!url)("synchronisation start.gg sur PostgreSQL", () => {
     expect(status.enabled).toBe(true);
     expect(fan.id).toBeTruthy();
   });
+
+  describe("mutations de la source", () => {
+    type Edit = (nodes: Json[]) => Json[];
+    const byId = (nodes: Json[], id: number) => nodes.find((n) => n.id === id)!;
+    const pendingFinal: Edit = (nodes) => {
+      for (const node of nodes) {
+        if (node.id === 2014) {
+          Object.assign(node, {
+            state: 1,
+            winnerId: null,
+            games: null,
+            startAt: START / 1000 + 3600,
+          });
+          node.slots = node.slots.map((x: Json) => ({ ...x, standing: null }));
+        }
+      }
+      return nodes;
+    };
+    const setCases: Record<string, Edit> = {
+      "gagnant inversé": (n) => {
+        const node = byId(n, 2001);
+        node.winnerId = node.slots
+          .map((x: Json) => x.entrant.id)
+          .find((x: number) => x !== node.winnerId);
+        return n;
+      },
+      "résultat retiré (set non joué)": (n) => {
+        Object.assign(byId(n, 2001), { state: 1, winnerId: null, games: null });
+        return n;
+      },
+      "résultat illisible": (n) => {
+        Object.assign(byId(n, 2001), { games: null, winnerId: null });
+        return n;
+      },
+      "set joué retiré": (n) => n.filter((x) => x.id !== 2001),
+      "set en attente retiré": (n) => n.filter((x) => x.id !== 2014),
+      "nouveau set en attente": (n) => [...n, { ...structuredClone(byId(n, 2014)), id: 2999 }],
+      "nouveau set joué": (n) => [...n, { ...structuredClone(byId(n, 2001)), id: 2998 }],
+      "finale jouée": (n) => {
+        const played = byId(n, 2014);
+        played.state = 3;
+        return n;
+      },
+      "horaires décalés": (n) => {
+        for (const x of n) x.startAt = (x.startAt ?? START / 1000) + 5400;
+        return n;
+      },
+      "début supprimé": (n) => {
+        for (const x of n) {
+          x.startAt = null;
+          x.startedAt = null;
+        }
+        return n;
+      },
+      "numéros de tour changés": (n) => {
+        byId(n, 2002).round = byId(n, 2002).round + 10;
+        return n;
+      },
+      "personnages et cartes changés": (n) => {
+        for (const x of n)
+          for (const g of x.games ?? []) {
+            for (const sel of g.selections ?? []) sel.character = { id: 99, name: "Nouveau perso" };
+            if (g.stage) g.stage = { id: 98, name: "Nouvelle carte" };
+          }
+        return n;
+      },
+      forfait: (n) => {
+        Object.assign(byId(n, 2003), { state: 3, displayScore: "DQ" });
+        return n;
+      },
+      "plusieurs sets retirés": (n) => n.filter((x) => x.id % 2 === 0),
+    };
+    const entrantCases: Record<string, (nodes: Json[]) => Json[]> = {
+      "joueur retiré": (n) => n.filter((x) => x.id !== 508),
+      "deux joueurs retirés": (n) => n.filter((x) => x.id !== 508 && x.id !== 507),
+      "joueur renommé et reclassé": (n) =>
+        n.map((x) => (x.id === 501 ? { ...x, name: "Renommé", initialSeedNum: 7 } : x)),
+      "joueur ajouté": (n) => [
+        ...n,
+        { ...structuredClone(n[0]), id: 599, name: "Nouveau", initialSeedNum: 9 },
+      ],
+    };
+
+    const importFresh = async () => {
+      transport.intercept = null;
+      transport.transforms = {
+        EventSets: (b) => {
+          const body = b as Json;
+          pendingFinal(body.data.event.sets.nodes);
+          return body;
+        },
+      };
+      const res = await call("POST", "/connectors/startgg/import", { reference: EVENT_REFERENCE });
+      expect(res.status).toBe(201);
+      const id = res.json.tournamentId as string;
+      importedIds.push(id);
+      await call("PUT", `/tournaments/${id}/sync`, { enabled: true });
+      await scheduler.tick();
+      return id;
+    };
+    const clean = async (id: string) => {
+      await call("PUT", `/tournaments/${id}/sync`, { enabled: false });
+      await prisma.tournament.deleteMany({ where: { id } });
+    };
+    const mutate = (sets?: Edit, entrants?: (n: Json[]) => Json[]) => {
+      transport.transforms = {
+        EventSets: (b) => {
+          const body = b as Json;
+          pendingFinal(body.data.event.sets.nodes);
+          if (sets) body.data.event.sets.nodes = sets(body.data.event.sets.nodes);
+          return body;
+        },
+        ...(entrants
+          ? {
+              EventEntrants: (b: unknown) => {
+                const body = b as Json;
+                body.data.event.entrants.nodes = entrants(body.data.event.entrants.nodes);
+                return body;
+              },
+            }
+          : {}),
+      };
+    };
+
+    it.each(Object.keys(setCases))("passe complète : %s", async (name) => {
+      await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
+      const id = await importFresh();
+      // Un pronostic et un résultat existent déjà : les retraits les conservent
+      const match = await prisma.match.findFirst({
+        where: { stage: { tournamentId: id }, status: "DONE" },
+      });
+      const fan = await prisma.user.upsert({
+        where: { email: `fan-${email}` },
+        update: {},
+        create: { email: `fan-${email}`, displayName: "Fan", passwordHash: "x", role: "SPECTATOR" },
+      });
+      const winner = (match!.slots as Json[])[0].participantId as string;
+      await prisma.prediction.create({ data: { userId: fan.id, matchId: match!.id, winner } });
+      mutate(setCases[name]);
+      clock.advance(16 * 60_000);
+      await scheduler.tick();
+      clock.advance(16 * 60_000);
+      await scheduler.tick();
+      const status = (await call("GET", `/tournaments/${id}/sync`)).json;
+      expect(status).toBeTruthy();
+      await prisma.prediction.deleteMany({ where: { userId: fan.id } });
+      await clean(id);
+    });
+
+    it.each(Object.keys(entrantCases))("passe complète, participants : %s", async (name) => {
+      await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
+      const id = await importFresh();
+      mutate(undefined, entrantCases[name]);
+      clock.advance(16 * 60_000);
+      await scheduler.tick();
+      expect((await call("GET", `/tournaments/${id}/sync`)).status).toBe(200);
+      await clean(id);
+    });
+
+    it("passes légères : set connu, set inconnu, participant inconnu", async () => {
+      await prisma.tournament.deleteMany({ where: { id: { in: importedIds } } });
+      const id = await importFresh();
+      const sets = [
+        ...(readFixture("event-sets-page-1.json") as Json).data.event.sets.nodes,
+        ...(readFixture("event-sets-page-2.json") as Json).data.event.sets.nodes,
+      ] as Json[];
+      const light = (nodes: Json[]) => {
+        transport.intercept = (req) =>
+          req.operationName === "EventSetsUpdatedSince"
+            ? {
+                status: 200,
+                headers: {},
+                latencyMs: 0,
+                body: {
+                  data: {
+                    event: {
+                      id: 10,
+                      sets: {
+                        pageInfo: { total: nodes.length, totalPages: 1, page: 1, perPage: 8 },
+                        nodes,
+                      },
+                    },
+                  },
+                },
+              }
+            : null;
+      };
+      const node = (n: number) => structuredClone(sets.find((x) => x.id === n)!);
+      const unknownEntrant = node(2014);
+      unknownEntrant.slots[0].entrant = { id: 9999, name: "Inconnu" };
+      for (const nodes of [
+        [node(2001)],
+        [{ ...node(2001), winnerId: node(2001).slots[1].entrant.id }],
+        [{ ...node(2001), state: 1, winnerId: null, games: null }],
+        [{ ...node(2014), state: 3, winnerId: null, games: null }],
+        [{ ...node(2001), id: 7777 }],
+        [unknownEntrant],
+        [node(2014)],
+      ]) {
+        light(nodes);
+        transport.transforms = {
+          EventSets: (b) => {
+            pendingFinal((b as Json).data.event.sets.nodes);
+            return b;
+          },
+        };
+        clock.advance(16 * 60_000);
+        await scheduler.tick();
+      }
+      expect((await call("GET", `/tournaments/${id}/sync`)).status).toBe(200);
+      transport.intercept = null;
+      await clean(id);
+    });
+  });
 });
