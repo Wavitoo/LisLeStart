@@ -1460,6 +1460,110 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
       );
     }));
 
+  it("équipes en tournoi lancé : composition figée, équipe occupée, équipe terminée", () =>
+    soft(async () => {
+      const t = await call(
+        "admin",
+        "POST",
+        "/tournaments",
+        baseTournament({
+          name: `${run} Equipes 4`,
+          participantMode: "team",
+          teamSize: { min: 2, max: 2 },
+          maxSubs: 1,
+          capacity: 4,
+          stages: [{ format: "single_elimination", settings: { bestOf: 1 } }],
+        }),
+        201,
+      );
+      const TM = `/tournaments/${t.json.id}`;
+      const stage = t.json.stages[0].id as string;
+      await call("admin", "PUT", `${TM}/registration-settings`, { mode: "open", capacity: 4 }, 200);
+      const squads: [string, string][] = [
+        ["ana", "ben"],
+        ["cam", "dia"],
+      ];
+      const teamIds: string[] = [];
+      for (const [cap, mate] of squads) {
+        const made = await call(cap, "POST", `${TM}/teams`, { name: `Equipe ${cap}` }, 201);
+        const id = made.json.team.id as string;
+        teamIds.push(id);
+        const inv = await call(
+          cap,
+          "POST",
+          `/teams/${id}/invitations`,
+          { role: "starter", maxUses: 1 },
+          201,
+        );
+        await call(mate, "POST", "/invitations/accept", { token: inv.json.token }, 200);
+      }
+      await call("admin", "POST", `/stages/${stage}/matches/generate`, {}, 201);
+      // Composition figée une fois les matchs générés
+      await call(
+        "ana",
+        "POST",
+        `/teams/${teamIds[0]}/invitations`,
+        { role: "substitute", maxUses: 1 },
+        409,
+      );
+      await call("ana", "PATCH", `/teams/${teamIds[0]}`, { name: "Renommée" }, [200, 409]);
+      await call("ben", "DELETE", `/teams/${teamIds[0]}/members/me`, undefined, [409]);
+      await call("ana", "DELETE", `/teams/${teamIds[0]}`, undefined, 409);
+      await call("admin", "DELETE", `/teams/${teamIds[1]}`, undefined, [204, 409]);
+      const matches: Json[] = (
+        await call("admin", "GET", `/stages/${stage}/matches`, undefined, 200)
+      ).json.matches;
+      const final = matches[0]!;
+      await call("admin", "POST", `/matches/${final.id}/start`, undefined, [200, 201]);
+      await call("admin", "DELETE", `/teams/${teamIds[0]}`, undefined, 409);
+      await call(
+        "admin",
+        "POST",
+        `/matches/${final.id}/result`,
+        { games: games(1, 0) },
+        [200, 201],
+      );
+      await call("admin", "DELETE", `/teams/${teamIds[0]}`, undefined, [204, 409]);
+      await call("admin", "GET", `${TM}/teams`, undefined, 200);
+      await call("ana", "GET", `${TM}/teams/me`, undefined, [200, 404]);
+    }));
+
+  it("sondage de toutes les routes avec des identifiants inconnus : jamais de 500", async () => {
+    const { createOpenApiDocument } = await import("../src/app.setup");
+    const doc = createOpenApiDocument(app) as unknown as {
+      paths: Record<string, Record<string, unknown>>;
+    };
+    const skip = /\/auth\/(logout|register|login)|\/devices$/;
+    const failures: string[] = [];
+    let count = 0;
+    for (const [path, methods] of Object.entries(doc.paths)) {
+      if (skip.test(path)) continue;
+      const url = path.replace(/\{[^}]+\}/g, "inconnu");
+      for (const method of Object.keys(methods)) {
+        if (!["get", "post", "put", "patch", "delete"].includes(method)) continue;
+        for (const who of ["admin", "ana", null]) {
+          for (const payload of [undefined, {}]) {
+            if (method === "get" && payload) continue;
+            const res = await app.inject({
+              method: method.toUpperCase() as "GET",
+              url,
+              payload: method === "get" ? undefined : payload,
+              cookies: who && cookies[who] ? { sid: cookies[who]! } : {},
+              remoteAddress: `10.7.${(ip >> 8) & 255}.${ip++ & 255}`,
+            });
+            count++;
+            if (res.statusCode >= 500)
+              failures.push(
+                `${method} ${url} (${who}) → ${res.statusCode} ${res.body.slice(0, 120)}`,
+              );
+          }
+        }
+      }
+    }
+    expect(count).toBeGreaterThan(200);
+    expect(failures).toEqual([]);
+  }, 120_000);
+
   it("classements, groupes, badges, notifications, audit, lecture publique, administration", () =>
     soft(async () => {
       const T = `/tournaments/${ids.t}`;
