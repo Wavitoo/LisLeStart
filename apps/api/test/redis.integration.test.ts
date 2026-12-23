@@ -132,6 +132,13 @@ describe.skipIf(!url)("Redis réel", () => {
     await limiter.acquire("admin"); // budget total épuisé : attend
     expect(waits.length).toBeGreaterThan(0);
 
+    // Quota lu par le script en lecture seule : 3 requêtes au plus dans la fenêtre
+    const usage = await limiter.usage();
+    expect(usage.limit).toBe(3);
+    expect(usage.remaining).toBeGreaterThanOrEqual(0);
+    expect(usage.remaining).toBeLessThan(3);
+    expect(usage.resetsAt).toBeGreaterThan(Date.now());
+
     const down = new RedisBudgetLimiter(
       () => null,
       { total: 3, sync: 1, windowMs: 60_000 },

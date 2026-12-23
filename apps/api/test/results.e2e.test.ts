@@ -677,3 +677,52 @@ describe("OpenAPI", () => {
     expect(doc.components?.schemas?.InvalidationConflictDto).toBeDefined();
   });
 });
+
+describe("saisie et correction : cas refusés", () => {
+  it("match inconnu (404), match en litige (409), exempt (409), recalcul d'une phase inconnue", async () => {
+    expect((await enter("inconnu", 0)).statusCode).toBe(404);
+    expect(
+      (await correct("inconnu", { games: [game(0)], reason: "erreur de saisie" })).statusCode,
+    ).toBe(404);
+    expect((await request("POST", "/stages/inconnue/recompute")).statusCode).toBe(404);
+    const stageId = seedStage(3);
+    const v = await generate(stageId);
+    const bye = v.matches.find((m) => m.slots.some((s) => s.isBye))!;
+    expect((await enter(bye.id, 0)).statusCode).toBe(409);
+    expect(
+      (await correct(bye.id, { games: [game(0)], reason: "erreur de saisie" })).statusCode,
+    ).toBe(409);
+    const playable = v.matches.find((m) => m.round === 1 && m.slots.every((s) => !s.isBye))!;
+    repo.state.matches.find((m) => m.id === playable.id)!.status = "disputed";
+    expect((await enter(playable.id, 0)).json().message).toMatch(/litige/);
+    expect(
+      (await correct(playable.id, { games: [game(0)], reason: "erreur de saisie" })).json().message,
+    ).toMatch(/litige/);
+  });
+
+  it("lecture d'un match de poules : vue sans arbre", async () => {
+    const stageId = seedStage(3, "round_robin");
+    repo.state.matches.push({
+      id: "poule-1",
+      stageId,
+      round: 1,
+      number: 1,
+      bestOf: 1,
+      status: "scheduled",
+      scheduledAt: null,
+      startedAt: null,
+      games: [],
+      slots: ["t1", "t2"].map((p, i) => ({
+        participantId: p,
+        seed: i + 1,
+        isBye: false,
+        from: null,
+        fromResult: null,
+        score: null,
+      })),
+    });
+    const res = await request("GET", "/matches/poule-1");
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().bracket).toBeNull();
+  });
+});

@@ -402,7 +402,7 @@ Le barème est rangé sous la clé `predictionScoring` des réglages de l'étape
 
 Les valeurs par défaut gardent des nombres lisibles (de 10 à 25 points sur un arbre de 8) et font compter une finale deux fois plus qu'un premier tour. Le bonus (5) reste inférieur au vainqueur : trouver le vainqueur compte plus que le score.
 
-La clé `predictionScoring` n'est pas encore acceptée par la validation des réglages de l'API (`tournaments.schemas.ts`) : la configuration par l'API viendra dans une autre issue.
+L'administrateur règle le barème d'une phase par `PUT /stages/:stageId/prediction-scoring` (#175, back-office « Pronostics et Pick'em ») avec le même objet (`winnerPoints`, `exactScoreBonus`, `progression`). Le corps passe par `parsePredictionScoring` : erreur **400** avec le message ci-dessus. Le barème est figé dès que la phase a commencé (premier match lancé ou verrouillé) : **409** `PHASE_COMMENCEE`, sous le même verrou de ligne que le mode, pour que des points déjà calculés ne changent pas d'échelle. Chaque changement est inscrit au journal d'audit (`stage.predictionScoring.changed`, avant et après). Le back-office envoie `progression` linéaire de 5 quand « Points croissants dans l'arbre » est coché, `none` sinon.
 
 ## Pick'em
 
@@ -464,6 +464,9 @@ Les badges sont **calculés** à chaque lecture depuis les pronostics et Pick'em
 | En feu / Inarrêtable   | Série de 5 / 10 pronostics justes d'affilée, dans l'ordre des matchs                                  |
 | Oracle du Pick'em      | 20 Pick'em justes                                                                                     |
 | Marathonien            | Pronostics résolus dans 5 tournois différents                                                         |
+| Œil de lynx            | 5 scores exacts (manches de chaque camp)                                                              |
+| Arbre parfait          | Pronostic d'arbre complet entièrement juste sur une phase terminée                                    |
+| Rassembleur            | Membre d'un groupe d'amis d'au moins 5 membres                                                        |
 
 Un pronostic est « juste » quand il a rapporté des points (`points > 0`). La date d'obtention est celle du match (ou de la clôture du Pick'em) qui atteint le seuil.
 

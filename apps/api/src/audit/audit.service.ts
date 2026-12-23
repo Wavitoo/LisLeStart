@@ -30,12 +30,16 @@ export const AUDIT_ACTIONS = [
   "sync.finished",
   /** Mode de pronostic d'une phase changé par un administrateur (#53) : ancien et nouveau mode. */
   "stage.predictionMode.changed",
+  /** Barème des pronostics d'une phase changé par un administrateur (#175) : ancien et nouveau. */
+  "stage.predictionScoring.changed",
   /**
    * Inscriptions (#30) : décisions d'un administrateur et promotions automatiques (acteur null).
    * Identifiants et statuts seulement : jamais de pseudo, de réponse ni de motif.
    */
   "registration.accepted",
   "registration.rejected",
+  /** Demande mise en liste d'attente par un administrateur (#175). */
+  "registration.waitlisted",
   "registration.removed",
   "registration.promoted",
   "registration.settings.changed",

@@ -1,9 +1,11 @@
 import { BadRequestException, Controller, Get, Param, Query } from "@nestjs/common";
 import { ApiNotFoundResponse, ApiOkResponse, ApiQuery, ApiTags } from "@nestjs/swagger";
 import type {
+  StageStandings,
   TournamentBracketResponse,
   TournamentDetail,
   TournamentListResponse,
+  TournamentParticipantsResponse,
 } from "@lislestart/shared";
 import { Public } from "../auth/access";
 import {
@@ -42,5 +44,23 @@ export class PublicTournamentsController {
   @ApiNotFoundResponse({ description: "Tournoi inconnu ou sur invitation." })
   bracket(@Param("id") id: string): Promise<TournamentBracketResponse> {
     return this.tournaments.bracket(id);
+  }
+
+  @Get(":id/participants")
+  @ApiOkResponse({ description: "Participants admis, tête de série d'abord, et leur check-in." })
+  @ApiNotFoundResponse({ description: "Tournoi inconnu ou sur invitation." })
+  participants(@Param("id") id: string): Promise<TournamentParticipantsResponse> {
+    return this.tournaments.participants(id);
+  }
+
+  @Get(":id/standings")
+  @ApiOkResponse({
+    description:
+      "Classement de chaque phase commencée (poules, suisse, FFA : provisoire ; élimination : " +
+      "une fois finie), disqualifiés classés derniers.",
+  })
+  @ApiNotFoundResponse({ description: "Tournoi inconnu ou sur invitation." })
+  standings(@Param("id") id: string): Promise<{ stages: StageStandings[] }> {
+    return this.tournaments.standings(id);
   }
 }

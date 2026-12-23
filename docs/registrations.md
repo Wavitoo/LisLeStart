@@ -30,6 +30,7 @@ stateDiagram-v2
   [*] --> waitlisted : demande (mode ouvert, complet)
   pending --> accepted : accepter (place libre)
   pending --> waitlisted : accepter (complet)
+  pending --> waitlisted : mettre en liste d'attente (admin, fin de file)
   waitlisted --> accepted : promotion automatique
   pending --> rejected : refuser / retirer
   waitlisted --> rejected : refuser / retirer
@@ -149,6 +150,7 @@ Dans la même transaction que l'action, cible `tournament:<id>`, sans pseudo, r�
 | `registration.accepted`         | admin   | `registrationId`, `userId`, `from`, `status` (accepted/waitlisted) |
 | `registration.rejected`         | admin   | `registrationId`, `userId`, `from`, `status`                       |
 | `registration.removed`          | admin   | idem                                                               |
+| `registration.waitlisted`       | admin   | idem (`pending` mis en liste d'attente)                            |
 | `registration.promoted`         | **nul** | idem (promotion automatique)                                       |
 | `registration.settings.changed` | admin   | `before` / `after` : mode, fenêtre, places                         |
 | `registration.fields.changed`   | admin   | clés ajoutées, gardées, archivées, supprimées                      |
@@ -169,21 +171,22 @@ Les promotions et décisions y sont identifiables : une future issue de notifica
 
 ## Routes
 
-| Route                                             | Accès    | Effet                                                  |
-| ------------------------------------------------- | -------- | ------------------------------------------------------ |
-| `PUT /tournaments/:id/registration-settings`      | admin    | `{ mode, opensAt?, closesAt?, capacity? }` → synthèse  |
-| `GET /tournaments/:id/registration-fields`        | public   | Formulaire                                             |
-| `PUT /tournaments/:id/registration-fields`        | admin    | `{ fields: [...] }` → champs actifs                    |
-| `POST /tournaments/:id/registrations`             | connecté | `{ answers }` → 201 (nouvelle) ou 200 (déjà inscrit)   |
-| `GET /tournaments/:id/registrations/me`           | connecté | Mon inscription, mon rang                              |
-| `PUT /tournaments/:id/registrations/me`           | connecté | `{ answers }`                                          |
-| `DELETE /tournaments/:id/registrations/me`        | connecté | Annulation (204, idempotente)                          |
-| `GET /tournaments/:id/registrations`              | admin    | `?status=&cursor=&limit=` (50 par défaut, 100 au plus) |
-| `GET /tournaments/:id/registrations/summary`      | public   | Synthèse, sans nom                                     |
-| `GET /tournaments/:id/registrations/accepted`     | public   | Pseudos des acceptés (tournoi public)                  |
-| `POST /tournaments/:id/registrations/:rid/accept` | admin    | Accepte (ou met en attente si complet)                 |
-| `POST /tournaments/:id/registrations/:rid/reject` | admin    | `{ reason? }` (500 caractères)                         |
-| `DELETE /tournaments/:id/registrations/:rid`      | admin    | Retrait (statut `rejected`), 204                       |
+| Route                                               | Accès    | Effet                                                                                                     |
+| --------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| `PUT /tournaments/:id/registration-settings`        | admin    | `{ mode, opensAt?, closesAt?, capacity? }` → synthèse                                                     |
+| `GET /tournaments/:id/registration-fields`          | public   | Formulaire                                                                                                |
+| `PUT /tournaments/:id/registration-fields`          | admin    | `{ fields: [...] }` → champs actifs                                                                       |
+| `POST /tournaments/:id/registrations`               | connecté | `{ answers }` → 201 (nouvelle) ou 200 (déjà inscrit)                                                      |
+| `GET /tournaments/:id/registrations/me`             | connecté | Mon inscription, mon rang                                                                                 |
+| `PUT /tournaments/:id/registrations/me`             | connecté | `{ answers }`                                                                                             |
+| `DELETE /tournaments/:id/registrations/me`          | connecté | Annulation (204, idempotente)                                                                             |
+| `GET /tournaments/:id/registrations`                | admin    | `?status=&cursor=&limit=` (50 par défaut, 100 au plus)                                                    |
+| `GET /tournaments/:id/registrations/summary`        | public   | Synthèse, sans nom                                                                                        |
+| `GET /tournaments/:id/registrations/accepted`       | public   | Pseudos des acceptés (tournoi public)                                                                     |
+| `POST /tournaments/:id/registrations/:rid/accept`   | admin    | Accepte (ou met en attente si complet)                                                                    |
+| `POST /tournaments/:id/registrations/:rid/waitlist` | admin    | `pending` → `waitlisted` en fin de file ; déjà en attente : 200 sans changement ; sinon 409 `not_pending` |
+| `POST /tournaments/:id/registrations/:rid/reject`   | admin    | `{ reason? }` (500 caractères)                                                                            |
+| `DELETE /tournaments/:id/registrations/:rid`        | admin    | Retrait (statut `rejected`), 204                                                                          |
 
 Codes 409 : corps `{ statusCode, code, message }` (plus `alternative` pour `team_tournament`) ; `code` parmi `imported`, `team_tournament`, `frozen`, `closed`, `not_yet_open`, `ended`, `rejected`, `cancelled`, `not_active`, `invite_only`, `capacity_below_accepted`, `capacity_below_qualifiers`, `fields_locked`, `no_show` (#32 : absent au check-in, pas de nouvelle demande), et `roster_locked` (annulation de l'inscription d'une équipe après le début du tournoi). Limite de débit : 10 requêtes par minute sur `POST …/registrations` et `PUT …/registrations/me`, 120 ailleurs.
 

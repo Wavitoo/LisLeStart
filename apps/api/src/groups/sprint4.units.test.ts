@@ -41,6 +41,7 @@ describe("badges : service et règles", () => {
       history: async () => h,
       titleOf: async () => title,
       setTitle: async () => undefined,
+      recentPredictions: async () => [],
     } as never);
 
   it("deux victoires de tournoi et plusieurs Pick'em justes : badges datés dans l'ordre", async () => {

@@ -127,12 +127,13 @@ export function createHttpPredictionsApi(
     const query = new URLSearchParams({ scope, ...(id ? { id } : {}) });
     return get<LeaderboardResponse>(`/leaderboards?${query.toString()}`);
   };
-  const base = (id: string) => `/tournaments/${encodeURIComponent(id)}/predictions`;
   return {
     async crowd(id) {
-      return (await get<TournamentCrowdResponse>(`${base(id)}/crowd`)).matches;
+      return (await get<TournamentCrowdResponse>(`/tournaments/${enc(id)}/predictions/crowd`))
+        .matches;
     },
-    friends: (id) => get<TournamentFriendPredictionsResponse>(`${base(id)}/friends`),
+    friends: (id) =>
+      get<TournamentFriendPredictionsResponse>(`/tournaments/${enc(id)}/predictions/friends`),
     async leaderboard(id) {
       return (await leaderboards("tournament", id)).entries;
     },

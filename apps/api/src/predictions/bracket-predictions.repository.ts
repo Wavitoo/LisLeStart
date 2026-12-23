@@ -55,6 +55,8 @@ export interface BracketTransaction {
   /** false si je n'avais pas de pronostic. */
   remove(userId: string, stageId: string): Promise<boolean>;
   setMode(stageId: string, mode: PredictionMode): Promise<void>;
+  /** Remplace les réglages de la phase (barème des pronostics compris). */
+  setSettings(stageId: string, settings: Record<string, unknown>): Promise<void>;
   counts(stageId: string): Promise<PredictionCounts>;
 }
 
@@ -195,6 +197,12 @@ export class PrismaBracketPredictionsRepository extends BracketPredictionsReposi
           },
           setMode: async (stageId, mode) => {
             await db.stage.update({ where: { id: stageId }, data: { predictionMode: mode } });
+          },
+          setSettings: async (stageId, settings) => {
+            await db.stage.update({
+              where: { id: stageId },
+              data: { settings: settings as Prisma.InputJsonValue },
+            });
           },
           counts: async (stageId) => {
             const [match, bracket] = await Promise.all([

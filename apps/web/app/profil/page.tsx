@@ -67,8 +67,6 @@ export default async function ProfilePage() {
         <SectionError what="tes badges" />
       ) : (
         <>
-          {/* TODO(backend): rang et derniers pronostics simulés (API_MOCK) ; masqués tant que
-              GET /me/profile ne renvoie pas rank et recentPredictions. */}
           <dl
             className={cx(
               "grid gap-4 sm:grid-cols-2",
@@ -111,7 +109,7 @@ export default async function ProfilePage() {
                 earned={profile.badges.filter((badge) => badge.earnedAt)}
                 current={profile.title?.id ?? null}
               />
-              {profile.recentPredictions && profile.recentPredictions.length > 0 && (
+              {profile.recentPredictions.length > 0 && (
                 <RecentPredictions predictions={profile.recentPredictions} />
               )}
             </div>

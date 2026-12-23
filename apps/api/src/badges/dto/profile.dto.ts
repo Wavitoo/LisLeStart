@@ -27,10 +27,37 @@ export class PredictorStatsDto {
   @ApiProperty() currentStreak!: number;
 }
 
+export class ProfileRankDto {
+  @ApiProperty({ example: 4 }) position!: number;
+  @ApiProperty({ example: 312 }) total!: number;
+}
+
+export class RecentPredictionDto {
+  @ApiProperty() matchId!: string;
+  @ApiProperty({ example: "Pixel Fury – Échec et Mat" }) matchName!: string;
+  @ApiProperty({
+    example: "Pixel Fury 2 – 0",
+    description: "Choix, score du point de vue du choix.",
+  })
+  pick!: string;
+  @ApiProperty({ description: "Points > 0." }) correct!: boolean;
+}
+
 export class UserProfileDto {
   @ApiProperty({ type: BadgeProgressDto, nullable: true }) title!: BadgeProgressDto | null;
   @ApiProperty({ type: PredictorStatsDto }) stats!: PredictorStatsDto;
   @ApiProperty({ type: [BadgeProgressDto] }) badges!: BadgeProgressDto[];
+  @ApiProperty({
+    type: ProfileRankDto,
+    nullable: true,
+    description: "Place au classement général ; null sans point marqué.",
+  })
+  rank!: ProfileRankDto | null;
+  @ApiProperty({
+    type: [RecentPredictionDto],
+    description: "5 derniers pronostics de match résolus, du plus récent au plus ancien.",
+  })
+  recentPredictions!: RecentPredictionDto[];
 }
 
 /** Documentation OpenAPI seulement : la validation est faite par `setTitleSchema` (zod). */

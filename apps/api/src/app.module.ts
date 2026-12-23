@@ -2,6 +2,7 @@ import { Global, Injectable, Module, type ExecutionContext } from "@nestjs/commo
 import { APP_GUARD } from "@nestjs/core";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { AccessGuard } from "./auth/access";
+import { AdminModule } from "./admin/admin.module";
 import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
 import { BadgesModule } from "./badges/badges.module";
@@ -60,6 +61,7 @@ class ConfigModule {}
     PickemModule,
     GroupsModule,
     TournamentsModule,
+    AdminModule,
     RegistrationsModule,
     TeamsModule,
     CheckInModule,

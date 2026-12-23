@@ -289,6 +289,42 @@ describe("administration", () => {
   });
 });
 
+describe("liste d'attente par l'administrateur (#175)", () => {
+  it("PENDING → WAITLISTED, idempotent, 409 sur une inscription acceptée, 403 hors admin", async () => {
+    await call("PUT", `/tournaments/${T}/registration-settings`, "admin", {
+      mode: "validation",
+      capacity: 8,
+    });
+    const pending = await call("POST", `/tournaments/${T}/registrations`, "player", {
+      answers: { poste: "A" },
+    });
+    const id = pending.json().id as string;
+    const url = `/tournaments/${T}/registrations/${id}/waitlist`;
+    expect((await call("POST", url, "player")).statusCode).toBe(403);
+
+    const waiting = await call("POST", url, "admin");
+    expect(waiting.statusCode).toBe(200);
+    expect(waiting.json()).toMatchObject({ status: "waitlisted" });
+    expect((await call("POST", url, "admin")).json().status).toBe("waitlisted");
+    expect(
+      (await call("POST", `/tournaments/${T}/registrations/inconnue/waitlist`, "admin")).statusCode,
+    ).toBe(404);
+
+    const other = await call("POST", `/tournaments/${T}/registrations`, "other", {
+      answers: { poste: "B" },
+    });
+    const otherId = other.json().id as string;
+    await call("POST", `/tournaments/${T}/registrations/${otherId}/accept`, "admin");
+    const refused = await call(
+      "POST",
+      `/tournaments/${T}/registrations/${otherId}/waitlist`,
+      "admin",
+    );
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: "not_pending" });
+  });
+});
+
 describe("OpenAPI", () => {
   it("documente toutes les routes des inscriptions, avec leurs codes", () => {
     const doc = createOpenApiDocument(t.app) as unknown as {
@@ -319,6 +355,11 @@ describe("OpenAPI", () => {
       ["/tournaments/{id}/registrations/accepted", "get", ["200", "404", "429"]],
       [
         "/tournaments/{id}/registrations/{registrationId}/accept",
+        "post",
+        ["200", "401", "403", "404", "409", "429"],
+      ],
+      [
+        "/tournaments/{id}/registrations/{registrationId}/waitlist",
         "post",
         ["200", "401", "403", "404", "409", "429"],
       ],

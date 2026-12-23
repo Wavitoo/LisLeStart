@@ -125,7 +125,7 @@ function DisputeCard({ dispute }: { dispute: Dispute }) {
       ) : (
         <ActionForm
           action={decideDispute}
-          hidden={{ disputeId: dispute.id }}
+          hidden={{ disputeId: dispute.id, bestOf: String(dispute.bestOf) }}
           submitLabel={
             <>
               Trancher<span className="sr-only"> le litige {dispute.matchLabel}</span>

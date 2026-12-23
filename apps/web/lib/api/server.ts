@@ -66,10 +66,11 @@ export async function getRequestContext(): Promise<RequestContext> {
   return { clientIp: forwarded || list.get("x-real-ip") || null };
 }
 
-let mockApi: AdminApi | null = null;
+// Sur globalThis, comme les autres API simulées : page et action serveur ne partagent pas le module
+const mockHolder = globalThis as typeof globalThis & { __seedlineMockAdmin?: AdminApi };
 
 export async function getAdminApi(): Promise<AdminApi> {
-  if (isMockApi()) return (mockApi ??= createMockAdminApi());
+  if (isMockApi()) return (mockHolder.__seedlineMockAdmin ??= createMockAdminApi());
   return createHttpAdminApi(apiUrl(), await sessionCookie());
 }
 

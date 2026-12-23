@@ -67,14 +67,17 @@ test("accepter une inscription en attente", async ({ page }) => {
   );
 });
 
-test("l'import CSV signale les lignes en erreur avant l'envoi", async ({ page }) => {
+test("l'import CSV montre l'aperçu de la plateforme avant d'appliquer", async ({ page }) => {
   await openAsAdmin(page, "/admin/tournois/coupe-hiver");
-  await page.getByLabel("Ou colle le contenu").fill("nom,tete_de_serie\nNouvelle équipe,40\n,41");
-  await expect(page.getByText("1 ligne en erreur sur 2")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Importer/ })).toHaveCount(0);
-  await page.getByLabel("Ou colle le contenu").fill("nom,tete_de_serie\nNouvelle équipe,40");
-  await page.getByRole("button", { name: "Importer 1 ligne" }).click();
-  await expect(page.getByText("1 ligne importée.")).toBeVisible();
+  const content = page.getByLabel("Ou colle le contenu");
+  await content.fill("name,seed\nNouvelle équipe,40\n,41");
+  await page.getByRole("button", { name: "Vérifier le fichier" }).click();
+  await expect(page.getByText("1 erreur(s) dans le fichier").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Valider l'import/ })).toHaveCount(0);
+  await content.fill("name,seed\nNouvelle équipe,40");
+  await page.getByRole("button", { name: "Vérifier le fichier" }).click();
+  await page.getByRole("button", { name: "Valider l'import (1 ligne)" }).click();
+  await expect(page.getByText("Import validé : 1 ligne(s).")).toBeVisible();
 });
 
 test("publier une question Pick'em", async ({ page }) => {

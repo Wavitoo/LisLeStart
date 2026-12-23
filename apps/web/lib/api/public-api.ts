@@ -12,8 +12,8 @@ import { mockTournamentData } from "./mock-tournaments";
 
 /**
  * Lecture publique d'un tournoi (sans session). Deux implémentations derrière la même interface :
- * HTTP vers l'API (contrat dans docs/web.md) et une version simulée tant que ces routes n'existent
- * pas côté API. Chaque méthode lève une erreur si la donnée est indisponible : la page affiche
+ * HTTP vers l'API (contrat dans docs/web.md) et une version simulée (`API_MOCK=true`, jamais en
+ * production). Chaque méthode lève une erreur si la donnée est indisponible : la page affiche
  * alors l'erreur dans la seule section concernée.
  */
 export interface PublicApi {
@@ -25,6 +25,63 @@ export interface PublicApi {
   participants(id: string): Promise<TournamentParticipantsResponse>;
   schedule(id: string): Promise<ScheduledMatch[]>;
   standings(id: string): Promise<StageStandings[]>;
+}
+
+/** Match tel que le sert `GET /tournaments/:id/schedule` (#46, détail dans docs/schedule.md). */
+interface ApiScheduledMatch {
+  matchId: string;
+  status: ScheduledMatch["status"];
+  scheduledAt: string | null;
+  station: { name: string } | null;
+  participants: ({ teamId: string; name: string } | null)[];
+}
+
+export interface ApiSchedule {
+  days: { rounds: { matches: ApiScheduledMatch[] }[] }[];
+  unscheduled: ApiScheduledMatch[];
+}
+
+/**
+ * Planning du web : les matchs planifiés de l'API (par horaire), complétés par l'arbre (étape,
+ * tour, scores, vainqueur, emplacements à déterminer), que le planning ne porte pas.
+ */
+export function toScheduledMatches(
+  schedule: ApiSchedule,
+  stages: readonly BracketStage[],
+): ScheduledMatch[] {
+  const fromBracket = new Map(
+    stages.flatMap((stage) =>
+      stage.rounds.flatMap((round) =>
+        round.matches.map((match) => [match.id, { stage, round, match }] as const),
+      ),
+    ),
+  );
+  return schedule.days
+    .flatMap((day) => day.rounds.flatMap((round) => round.matches))
+    .flatMap((m): ScheduledMatch[] => {
+      const known = fromBracket.get(m.matchId);
+      if (!m.scheduledAt) return [];
+      return [
+        {
+          id: m.matchId,
+          stageName: known?.stage.name ?? "",
+          roundLabel: known?.round.label ?? "",
+          scheduledAt: m.scheduledAt,
+          station: m.station?.name ?? null,
+          status: m.status,
+          slots: m.participants.map((p, i) => {
+            const slot = known?.match.slots[i];
+            return {
+              participantId: p?.teamId ?? null,
+              name: p?.name ?? null,
+              score: slot?.score ?? null,
+              placeholder: slot?.placeholder ?? null,
+            };
+          }),
+          winnerId: known?.match.winnerId ?? null,
+        },
+      ];
+    });
 }
 
 export class PublicApiError extends Error {
@@ -66,8 +123,11 @@ export function createHttpPublicApi(baseUrl: string): PublicApi {
     participants: (id) =>
       get<TournamentParticipantsResponse>(`/tournaments/${encoded(id)}/participants`),
     async schedule(id) {
-      return (await get<{ matches: ScheduledMatch[] }>(`/tournaments/${encoded(id)}/schedule`))
-        .matches;
+      const [schedule, bracket] = await Promise.all([
+        get<ApiSchedule>(`/tournaments/${encoded(id)}/schedule`),
+        get<TournamentBracketResponse>(`/tournaments/${encoded(id)}/bracket`),
+      ]);
+      return toScheduledMatches(schedule, bracket.stages);
     },
     async standings(id) {
       return (await get<{ stages: StageStandings[] }>(`/tournaments/${encoded(id)}/standings`))

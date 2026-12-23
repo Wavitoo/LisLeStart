@@ -64,16 +64,18 @@ Maquette « Dashboard direct » (1920 × 1080, texte ≥ 18 px), ouvert depuis l
 
 ## Contrat d'API (lecture publique, sans session)
 
-Types dans `packages/shared`. Tant que ces routes n'existent pas côté API, le web les simule : `API_MOCK=true` (ignoré en production) branche `createMockPublicApi()` sur trois tournois fictifs (`coupe-hiver`, `open-echecs`, `ligue-babyfoot`).
+Types dans `packages/shared`. Toutes ces routes sont servies par l'API (module `tournaments`, #175). Pour développer sans backend, `API_MOCK=true` (ignoré en production) branche `createMockPublicApi()` sur des tournois fictifs (`coupe-hiver`, `open-echecs`, `rondes-echecs`, `grand-prix-kart`, `ligue-babyfoot`). Le test `lib/api/routes.contract.test.ts` échoue si le web appelle un chemin que les contrôleurs de l'API ne déclarent pas.
 
 | Route                               | Réponse                          | Notes                                                   |
 | ----------------------------------- | -------------------------------- | ------------------------------------------------------- |
 | `GET /tournaments`                  | `TournamentListResponse`         | Déjà décrit dans [mobile.md](mobile.md)                 |
 | `GET /tournaments/:id`              | `TournamentDetail`               | 404 si inconnu ou non public                            |
 | `GET /tournaments/:id/bracket`      | `TournamentBracketResponse`      | Voir [mobile.md](mobile.md), avec les ajouts ci-dessous |
-| `GET /tournaments/:id/participants` | `TournamentParticipantsResponse` | Tête de série, joueurs inscrits (équipes), check-in     |
+| `GET /tournaments/:id/participants` | `TournamentParticipantsResponse` | Inscriptions acceptées seulement, par tête de série     |
 | `GET /tournaments/:id/schedule`     | `TournamentScheduleDto` (#46)    | Par jour (fuseau du tournoi) et tour ; voir schedule.md |
 | `GET /tournaments/:id/standings`    | `{ stages: StageStandings[] }`   | Par étape, puis par poule ; `points` null pour un arbre |
+
+`participants` : check-in `checked_in`, `absent` (fenêtre close sans check-in) ou `pending` ; `rosterSize` seulement en mode équipe. `standings` : calculé par le moteur (`stageRanking`) ; une étape sans match ou dont le classement n'est pas encore calculable est omise. Victoires, défaites et nuls comptés sur les matchs terminés ou forfaits à deux participants, nuls seulement en poules. Le planning est aplati côté web (`toScheduledMatches`) : seuls les matchs planifiés, complétés du nom d'étape, du tour et du vainqueur lus dans l'arbre.
 
 Ajouts au contrat de l'arbre, tous facultatifs (le mobile n'est pas touché) :
 
@@ -104,7 +106,7 @@ Les deux premières routes répondent 404 pour un tournoi inconnu ou sur invitat
 | `GET /me/badges`  | `Badge[]`                      | Badges obtenus seulement (contrat mobile)                               |
 | `PUT /me/title`   | `UserProfile`                  | `{ "badgeId": "…" \| null }` ; 400 si le badge n'est pas obtenu         |
 
-Règles dans [predictions.md](predictions.md#badges-et-titres). `rank` (carte « Rang général »), `recentPredictions` (« Derniers pronostics ») et les badges Œil de lynx, Arbre parfait et Rassembleur ne sont **pas encore fournis par l'API** : ils viennent de l'API simulée (`API_MOCK=true`) et les cartes sont masquées sans eux. À brancher : voir les `TODO(backend)`. Le titre se choisit par un formulaire classique (boutons radio puis « Enregistrer le titre ») : il marche sans JavaScript et le résultat est annoncé par une zone `role="status"`.
+Règles dans [predictions.md](predictions.md#badges-et-titres). `rank` (carte « Rang général », position au classement général et nombre de classés) et `recentPredictions` (« Derniers pronostics », les 5 derniers pronostics résolus) sont fournis par l'API. Le titre se choisit par un formulaire classique (boutons radio puis « Enregistrer le titre ») : il marche sans JavaScript et le résultat est annoncé par une zone `role="status"`.
 
 ### Groupes d'amis et classement privé
 
@@ -117,48 +119,56 @@ Pages `/groupes` (mes groupes, avec mon rang et le premier de chacun ; boutons �
 | `POST /groups/join` `{ code }`       | oui (401) | `FriendGroup` (200)   | Code ou lien collé, casse et tiret ignorés ; 400 mal formé, 404 inconnu ; 10/min |
 | `GET /leaderboards?scope=group&id=…` | oui (401) | `LeaderboardResponse` | 10 premiers + `me` ; ex æquo au même rang ; 403 non-membre, 404 inconnu          |
 
-Points d'un membre : somme des points de ses pronostics et de ses Pick'em résolus, tous tournois confondus. Les portées `global` et `tournament` arrivent avec l'issue « Classements par tournoi, saison et général » (400 en attendant).
+Points d'un membre : somme des points de ses pronostics et de ses Pick'em résolus, tous tournois confondus.
 
 ## Back-office
 
 - Toutes les écritures passent par les actions serveur de `app/admin/actions.ts` : contrôle du rôle (l'API revérifie), lecture du formulaire, relais à l'API avec la session, puis rechargement de `/admin`. Le résultat s'affiche à côté du bouton et il est annoncé par une zone `role="status"` du gabarit (`AnnouncerProvider`), qui reste montée même quand le formulaire disparaît (inscription acceptée, litige tranché).
 - Tournoi importé (`readOnly`) : la page de gestion n'affiche qu'un encart « Lecture seule » avec le lien vers la source ; pas de duplication.
 - Seeding manuel au clavier (Monter / Descendre, position annoncée). Champs date et heure toujours en heure de Paris (`lib/admin/paris-time.ts`).
-- Import CSV/JSON (`lib/admin/import-rows.ts`) : participants (`nom`, `tete_de_serie`, `joueurs` séparés par `|`) ou résultats (`match`, `score` « 2-1 »). Contrôle ligne par ligne et aperçu dans le navigateur ; l'action serveur refait le même contrôle avant l'envoi. Seul le dernier import est annulable.
+- Import CSV/JSON (`components/admin/import-panel.tsx`) : participants, seeding (avec la phase) ou résultats (avec la phase, correction sur demande), au format de [import.md](import.md). Le fichier part à l'API, qui le contrôle ligne par ligne et renvoie un aperçu sans rien appliquer (erreurs liées à la ligne et à la colonne) ; l'admin valide (en acceptant, si demandé, les résultats ou pronostics invalidés en aval) ou abandonne. Seul le dernier import validé est annulable.
+- Planning : postes créés depuis la page du tournoi, puis choisis dans une liste pour chaque match. Disqualification : motif obligatoire (journal d'audit) et sort des matchs déjà joués (conservés ou annulés).
 - Constructeur Pick'em (maquette « Admin — questions Pick'em », `lib/admin/pickem-builder.ts`) : un modèle n'est proposé qu'avec des sujets résolubles à partir des statistiques que l'API dit relevées ; ce qui manque est écrit (« non relevé pour ce tournoi, donc non proposé »).
 
-### Contrat d'API du back-office (proposé, réservé aux administrateurs)
+### Contrat d'API du back-office (réservé aux administrateurs)
 
-Types dans `packages/shared`. Existent côté API : `GET/POST /games`, `POST /games/:id/statistics`, et le Pick'em (`GET/POST /admin/tournaments/:id/pickem`, `POST /admin/pickem/:id/publish|cancel`) ; le reste est simulé par `createMockAdminStore()` avec `API_MOCK=true` (rechercher « panne » sur la page d'imports simule un start.gg qui ne répond pas). Les écritures répondent `AdminWriteResponse` (`message` affiché à l'administrateur) ou une erreur 400/404/409 avec `message`. Chaque écriture marquée « audit » est inscrite au journal d'audit.
+Types dans `packages/shared`. Les lectures agrégées sont servies par le module `admin` de l'API (`/admin/*`, #175) ; les écritures passent par les routes métier des autres modules, celles que le mobile et les tests utilisent. Avec `API_MOCK=true`, `createMockAdminStore()` simule le tout (rechercher « panne » sur la page d'imports simule un start.gg qui ne répond pas). Une erreur 400/404/409 porte un `message` affiché à l'administrateur. Chaque écriture marquée « audit » est inscrite au journal d'audit.
 
-| Route                                                 | Corps / réponse                                        | Notes                                                  |
-| ----------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
-| `GET /admin/overview`                                 | `AdminOverview`                                        |                                                        |
-| `GET /admin/tournaments`                              | `AdminTournamentSummary[]`                             | Brouillons, privés et importés compris                 |
-| `GET /admin/tournaments/:id`                          | `AdminTournamentDetail`                                | 404 si inconnu                                         |
-| `POST /admin/tournaments/:id/duplicate`               | → `CreatedTournament`                                  | Sans inscrits ni matchs ; refusé si importé            |
-| `POST /admin/tournaments/:id/template`                | `{ name }`                                             |                                                        |
-| `PATCH /admin/tournaments/:id/registrations/:regId`   | `{ status: RegistrationStatus }`                       |                                                        |
-| `PUT /admin/tournaments/:id/check-in`                 | `{ window: { opensAt, closesAt } \| null }`            |                                                        |
-| `POST /admin/tournaments/:id/check-in/replace-absent` | —                                                      | Absents remplacés par la liste d'attente               |
-| `PUT /admin/tournaments/:id/seeding`                  | `{ mode: SeedingMode, order: string[] }`               | `order` : ids d'inscription, ignoré en auto            |
-| `PATCH /matches/:id/schedule` (#46, sans `/admin`)    | `{ scheduledAt, estimatedDurationMinutes, stationId }` | Voir [schedule.md](schedule.md) ; réservé aux admins   |
-| `POST /admin/matches/:id/result`                      | `MatchResultInput`                                     | Audit, recalcul en cascade                             |
-| `POST /admin/tournaments/:id/imports`                 | `{ kind: FileImportKind, rows: FileImportRow[] }`      | Revalidé ligne par ligne, même mécanique qu'une saisie |
-| `DELETE /admin/file-imports/:id`                      | —                                                      | Dernier import seulement                               |
-| `GET /admin/tournaments/:id/prediction-settings`      | `PredictionSettings[]`                                 | Une entrée par étape                                   |
-| `PUT /admin/stages/:id/prediction-settings`           | `PredictionSettings`                                   |                                                        |
-| `GET /admin/tournaments/:id/pickem`                   | `AdminPickemResponse`                                  | `statistics` : seulement celles relevées               |
-| `POST /admin/tournaments/:id/pickem`                  | `PickemQuestionInput`                                  | Audit ; refuser un sujet non résoluble                 |
-| `POST /admin/pickem/:id/cancel`                       | `{ reason }`                                           | Participants prévenus avec le motif                    |
-| `GET /admin/disputes`                                 | `Dispute[]`                                            |                                                        |
-| `POST /admin/disputes/:id/decision`                   | `DisputeDecisionInput`                                 | Audit, recalcul en cascade                             |
-| `GET /admin/startgg`                                  | `StartggStatusResponse`                                | État, limites de requêtes, imports                     |
-| `GET /admin/startgg/search?q=`                        | `StartggSearchResult[]`                                | Nom ou URL ; 503 si start.gg ne répond pas             |
-| `POST /admin/startgg/imports`                         | `{ slug }`                                             | Tournoi importé en lecture seule                       |
-| `POST /admin/startgg/imports/:tournamentId/sync`      | —                                                      | Synchro immédiate                                      |
+| Route                                                               | Corps / réponse                                             | Notes                                                     |
+| ------------------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------- |
+| `GET /admin/overview`                                               | `AdminOverview`                                             |                                                           |
+| `GET /admin/tournaments`                                            | `AdminTournamentSummary[]`                                  | Brouillons, privés et importés compris                    |
+| `GET /admin/tournaments/:id`                                        | `AdminTournamentDetail`                                     | Inscriptions, matchs, postes, imports validés ; 404       |
+| `GET /admin/tournaments/:id/prediction-settings`                    | `PredictionSettings[]`                                      | Une entrée par étape                                      |
+| `GET /admin/disputes`                                               | `Dispute[]`                                                 | Avec le `bestOf` du match                                 |
+| `GET /admin/startgg`                                                | `StartggStatusResponse`                                     | `rateLimit` : quota restant du limiteur (null sans jeton) |
+| `GET /games`, `POST /games`, `POST /games/:id/statistics`           | `Game`                                                      |                                                           |
+| `POST /tournaments/:id/duplicate`                                   | `{ name, startsAt, endsAt }` → tournoi créé                 | Sans inscrits ni matchs ; refusé si importé               |
+| `POST /tournaments/:id/template`                                    | `{ name }`                                                  |                                                           |
+| `POST /tournaments/:id/registrations/:rid/accept\|reject\|waitlist` | —                                                           |                                                           |
+| `PUT /tournaments/:id/check-in-settings`                            | `{ opensAt, closesAt }` ou `null`                           |                                                           |
+| `POST /tournaments/:id/check-in/process`                            | —                                                           | Absents remplacés par la liste d'attente                  |
+| `PUT /stages/:id/seeding`                                           | `{ mode: "MANUAL", order: teamId[] }` ou `{ mode: "AUTO" }` | Première phase du tournoi                                 |
+| `POST /tournaments/:id/stations`                                    | `{ name }`                                                  | Poste, table ou terrain                                   |
+| `PATCH /matches/:id/schedule`                                       | `{ scheduledAt, estimatedDurationMinutes, stationId }`      | Voir [schedule.md](schedule.md)                           |
+| `POST /matches/:id/result`, `…/result/correct`                      | `{ games }` (+ `reason` pour corriger)                      | Audit, recalcul en cascade                                |
+| `POST /matches/:id/forfeit`, `POST /matches/:id/late`               | `{ forfeitingTeamId }`, `{ teamId }`                        | Audit                                                     |
+| `POST /tournaments/:id/teams/:teamId/disqualify`                    | `{ scope: "tournament", policy: "keep"\|"void", reason }`   | Audit, recalcul en cascade                                |
+| `POST /tournaments/:id/imports?kind=&stageId=&allowCorrections=`    | fichier multipart → `ImportBatchView` (aperçu)              | Rien n'est appliqué ; voir [import.md](import.md)         |
+| `POST /imports/:id/commit`, `DELETE /imports/:id`                   | `{ confirmInvalidation }`, —                                | Valider ou abandonner l'aperçu                            |
+| `POST /imports/:id/revert`                                          | —                                                           | Dernier import validé seulement                           |
+| `PUT /stages/:id/prediction-mode`                                   | `{ mode: "MATCH"\|"BRACKET"\|"BOTH" }`                      |                                                           |
+| `PUT /stages/:id/prediction-scoring`                                | `{ winnerPoints, exactScoreBonus, progression }`            | Audit ; 409 une fois la phase commencée                   |
+| `GET/POST /admin/tournaments/:id/pickem`                            | `AdminPickemResponse`, `PickemQuestionInput`                | Audit ; sujet non résoluble refusé                        |
+| `POST /admin/pickem/:id/cancel`                                     | `{ reason }`                                                | Participants prévenus avec le motif                       |
+| `POST /disputes/:id/resolve`                                        | `{ decision: "SET_RESULT", games, note }`                   | Audit, recalcul en cascade                                |
+| `GET /audit?action=&target=&cursor=`                                | `AuditEntry[]`                                              | 50 par page                                               |
+| `GET /connectors/startgg/search?name=`                              | résultats de recherche                                      | 503 si start.gg ne répond pas                             |
+| `POST /connectors/startgg/resolve`, `…/import`                      | `{ reference }`                                             | Événement principal importé en lecture seule              |
+| `POST /tournaments/:id/sync/run`                                    | —                                                           | Synchro immédiate                                         |
 
 ## Tests
 
-- `pnpm --filter @lislestart/web test` : Vitest (schémas, formats, composants avec Testing Library).
+- `pnpm --filter @lislestart/web test` : Vitest (schémas, formats, clients d'API, actions serveur du back-office, composants avec Testing Library). `routes.contract.test.ts` compare les chemins appelés par le web aux contrôleurs de l'API.
+- `pnpm --filter @lislestart/web coverage` : couverture Vitest de `app/`, `components/` et `lib/`. Les pages et les actions serveur sont couvertes par Playwright, pas par cette mesure.
 - `pnpm --filter @lislestart/web test:e2e` : Playwright + axe-core (WCAG 2.2 A/AA), avec l'API simulée. Installer le navigateur une fois : `pnpm --filter @lislestart/web exec playwright install chromium`.

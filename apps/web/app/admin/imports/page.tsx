@@ -142,13 +142,17 @@ export default async function ImportsPage({ searchParams }: Props) {
               </dd>
               <dt className="text-fg-muted">Vérifié à</dt>
               <dd>{formatTime(status.checkedAt)}</dd>
-              <dt className="text-fg-muted">Requêtes</dt>
-              <dd>
-                <span className="type-mono-s">
-                  {status.rateLimit.remaining}/{status.rateLimit.limit}
-                </span>{" "}
-                restantes, remise à zéro à {formatTime(status.rateLimit.resetsAt)}
-              </dd>
+              {status.rateLimit && (
+                <>
+                  <dt className="text-fg-muted">Requêtes</dt>
+                  <dd>
+                    <span className="type-mono-s">
+                      {status.rateLimit.remaining}/{status.rateLimit.limit}
+                    </span>{" "}
+                    restantes, remise à zéro à {formatTime(status.rateLimit.resetsAt)}
+                  </dd>
+                </>
+              )}
             </dl>
           )}
         </AdminPanel>

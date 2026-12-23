@@ -897,3 +897,232 @@ describe("flux et sécurité", () => {
     }
   });
 });
+
+describe("cycle de vie : cas restants", () => {
+  it("requête incohérente : tournoi + kind=tournament, allowCorrections hors résultats", async () => {
+    const { tournamentId } = seedTournament(2);
+    const both = await upload(tournamentId, "kind=tournament", json("tournament", {}));
+    expect(both.statusCode).toBe(400);
+    const corrections = await upload(
+      tournamentId,
+      "kind=participants&allowCorrections=true",
+      "name\nA\n",
+    );
+    expect(corrections.statusCode).toBe(400);
+  });
+
+  it("introuvable, déjà validé, revert d'un aperçu, annulation d'un import validé", async () => {
+    expect((await commit("inconnu")).statusCode).toBe(404);
+    expect((await request("POST", "/imports/inconnu/revert", {})).statusCode).toBe(404);
+    expect((await request("DELETE", "/imports/inconnu")).statusCode).toBe(404);
+    const { tournamentId } = seedTournament(1);
+    const view = await preview(tournamentId, "kind=participants", "name\nExemple Alpha\n");
+    const early = await request("POST", `/imports/${view.id}/revert`, {});
+    expect(early.statusCode).toBe(409);
+    expect(early.json().message).toMatch(/n'est pas validé/);
+    expect((await commit(view.id)).statusCode).toBe(200);
+    expect((await commit(view.id)).statusCode).toBe(409);
+    expect((await request("DELETE", `/imports/${view.id}`)).statusCode).toBe(409);
+    const again = await request("POST", `/imports/${view.id}/revert`, {});
+    expect(again.statusCode).toBe(200);
+    expect((await request("POST", `/imports/${view.id}/revert`, {})).statusCode).toBe(409);
+  });
+
+  it("revert d'un import de tournoi : le tournoi créé est supprimé", async () => {
+    const body = TEMPLATES["tournament.json"]!.body.replace("<identifiant du jeu>", GAME.id);
+    const view = await preview(null, "kind=tournament", body);
+    const tournamentId = (await commit(view.id)).json<ImportBatchView>().tournamentId!;
+    const res = await request("POST", `/imports/${view.id}/revert`, {});
+    expect(res.statusCode, res.body).toBe(200);
+    expect(w.repo.tournaments.has(tournamentId)).toBe(false);
+  });
+
+  it("revert d'un seeding : mode précédent restauré, refusé une fois la phase générée", async () => {
+    const { tournamentId, stageId } = seedTournament(4);
+    const file = "rank,team\n1,Équipe 4\n2,Équipe 3\n3,Équipe 2\n4,Équipe 1\n";
+    const view = await preview(tournamentId, `kind=seeding&stageId=${stageId}`, file);
+    await commit(view.id);
+    const res = await request("POST", `/imports/${view.id}/revert`, {});
+    expect(res.statusCode, res.body).toBe(200);
+    expect(w.repo.stages.get(stageId)!.settings).toMatchObject({ seeding: "auto" });
+
+    const second = await preview(tournamentId, `kind=seeding&stageId=${stageId}`, file);
+    await commit(second.id);
+    await generate(stageId);
+    const refused = await request("POST", `/imports/${second.id}/revert`, {});
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: "revert_unsafe" });
+  });
+
+  it("seeding : phase du document différente de celle de la requête", async () => {
+    const { tournamentId, stageId } = seedTournament(2);
+    const res = await upload(
+      tournamentId,
+      `kind=seeding&stageId=${stageId}`,
+      json("seeding", { stageId: "autre-phase", order: [{ rank: 1, team: "Équipe 1" }] }),
+    );
+    expect(res.statusCode).toBe(201);
+    expect(res.json<ImportBatchView>().canCommit).toBe(false);
+  });
+
+  it("seeding : phase absente de la requête, tournoi inconnu, rang manquant, nom ambigu", async () => {
+    const { tournamentId, stageId } = seedTournament(3);
+    expect((await upload(tournamentId, "kind=seeding", "rank,team\n1,t1\n")).statusCode).toBe(400);
+    expect((await upload("inconnu", "kind=participants", "name\nA\n")).statusCode).toBe(404);
+    w.repo.teams.push({ id: "t9", tournamentId, name: "Équipe 1", seed: 9 });
+    const view = await preview(
+      tournamentId,
+      `kind=seeding&stageId=${stageId}`,
+      "rank,team\n1,Équipe 1\n3,t2\n4,t3\n",
+    );
+    const codes = [...view.issues, ...view.rows!.flatMap((r) => r.errors)].map((e) => e.code);
+    expect(codes).toEqual(expect.arrayContaining(["ambiguous_team"]));
+    expect(view.canCommit).toBe(false);
+  });
+
+  it("revert d'un seeding manuel : l'ordre précédent est restauré", async () => {
+    const { tournamentId, stageId } = seedTournament(4);
+    const first = await preview(
+      tournamentId,
+      `kind=seeding&stageId=${stageId}`,
+      "rank,team\n1,t4\n2,t3\n3,t2\n4,t1\n",
+    );
+    await commit(first.id);
+    const second = await preview(
+      tournamentId,
+      `kind=seeding&stageId=${stageId}`,
+      "rank,team\n1,t1\n2,t2\n3,t3\n4,t4\n",
+    );
+    await commit(second.id);
+    expect((await request("POST", `/imports/${second.id}/revert`, {})).statusCode).toBe(200);
+    expect(w.repo.stages.get(stageId)!.settings).toMatchObject({
+      seeding: "manual",
+      seedingOrder: ["t4", "t3", "t2", "t1"],
+    });
+  });
+
+  it("revert d'une correction importée : le résultat précédent revient (CORRECTED)", async () => {
+    const { tournamentId, stageId } = seedTournament(2);
+    await generate(stageId);
+    const [final] = (await stageView(stageId)).matches;
+    const played = await request("POST", `/matches/${final!.id}/result`, {
+      games: [{ scores: [13, 7] }, { scores: [13, 7] }],
+    });
+    expect(played.statusCode, played.body).toBe(201);
+    const view = await preview(
+      tournamentId,
+      `kind=results&stageId=${stageId}&allowCorrections=true`,
+      RESULTS_HEADER + csvLine(final!, 1) + "\n",
+    );
+    expect((await commit(view.id)).statusCode).toBe(200);
+    const res = await request("POST", `/imports/${view.id}/revert`, {});
+    expect(res.statusCode, res.body).toBe(200);
+    const types = w.repo.state.events.filter((e) => e.matchId === final!.id).map((e) => e.type);
+    expect(types).toEqual(["ENTERED", "CORRECTED", "CORRECTED"]);
+    expect((await stageView(stageId)).matches[0]!.winnerId).toBe(final!.slots[0]!.participantId);
+  });
+});
+
+describe("import de résultats : lignes refusées", () => {
+  it("CSV : autre phase, branche inconnue, vainqueur hors du match ou contredit par le forfait", async () => {
+    const { tournamentId, stageId } = seedTournament(8);
+    await generate(stageId);
+    const r1 = (await stageView(stageId)).matches.filter((m) => m.round === 1);
+    const [m1, m2] = r1;
+    const file =
+      RESULTS_HEADER +
+      `9,,1,${m1!.number},Équipe 1,2-0,,\n` +
+      `,losers,1,${m1!.number},Équipe 1,2-0,,\n` +
+      `,,1,${m1!.number},${nameOf(m2!.slots[0]!.participantId!)},2-0,,\n` +
+      `,,1,${m2!.number},${nameOf(m2!.slots[0]!.participantId!)},,,a\n`;
+    const view = await preview(tournamentId, `kind=results&stageId=${stageId}`, file);
+    expect(view.rows!.map((r) => r.errors[0]?.code)).toEqual([
+      "stage_mismatch",
+      "unknown_match",
+      "winner_not_in_match",
+      "score_mismatch",
+    ]);
+  });
+
+  it("JSON : vainqueur contredit par les manches, score différent des manches", async () => {
+    const { tournamentId, stageId } = seedTournament(4);
+    await generate(stageId);
+    const [s1, s2] = (await stageView(stageId)).matches.filter((m) => m.round === 1);
+    const won = { scores: [13, 7], stats: {} };
+    const body = json("results", {
+      results: [
+        {
+          round: 1,
+          match: s1!.number,
+          winner: nameOf(s1!.slots[1]!.participantId!),
+          games: [won, won],
+        },
+        {
+          round: 1,
+          match: s2!.number,
+          winner: nameOf(s2!.slots[0]!.participantId!),
+          score: "2-1",
+          games: [won, won],
+        },
+      ],
+    });
+    const view = await preview(tournamentId, `kind=results&stageId=${stageId}`, body);
+    expect(view.rows!.map((r) => r.errors[0]?.code)).toEqual(["score_mismatch", "score_mismatch"]);
+    expect(view.rows![1]!.errors[0]!.message).toMatch(/2-1 ne correspond pas/);
+  });
+
+  it("un forfait déjà enregistré n'est pas réimporté, même avec allowCorrections", async () => {
+    const { tournamentId, stageId } = seedTournament(4);
+    await generate(stageId);
+    const [s1] = (await stageView(stageId)).matches.filter((m) => m.round === 1);
+    const file = RESULTS_HEADER + `,,1,${s1!.number},,,,b\n`;
+    const first = await preview(tournamentId, `kind=results&stageId=${stageId}`, file);
+    expect((await commit(first.id)).statusCode).toBe(200);
+    const again = await preview(
+      tournamentId,
+      `kind=results&stageId=${stageId}&allowCorrections=true`,
+      file,
+    );
+    expect(again.rows![0]!.errors[0]).toMatchObject({ code: "already_played", column: "forfeit" });
+  });
+});
+
+describe("revert d'un tournoi importé : refus", () => {
+  async function importedTournament() {
+    const body = TEMPLATES["tournament.json"]!.body.replace("<identifiant du jeu>", GAME.id);
+    const view = await preview(null, "kind=tournament", body);
+    const tournamentId = (await commit(view.id)).json<ImportBatchView>().tournamentId!;
+    return { batchId: view.id, tournamentId };
+  }
+
+  it("inscriptions ou pronostics : le tournoi est gardé", async () => {
+    const { batchId, tournamentId } = await importedTournament();
+    w.imports.info.set(tournamentId, {
+      capacity: 8,
+      teamSize: 1,
+      accepted: 0,
+      registrations: 1,
+    } as never);
+    const res = await request("POST", `/imports/${batchId}/revert`, {});
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toMatch(/inscriptions ou des pronostics/);
+  });
+
+  it("phase générée : le tournoi est gardé ; déjà supprimé : rien à faire", async () => {
+    const { batchId, tournamentId } = await importedTournament();
+    const stage = [...w.repo.stages.values()].find((s) => s.tournamentId === tournamentId);
+    if (stage) {
+      w.repo.state.matches.push({
+        ...structuredClone(w.repo.state.matches[0] ?? {}),
+        id: "m-x",
+        stageId: stage.id,
+      } as never);
+      const res = await request("POST", `/imports/${batchId}/revert`, {});
+      expect(res.statusCode).toBe(409);
+      w.repo.state.matches = w.repo.state.matches.filter((m) => m.id !== "m-x");
+    }
+    w.repo.tournaments.delete(tournamentId);
+    const gone = await request("POST", `/imports/${batchId}/revert`, {});
+    expect(gone.statusCode, gone.body).toBe(200);
+  });
+});

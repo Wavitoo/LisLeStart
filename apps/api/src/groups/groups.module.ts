@@ -6,5 +6,7 @@ import { GroupsService } from "./groups.service";
 @Module({
   controllers: [GroupsController],
   providers: [GroupsService, { provide: GroupsRepository, useClass: PrismaGroupsRepository }],
+  // Rang général du profil (badges)
+  exports: [GroupsService],
 })
 export class GroupsModule {}

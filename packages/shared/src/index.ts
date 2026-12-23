@@ -529,12 +529,10 @@ export interface UserProfile {
   title: BadgeProgress | null;
   stats: PredictorStats;
   badges: BadgeProgress[];
-  // TODO(backend): renvoyer rank et recentPredictions dans GET /me/profile (simulés côté web pour
-  // l'instant, voir apps/web/lib/api/profile-api.ts), puis les rendre obligatoires.
-  /** À venir côté API (classement général) : absent tant que l'API ne le fournit pas. */
-  rank?: { position: number; total: number } | null;
-  /** À venir côté API : derniers pronostics résolus, du plus récent au plus ancien. */
-  recentPredictions?: RecentPrediction[];
+  /** Place au classement général ; null sans point marqué. */
+  rank: { position: number; total: number } | null;
+  /** Derniers pronostics de match résolus (5 au plus), du plus récent au plus ancien. */
+  recentPredictions: RecentPrediction[];
 }
 
 /** Pronostic résolu affiché sur le profil (« Derniers pronostics »). */
@@ -815,6 +813,8 @@ export type RegistrationStatus = "pending" | "approved" | "refused" | "waitliste
 
 export interface Registration {
   id: string;
+  /** Équipe créée à l'admission (seeding) ; null tant que l'inscription n'est pas admise. */
+  teamId: string | null;
   /** Équipe ou joueur. */
   name: string;
   status: RegistrationStatus;
@@ -835,6 +835,7 @@ export interface AdminMatch {
   scheduledAt: string | null;
   durationMinutes: number | null;
   station: string | null;
+  stationId: string | null;
   status: MatchStatus;
   slots: { participantId: string | null; name: string | null; score: number | null }[];
   winnerId: string | null;
@@ -845,7 +846,7 @@ export interface AdminMatch {
 /** Import CSV/JSON appliqué, annulable tant qu'aucun résultat ne l'a recouvert. */
 export interface FileImportSummary {
   id: string;
-  kind: FileImportKind;
+  kind: ImportKind;
   rowCount: number;
   importedAt: string;
   undoable: boolean;
@@ -857,22 +858,30 @@ export interface AdminTournamentDetail {
   registrations: Registration[];
   /** Plage de check-in (ISO 8601) ; null sans check-in. */
   checkIn: { opensAt: string; closesAt: string } | null;
-  seeding: SeedingMode;
+  /** Seeding de chaque phase, dans l'ordre des phases. */
+  seeding: StageSeeding[];
   matches: AdminMatch[];
   imports: FileImportSummary[];
+  /** Postes actifs du tournoi, dans l'ordre (planification d'un match). */
+  stations: { id: string; name: string }[];
 }
 
-/** Corps de `POST /admin/matches/:id/result` : saisie ou correction (journal d'audit). */
+/** Seeding d'une phase dans le back-office. */
+export interface StageSeeding {
+  stageId: string;
+  mode: SeedingMode;
+  /** Équipes à classer, dans l'ordre actuel : acceptés (1re phase) ou qualifiés (phases suivantes). */
+  entrants: { id: string; name: string }[];
+  /** Pourquoi la liste est vide (qualifiés pas encore connus…) ; null sinon. */
+  note: string | null;
+}
+
+/** Saisie du back-office : score, forfait, retard ou disqualification (journal d'audit). */
 export type MatchResultInput =
   | { outcome: "score"; scores: number[] }
-  | { outcome: "forfeit" | "disqualification" | "late"; participantId: string };
-
-export type FileImportKind = "participants" | "results";
-
-/** Ligne validée d'un import : participant (nom, tête de série) ou résultat (match, score). */
-export type FileImportRow =
-  | { kind: "participants"; name: string; seed: number | null; players: string[] }
-  | { kind: "results"; matchId: string; scores: number[] };
+  | { outcome: "forfeit" | "late"; participantId: string }
+  /** Disqualification du tournoi : `keep` garde ses résultats joués, `void` les annule. */
+  | { outcome: "disqualification"; participantId: string; reason: string; policy: "keep" | "void" };
 
 export type DisputeStatus = "open" | "resolved";
 
@@ -894,6 +903,8 @@ export interface Dispute {
   tournamentName: string;
   matchId: string;
   matchLabel: string;
+  /** BO du match : les scores sont des manches gagnées, ou le score de l'unique manche en BO1. */
+  bestOf: number;
   status: DisputeStatus;
   openedAt: string;
   declarations: DisputeDeclaration[];
@@ -918,7 +929,7 @@ export interface PredictionSettings {
   /** Points d'un bon vainqueur. */
   points: number;
   exactScoreBonus: number;
-  /** Points doublés à chaque tour de l'arbre. */
+  /** Points croissants à chaque tour de l'arbre (+5 par tour, barème du moteur). */
   risingPoints: boolean;
 }
 
@@ -984,7 +995,8 @@ export interface StartggStatusResponse {
   /** false : start.gg ne répond pas, les données en cache restent affichées. */
   available: boolean;
   checkedAt: string;
-  rateLimit: { remaining: number; limit: number; resetsAt: string };
+  /** Quota de requêtes ; null tant que l'API ne l'expose pas. */
+  rateLimit: { remaining: number; limit: number; resetsAt: string } | null;
   imports: StartggImport[];
 }
 

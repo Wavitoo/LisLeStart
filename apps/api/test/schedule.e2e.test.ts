@@ -683,3 +683,41 @@ describe("OpenAPI", () => {
     expect(doc.components?.schemas).toHaveProperty("ScheduleUpdatedEventDto");
   });
 });
+
+describe("postes : modification complète et cas d'erreur", () => {
+  it("renomme, change type, note, ordre ; nom pris ; poste inconnu", async () => {
+    const { tournamentId } = await env.tournament();
+    const a = (await station(tournamentId, { name: "Poste A" })).json().id;
+    await station(tournamentId, { name: "Poste B" });
+    const url = `/tournaments/${tournamentId}/stations`;
+    const res = await env.request("PATCH", `${url}/${a}`, {
+      name: "Poste C",
+      kind: "TABLE",
+      note: "Près de l'entrée",
+      order: 3,
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ name: "Poste C", kind: "TABLE", order: 3 });
+    const renamed = env.t.prisma.auditRows.filter((r) => r.action === "station.updated").at(-1)!;
+    expect(renamed.after).toMatchObject({ renamed: true });
+    expect((await env.request("PATCH", `${url}/${a}`, { name: "poste b" })).json().code).toBe(
+      "station_name_taken",
+    );
+    expect((await env.request("PATCH", `${url}/inconnu`, { active: false })).statusCode).toBe(404);
+    expect((await env.request("DELETE", `${url}/inconnu`)).statusCode).toBe(404);
+  });
+});
+
+describe("planification : cas restants", () => {
+  it("aperçu sans changement ; tour dans le passé refusé ; rien à décaler", async () => {
+    const { stageId } = await env.tournament();
+    const empty = await env.request("POST", `/stages/${stageId}/schedule/preview`, {});
+    expect(empty.statusCode, empty.body).toBe(200);
+    const past = await env.request("POST", `/stages/${stageId}/schedule/preview`, {
+      tours: [{ round: 1, startsAt: "2020-01-01T10:00:00.000Z" }],
+    });
+    expect(past.statusCode).toBe(400);
+    const shift = await env.request("POST", `/stages/${stageId}/schedule/shift`, { minutes: 10 });
+    expect(shift.json().code).toBe("nothing_to_shift");
+  });
+});

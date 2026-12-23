@@ -1086,3 +1086,69 @@ describe("contrat OpenAPI", () => {
     expect(JSON.stringify(uploadOp.requestBody)).toContain("multipart/form-data");
   });
 });
+
+describe("décision d'un litige : cas refusés", () => {
+  const resolve = (disputeId: string, body: object) =>
+    request("POST", `/disputes/${disputeId}/resolve`, body);
+
+  it("litige inconnu, équipe étrangère, équipe sans déclaration, forfait d'une équipe étrangère", async () => {
+    expect((await resolve("inconnu", { decision: "REPLAY", note: "x" })).statusCode).toBe(404);
+    expect(
+      (await request("GET", "/tournaments/inconnu/result-declarations/pending")).statusCode,
+    ).toBe(404);
+    const { disputeId, tournamentId, a, b } = await disputed();
+    const other = repo.teams.find(
+      (x) => x.tournamentId === tournamentId && x.id !== a && x.id !== b,
+    )!.id;
+    const codeOf = async (body: object) => (await resolve(disputeId, body)).json().code;
+    expect(await codeOf({ decision: "ACCEPT_DECLARATION", teamId: other, note: "x" })).toBe(
+      "unknown_team",
+    );
+    expect(await codeOf({ decision: "FORFEIT", forfeitingTeamId: other, note: "x" })).toBe(
+      "unknown_team",
+    );
+  });
+
+  it("équipe du match sans déclaration ; décision rejouée sur un litige clos", async () => {
+    const s = await started();
+    expect((await declare(s.matchId, "capA")).statusCode).toBe(200);
+    const contested = await contest(s.matchId, "capB", { statement: "Score faux." });
+    expect(contested.statusCode, contested.body).toBe(200);
+    const disputeId = contested.json().dispute.id as string;
+    const noDecl = await resolve(disputeId, {
+      decision: "ACCEPT_DECLARATION",
+      teamId: s.b,
+      note: "x",
+    });
+    expect(noDecl.json().code).toBe("no_declaration");
+    const decision = { decision: "ACCEPT_DECLARATION", teamId: s.a, note: "x" };
+    expect((await resolve(disputeId, decision)).statusCode).toBe(200);
+    expect((await resolve(disputeId, decision)).json()).toMatchObject({ alreadyApplied: true });
+    expect((await resolve(disputeId, { decision: "REPLAY", note: "x" })).json().code).toBe(
+      "dispute_closed",
+    );
+  });
+
+  it("l'administrateur ne s'exprime pas au nom d'un camp", async () => {
+    const { disputeId } = await disputed();
+    const res = await request("POST", `/disputes/${disputeId}/statements`, { text: "Avis" });
+    expect(res.statusCode).toBe(403);
+  });
+});
+
+describe("preuves : cas restants", () => {
+  it("preuve inconnue (404) ; un lien ne se télécharge pas (404) ; retrait d'une preuve inconnue", async () => {
+    const { disputeId } = await disputed();
+    const url = (id: string) => `/disputes/${disputeId}/evidence/${id}`;
+    expect((await request("GET", url("inconnue"))).statusCode).toBe(404);
+    expect((await request("DELETE", url("inconnue"), undefined, "capA")).statusCode).toBe(404);
+    const link = await request(
+      "POST",
+      `/disputes/${disputeId}/evidence-links`,
+      { url: "https://exemple.test/video" },
+      "capA",
+    );
+    expect(link.statusCode, link.body).toBe(201);
+    expect((await request("GET", url(link.json().id))).statusCode).toBe(404);
+  });
+});

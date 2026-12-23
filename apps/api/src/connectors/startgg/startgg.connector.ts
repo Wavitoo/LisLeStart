@@ -27,6 +27,7 @@ import {
   tooLargeMessage,
   type ImportLimits,
 } from "../import.limits";
+import type { QuotaUsage } from "../rate-limiter";
 import type { StartggClient } from "./startgg.client";
 import {
   buildImportedTournament,
@@ -69,6 +70,11 @@ export class StartggConnector implements TournamentConnector {
 
   isConfigured(): boolean {
     return this.client !== null;
+  }
+
+  /** Quota restant de la fenêtre partagée, null sans jeton. */
+  quota(): Promise<QuotaUsage | null> {
+    return this.client?.quota() ?? Promise.resolve(null);
   }
 
   sourceUrl(sourceSlug: string | null): string | null {

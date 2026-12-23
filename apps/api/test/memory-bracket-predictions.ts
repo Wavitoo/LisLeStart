@@ -116,6 +116,10 @@ export class MemoryBracketPredictionsRepository extends BracketPredictionsReposi
         setMode: async (stageId, mode) => {
           (working.modes ??= {})[stageId] = mode;
         },
+        setSettings: async (stageId, settings) => {
+          const stage = this.base.stages.get(stageId);
+          if (stage) stage.settings = settings;
+        },
         counts: async (stageId) => {
           const ids = new Set(
             working.matches.filter((m) => m.stageId === stageId).map((m) => m.id),

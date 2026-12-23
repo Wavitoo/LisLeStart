@@ -14,6 +14,7 @@ import {
   jitteredBackoff,
   type BackoffPolicy,
   type MsClock,
+  type QuotaUsage,
   type RequestLimiter,
   type Sleeper,
 } from "../rate-limiter";
@@ -175,6 +176,11 @@ export class StartggClient {
 
   pageSize(list: PagedList): number {
     return this.pageSizes[list];
+  }
+
+  /** Quota restant du limiteur, ou null si le limiteur ne sait pas le lire. */
+  quota(): Promise<QuotaUsage | null> {
+    return this.limiter.usage?.() ?? Promise.resolve(null);
   }
 
   /**

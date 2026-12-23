@@ -210,6 +210,34 @@ export class RegistrationsController {
     return this.registrations.accept(id, registrationId, user);
   }
 
+  @Post(":id/registrations/:registrationId/waitlist")
+  @HttpCode(200)
+  @Roles("admin")
+  @tournamentParam
+  @registrationParam
+  @ApiOperation({
+    summary: "Met une demande en liste d'attente",
+    description:
+      "PENDING → WAITLISTED en fin de file : la personne sera promue automatiquement quand une " +
+      "place se libère. Idempotent pour une inscription déjà en attente.",
+  })
+  @ApiOkResponse({ type: AdminRegistrationDto })
+  @ApiUnauthorizedResponse(unauthorized)
+  @ApiForbiddenResponse(adminOnly)
+  @ApiNotFoundResponse({ description: "Tournoi ou inscription introuvable." })
+  @ApiConflictResponse({
+    type: RegistrationConflictDto,
+    description: "imported, frozen, not_pending.",
+  })
+  @ApiTooManyRequestsResponse(tooMany)
+  waitlist(
+    @Param("id") id: string,
+    @Param("registrationId") registrationId: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<AdminRegistrationView> {
+    return this.registrations.waitlist(id, registrationId, user);
+  }
+
   @Post(":id/registrations/:registrationId/reject")
   @HttpCode(200)
   @Roles("admin")

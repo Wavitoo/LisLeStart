@@ -118,7 +118,8 @@ export type RegistrationConflictCode =
   | "capacity_below_accepted"
   | "capacity_below_qualifiers"
   | "fields_locked"
-  | "no_show";
+  | "no_show"
+  | "not_pending";
 
 const conflict = (code: RegistrationConflictCode, message: string, errors?: FieldError[]) =>
   new ConflictException({ statusCode: 409, code, message, ...(errors ? { errors } : {}) });
@@ -397,6 +398,41 @@ export class RegistrationsService {
         after: { status: placed.status },
       });
       return this.adminView(tx, placed);
+    });
+  }
+
+  /**
+   * Met une demande PENDING en liste d'attente, en fin de file (#175). Elle sera promue comme les
+   * autres quand une place se libère. Idempotent pour une inscription déjà en attente.
+   */
+  async waitlist(
+    tournamentId: string,
+    id: string,
+    actor: AuthUser,
+  ): Promise<AdminRegistrationView> {
+    return this.registrations.transaction(async (tx) => {
+      await this.lockEditable(tx, tournamentId);
+      const registration = await tx.findById(tournamentId, id);
+      if (!registration) throw registrationNotFound();
+      if (registration.status === "waitlisted") return this.adminView(tx, registration);
+      if (registration.status !== "pending") {
+        throw conflict(
+          "not_pending",
+          "Seule une demande en attente de validation peut être mise en liste d'attente.",
+        );
+      }
+      if (await tx.isGenerated(tournamentId)) throw frozen();
+      const now = this.clock.now();
+      const updated = await tx.update(registration.id, {
+        status: "waitlisted",
+        waitlistedAt: now,
+        decidedAt: now,
+        decidedById: actor.id,
+      });
+      await this.record(tx, registration, actor.id, "registration.waitlisted", tournamentId, {
+        after: { status: "waitlisted" },
+      });
+      return this.adminView(tx, updated);
     });
   }
 

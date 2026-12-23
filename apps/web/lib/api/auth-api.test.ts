@@ -144,3 +144,41 @@ describe("createMockAuthApi", () => {
     expect(await api.me(created.session.id)).toBeNull();
   });
 });
+
+describe("client HTTP : cas restants", () => {
+  const api = createHttpAuthApi("http://api");
+  const credentials = { email: "a@b.fr", password: "p" };
+
+  it("400 sans erreur par champ, champ inconnu, 409 à la connexion, cookie sans durée", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(400, { message: "Corps invalide." })));
+    expect(await api.login(credentials, context)).toEqual({
+      ok: false,
+      message: "Corps invalide.",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(respond(400, { errors: [{ field: "x", message: "Refusé." }] })),
+    );
+    expect(await api.login(credentials, context)).toEqual({ ok: false, message: "Refusé." });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(400, null)));
+    expect((await api.login(credentials, context)).ok).toBe(false);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(409, {})));
+    expect(await api.login(credentials, context)).toEqual({ ok: false, message: MESSAGES.server });
+    expect(readSessionCookie(["sid=abc; Path=/"])?.maxAgeSeconds).toBeGreaterThan(0);
+  });
+
+  it("déconnexion silencieuse en panne, me : session, refus ou panne", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+    await expect(api.logout("sid-1")).resolves.toBeUndefined();
+    expect(await api.me("sid-1")).toBeNull();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(401, {})));
+    expect(await api.me("sid-1")).toBeNull();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(200, user)));
+    expect(await api.me("sid-1")).toEqual(user);
+  });
+
+  it("données simulées : session inconnue ou révoquée", async () => {
+    const mock = createMockAuthApi();
+    expect(await mock.me("inconnue")).toBeNull();
+  });
+});

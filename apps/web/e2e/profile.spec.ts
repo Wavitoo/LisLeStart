@@ -21,3 +21,12 @@ test("badges et titres : accessibles, titre choisi au clavier", async ({ page })
   await expect(page.getByRole("status")).toHaveText("Titre enregistré.");
   await expect(page.locator("p", { hasText: "Titre :" })).toHaveText("Titre :En feu");
 });
+
+test("profil : rang général, derniers pronostics et nouveaux badges", async ({ page }) => {
+  await loginAsAdmin(page, "/profil");
+  await expect(page.getByText("Rang général")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Derniers pronostics" })).toBeVisible();
+  for (const badge of ["Œil de lynx", "Arbre parfait", "Rassembleur"]) {
+    await expect(page.getByText(badge).first()).toBeVisible();
+  }
+});

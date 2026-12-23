@@ -5,7 +5,7 @@ import { Test } from "@nestjs/testing";
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { newSessionId, SessionStore } from "../src/auth/session.store";
-import { BadgesRepository } from "../src/badges/badges.repository";
+import { BadgesRepository, type RecentPredictionRow } from "../src/badges/badges.repository";
 import type { BadgeHistory } from "../src/badges/badges.rules";
 import {
   EmailTakenError,
@@ -118,6 +118,7 @@ export class MemoryRealtimeAccess extends RealtimeAccess {
 export class MemoryBadgesRepository extends BadgesRepository {
   readonly histories = new Map<string, BadgeHistory>();
   readonly titles = new Map<string, string | null>();
+  readonly recent = new Map<string, RecentPredictionRow[]>();
 
   async history(userId: string): Promise<BadgeHistory> {
     return this.histories.get(userId) ?? { predictions: [], pickems: [], wins: [] };
@@ -129,6 +130,10 @@ export class MemoryBadgesRepository extends BadgesRepository {
 
   async setTitle(userId: string, badgeId: string | null): Promise<void> {
     this.titles.set(userId, badgeId);
+  }
+
+  async recentPredictions(userId: string, limit: number): Promise<RecentPredictionRow[]> {
+    return (this.recent.get(userId) ?? []).slice(0, limit);
   }
 }
 

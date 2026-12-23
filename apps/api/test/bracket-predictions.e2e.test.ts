@@ -325,6 +325,54 @@ describe("mode de pronostic d'une phase (critère 2)", () => {
   });
 });
 
+describe("barème des pronostics d'une phase (#175)", () => {
+  const setScoring = (stageId: string, body: object, role: Role | null = "admin") =>
+    request("PUT", `/stages/${stageId}/prediction-scoring`, body, role);
+  const fixed = { winnerPoints: 3, exactScoreBonus: 1, progression: { type: "none" } };
+
+  it("l'administrateur règle le barème : enregistré dans les réglages, inscrit à l'audit", async () => {
+    const { stageId } = await seedStage();
+    const res = await setScoring(stageId, fixed);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual(fixed);
+    expect(repo.stages.get(stageId)?.settings).toMatchObject({ predictionScoring: fixed });
+    expect(
+      t.prisma.auditRows.filter((r) => r.action === "stage.predictionScoring.changed"),
+    ).toMatchObject([
+      {
+        actorId: ids.admin,
+        target: `stage:${stageId}`,
+        before: { winnerPoints: 10, exactScoreBonus: 5 },
+        after: fixed,
+      },
+    ]);
+  });
+
+  it("400 pour un barème invalide (message en français), rien n'est enregistré", async () => {
+    const { stageId } = await seedStage();
+    const res = await setScoring(stageId, { winnerPoints: -1, exactScoreBonus: 5 });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toMatch(/winnerPoints/);
+    expect(repo.stages.get(stageId)?.settings).not.toHaveProperty("predictionScoring");
+  });
+
+  it("401 sans session, 403 pour un joueur ou un spectateur, 404 pour une phase inconnue", async () => {
+    const { stageId } = await seedStage();
+    expect((await setScoring(stageId, fixed, null)).statusCode).toBe(401);
+    expect((await setScoring(stageId, fixed, "player")).statusCode).toBe(403);
+    expect((await setScoring(stageId, fixed, "spectator")).statusCode).toBe(403);
+    expect((await setScoring("inconnue", fixed)).statusCode).toBe(404);
+  });
+
+  it("409 une fois la phase verrouillée : des points acquis ne changent pas de règle", async () => {
+    const { stageId } = await seedStage();
+    clock.time = START;
+    const res = await setScoring(stageId, fixed);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "PHASE_COMMENCEE" });
+  });
+});
+
 describe("saisie d'un arbre complet (critère 1)", () => {
   async function bracketStage(options: StageOptions = {}) {
     const stage = await seedStage(options);
