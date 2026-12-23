@@ -24,6 +24,13 @@ export abstract class SyncScheduler {
   /** Passe immédiate (déclenchement manuel), en plus de la tâche répétable. */
   abstract trigger(tournamentId: string): Promise<void>;
   abstract stop(): Promise<void>;
+  /**
+   * Appelle `listener` dès que le planificateur est joignable, puis à chaque reconnexion : la
+   * connexion Redis est asynchrone, un `available()` lu au démarrage peut encore valoir false.
+   */
+  whenAvailable(listener: () => void): void {
+    listener();
+  }
 }
 
 interface MemoryJob {

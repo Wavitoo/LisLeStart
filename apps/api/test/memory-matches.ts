@@ -20,6 +20,7 @@ import {
   type StoredResultEvent,
   type StoredTeamEvent,
 } from "../src/matches/matches.repository";
+import type { BracketPointsUpdate } from "../src/matches/bracket-structure";
 import type { MemoryDisputesState } from "./memory-disputes";
 import type { MemoryScheduleState } from "./memory-schedule";
 import type { MemoryPrisma } from "./support";
@@ -307,16 +308,14 @@ export class MemoryMatchesRepository extends MatchesRepository {
           }
         }
       },
-      setBracketPredictionPoints: async (
-        id: string,
-        points: number | null,
-        breakdown: BracketPickPoints[],
-      ) => {
-        if (this.failOnBracketPoints)
+      setBracketPredictionPoints: async (updates: readonly BracketPointsUpdate[]) => {
+        if (this.failOnBracketPoints && updates.length > 0)
           throw new Error("Panne simulée pendant l'écriture des points.");
-        const row = bracketsOf(state).find((p) => p.id === id)!;
-        row.points = points;
-        row.pointsBreakdown = structuredClone(breakdown);
+        for (const { id, points, breakdown } of updates) {
+          const row = bracketsOf(state).find((p) => p.id === id)!;
+          row.points = points;
+          row.pointsBreakdown = structuredClone(breakdown);
+        }
       },
     };
     this.workingOf.set(tx, state);

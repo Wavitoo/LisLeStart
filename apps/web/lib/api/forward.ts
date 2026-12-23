@@ -32,10 +32,8 @@ async function relayHeaders(): Promise<Record<string, string> | null> {
 
 /** `fetch` vers l'API, avec l'IP du visiteur relayée quand le relais est configuré. */
 export async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const relay = await relayHeaders();
-  if (!relay) return fetch(url, init);
-  return fetch(url, {
-    ...init,
-    headers: { ...(init.headers as Record<string, string> | undefined), ...relay },
-  });
+  const headers = { ...(init.headers as Record<string, string> | undefined) };
+  // Fastify refuse un content-type JSON sans corps (accepter, liste d'attente, déconnexion…)
+  if (init.body == null) delete headers["content-type"];
+  return fetch(url, { ...init, headers: { ...headers, ...(await relayHeaders()) } });
 }

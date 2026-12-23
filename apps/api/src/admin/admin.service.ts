@@ -23,7 +23,8 @@ import type { StoredMatch, StoredSlot } from "../matches/matches.repository";
 import { stageScoring } from "../matches/prediction-points";
 import { PrismaService } from "../prisma/prisma.service";
 import { QualificationService } from "../qualification/qualification.service";
-import { seedingModeOf } from "../qualification/stage-settings";
+import { stageTeamsWhere } from "../matches/matches.repository";
+import { seedingModeOf, seedingOrderOf } from "../qualification/stage-settings";
 import { SYNC_ERROR_MESSAGES } from "../sync/sync.planner";
 import {
   PublicTournamentsService,
@@ -183,10 +184,15 @@ export class AdminService {
     const names = new Map(row.teams.map((t) => [t.id, t.name]));
     const lateOf = (matchId: string) =>
       row.competitionEvents.filter((e) => e.matchId === matchId).map((e) => e.teamId);
-    const accepted = row.registrations
-      .filter((r) => r.status === "ACCEPTED" && r.teamId)
-      .sort((a, b) => (a.team?.seed ?? Infinity) - (b.team?.seed ?? Infinity))
-      .map((r) => ({ id: r.teamId!, name: r.team?.name ?? r.user.displayName }));
+    // Même liste que la génération (équipes importées comprises), triée par tête de série
+    const seedable = await this.prisma.team.findMany({
+      where: stageTeamsWhere(id, row.checkInClosesAt),
+      select: { id: true, name: true, seed: true },
+      orderBy: { id: "asc" },
+    });
+    const accepted = seedable
+      .sort((a, b) => (a.seed ?? Infinity) - (b.seed ?? Infinity))
+      .map((t) => ({ id: t.id, name: t.name }));
     const seeding = await Promise.all(
       row.stages.map((stage, index) =>
         this.stageSeeding(stage, index === 0 ? accepted : null, names),
@@ -247,16 +253,21 @@ export class AdminService {
     accepted: { id: string; name: string }[] | null,
     names: Map<string, string>,
   ): Promise<StageSeeding> {
-    const mode = seedingModeOf(stage.settings as Record<string, unknown>) === "MANUAL";
+    const settings = stage.settings as Record<string, unknown>;
+    const mode = seedingModeOf(settings) === "MANUAL";
     const base = { stageId: stage.id, mode: mode ? ("manual" as const) : ("auto" as const) };
-    if (accepted) return { ...base, entrants: accepted, note: null };
+    // Ordre manuel enregistré (PUT /stages/:id/seeding) ; les équipes hors de cet ordre restent à la fin
+    const order = mode ? seedingOrderOf(settings) : null;
+    const rank = (id: string) => (order?.includes(id) ? order.indexOf(id) : Infinity);
+    const inOrder = (list: { id: string; name: string }[]) =>
+      order ? [...list].sort((a, b) => rank(a.id) - rank(b.id)) : list;
+    if (accepted) return { ...base, entrants: inOrder(accepted), note: null };
     if (!this.qualification) return { ...base, entrants: [], note: null };
     try {
       const preview = await this.qualification.preview(stage.id);
-      const entrants = preview.qualifiers.map((q) => ({
-        id: q.teamId,
-        name: names.get(q.teamId) ?? q.teamId,
-      }));
+      const entrants = inOrder(
+        preview.qualifiers.map((q) => ({ id: q.teamId, name: names.get(q.teamId) ?? q.teamId })),
+      );
       return {
         ...base,
         entrants,
@@ -381,6 +392,16 @@ export class AdminService {
         resultEvent: { select: { payload: true } },
       },
     });
+    const slotIdsOf = (slots: unknown) =>
+      (slots as StoredSlot[]).flatMap((s) => (s.participantId ? [s.participantId] : []));
+    const teamNames = new Map(
+      (
+        await this.prisma.team.findMany({
+          where: { id: { in: [...new Set(rows.flatMap((d) => slotIdsOf(d.match.slots)))] } },
+          select: { id: true, name: true },
+        })
+      ).map((t) => [t.id, t.name]),
+    );
     return rows.map((d) => {
       const { match } = d;
       const slotIds = (match.slots as unknown as StoredSlot[]).map((s) => s.participantId);
@@ -399,6 +420,7 @@ export class AdminService {
         bestOf: match.bestOf,
         status: d.status === "OPEN" ? "open" : "resolved",
         openedAt: d.openedAt.toISOString(),
+        participants: slotIdsOf(match.slots).map((id) => ({ id, name: teamNames.get(id) ?? id })),
         declarations: d.declarations.map((decl) => ({
           participantId: decl.teamId,
           participantName: decl.team.name,

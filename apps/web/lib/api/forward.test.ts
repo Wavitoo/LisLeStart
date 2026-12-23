@@ -55,8 +55,14 @@ describe("apiFetch", () => {
 
   it("pas d'IP connue ou hors requête : rien n'est relayé", async () => {
     vi.stubEnv("WEB_PROXY_SECRET", "secret-de-relais");
-    expect((await call())[1]).toEqual({});
+    expect((await call())[1]).toEqual({ headers: {} });
     outsideRequest = true;
-    expect((await call())[1]).toEqual({});
+    expect((await call())[1]).toEqual({ headers: {} });
+  });
+
+  it("content-type JSON retiré quand il n'y a pas de corps (refusé par l'API)", async () => {
+    const headers = { "content-type": "application/json", cookie: "sid=1" };
+    expect((await call({ method: "POST", headers }))[1].headers).toEqual({ cookie: "sid=1" });
+    expect((await call({ method: "POST", headers, body: "{}" }))[1].headers).toEqual(headers);
   });
 });

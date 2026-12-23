@@ -4,7 +4,9 @@
     "module": "CommonJS",
     "moduleResolution": "Node",
     "outDir": "dist",
-    "rootDir": ".",
+    // ".." et @/lib : les tests *.contract.test.ts valident les vrais clients du web (le build garde src)
+    "rootDir": "..",
+    "paths": { "@/lib/*": ["../web/lib/*"] },
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "declaration": false

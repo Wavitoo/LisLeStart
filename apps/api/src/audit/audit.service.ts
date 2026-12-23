@@ -40,6 +40,8 @@ export const AUDIT_ACTIONS = [
   "registration.rejected",
   /** Demande mise en liste d'attente par un administrateur (#175). */
   "registration.waitlisted",
+  /** Demande refusée ou en liste d'attente remise à valider par un administrateur. */
+  "registration.reopened",
   "registration.removed",
   "registration.promoted",
   "registration.settings.changed",

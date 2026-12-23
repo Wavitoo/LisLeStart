@@ -1,5 +1,31 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CreateTournamentInput } from "@lislestart/shared";
 import { createHttpAdminApi, nextEdition, toGames } from "./admin-api";
+
+const TOURNAMENT: CreateTournamentInput = {
+  name: "X",
+  gameId: "g1",
+  startsAt: "2027-01-10T14:00:00.000Z",
+  endsAt: "2027-01-10T20:00:00.000Z",
+  location: "online",
+  visibility: "public",
+  description: null,
+  rules: null,
+  participantMode: "solo",
+  teamSize: null,
+  registrationMode: "open",
+  capacity: 8,
+  waitlist: false,
+  checkInMinutes: null,
+  customFields: [],
+  stages: [
+    {
+      format: "single_elimination",
+      startsOn: null,
+      settings: { bestOf: 3, finalBestOf: 3, seeding: "auto", stations: "" },
+    },
+  ],
+};
 
 describe("toGames", () => {
   it("BO1 : le score est celui de l'unique manche", () => {
@@ -46,6 +72,43 @@ describe("routes de l'API réellement appelées", () => {
     vi.unstubAllGlobals();
   });
   const api = createHttpAdminApi("http://api", "sid=x");
+
+  it("création : POST au format de l'API, puis inscription, check-in et champs en PUT", async () => {
+    vi.stubGlobal("fetch", respond({ id: "t9", name: "X" }, 201));
+    const result = await api.createTournament({
+      ...TOURNAMENT,
+      registrationMode: "approval",
+      checkInMinutes: 30,
+      customFields: [{ label: "Pseudo", required: true }],
+    });
+    expect(result).toEqual({ ok: true, tournament: { id: "t9", name: "X" } });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST http://api/tournaments",
+      "PUT http://api/tournaments/t9/registration-settings",
+      "PUT http://api/tournaments/t9/check-in-settings",
+      "PUT http://api/tournaments/t9/registration-fields",
+    ]);
+    expect(calls[0]?.body).not.toHaveProperty("teamSize");
+    expect(calls[1]?.body).toEqual({ mode: "validation" });
+    expect(calls[2]?.body).toEqual({
+      opensAt: "2027-01-10T13:30:00.000Z",
+      closesAt: "2027-01-10T14:00:00.000Z",
+    });
+  });
+
+  it("création : un réglage refusé après coup est signalé, sans faire republier", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "t9", name: "X" }), { status: 201 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await api.createTournament(TOURNAMENT);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      ok: true,
+      warning: expect.stringMatching(/le mode d'inscription n'a pas pu être enregistré/),
+    });
+  });
 
   it("journal d'audit : GET /audit avec filtres et curseur", async () => {
     vi.stubGlobal("fetch", respond([]));
@@ -183,22 +246,22 @@ describe("routes de l'API réellement appelées", () => {
     await api.setRegistrationStatus("t1", "r1", "approved");
     await api.setRegistrationStatus("t1", "r1", "refused");
     await api.setRegistrationStatus("t1", "r1", "waitlisted");
-    const back = await api.setRegistrationStatus("t1", "r1", "pending");
+    await api.setRegistrationStatus("t1", "r1", "pending");
     const window = { opensAt: "2027-01-23T09:00:00.000Z", closesAt: "2027-01-23T10:00:00.000Z" };
-    await api.setCheckIn("t1", window);
-    await api.setCheckIn("t1", null);
+    expect((await api.setCheckIn("t1", window)).message).toBe("Check-in enregistré.");
+    expect((await api.setCheckIn("t1", null)).message).toBe("Check-in désactivé.");
     await api.replaceAbsent("t1");
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       "POST http://api/tournaments/t1/registrations/r1/accept",
       "POST http://api/tournaments/t1/registrations/r1/reject",
       "POST http://api/tournaments/t1/registrations/r1/waitlist",
+      "POST http://api/tournaments/t1/registrations/r1/reopen",
       "PUT http://api/tournaments/t1/check-in-settings",
       "PUT http://api/tournaments/t1/check-in-settings",
       "POST http://api/tournaments/t1/check-in/process",
     ]);
-    expect(back.ok).toBe(false);
-    expect(calls[3]?.body).toEqual(window);
-    expect(calls[4]?.body).toBeNull();
+    expect(calls[4]?.body).toEqual(window);
+    expect(calls[5]?.body).toBeNull();
   });
 
   it("mode et barème de pronostic d'une étape", async () => {
@@ -369,19 +432,27 @@ describe("client HTTP : lectures, erreurs et panne réseau", () => {
 
   it.each([
     [400, { message: "Nom requis" }, /Le serveur a refusé le tournoi : Nom requis/],
+    [
+      400,
+      {
+        message: "Certains champs sont invalides.",
+        errors: [{ field: "name", message: "Trop court." }],
+      },
+      /invalides\. name : Trop court\./,
+    ],
     [400, {}, /publication a échoué/],
     [401, {}, /session a expiré/],
     [403, {}, /Seul un administrateur/],
     [429, {}, /Trop de requêtes/],
   ])("création de tournoi refusée (%i)", async (status, body, message) => {
     reply(status, body);
-    const result = await api.createTournament({ name: "X" } as never);
+    const result = await api.createTournament(TOURNAMENT);
     expect(result).toMatchObject({ ok: false, message: expect.stringMatching(message) });
   });
 
   it("création de tournoi : identifiant renvoyé ; panne réseau", async () => {
     reply(201, { id: "t9", name: "X" });
-    expect(await api.createTournament({ name: "X" } as never)).toEqual({
+    expect(await api.createTournament(TOURNAMENT)).toEqual({
       ok: true,
       tournament: { id: "t9", name: "X" },
     });
@@ -389,7 +460,7 @@ describe("client HTTP : lectures, erreurs et panne réseau", () => {
       "fetch",
       vi.fn(async () => Promise.reject(new Error("réseau"))),
     );
-    expect((await api.createTournament({ name: "X" } as never)).ok).toBe(false);
+    expect((await api.createTournament(TOURNAMENT)).ok).toBe(false);
   });
 
   it("start.gg : événement introuvable, résolution refusée, duplication sans identifiant", async () => {

@@ -226,7 +226,18 @@ describe("AdminService : lectures du back-office", () => {
       },
     ];
     const findMany = vi.fn(async (_args?: unknown) => rows);
-    const res = await service({ dispute: { findMany } }).disputes();
+    const team = {
+      findMany: async () => [
+        { id: "a", name: "A" },
+        { id: "b", name: "B" },
+      ],
+    };
+    const res = await service({ dispute: { findMany }, team }).disputes();
+    // Sans aucune déclaration (contestation seule), les deux camps restent proposés à l'arbitrage
+    expect(res[2]!.participants).toEqual([
+      { id: "a", name: "A" },
+      { id: "b", name: "B" },
+    ]);
     expect(res[0]!.declarations[0]).toMatchObject({
       declaredBy: "A",
       evidence: { note: "Capture fournie.", url: null },
@@ -238,7 +249,7 @@ describe("AdminService : lectures du back-office", () => {
     expect(res[0]!.decision).toMatchObject({ comment: "" });
     expect(res[1]!.decision).toEqual({ scores: [], comment: "ok", decidedAt: NOW.toISOString() });
     expect(res[2]!.decision).toBeNull();
-    await service({ dispute: { findMany } }).disputes(true);
+    await service({ dispute: { findMany }, team }).disputes(true);
     expect(findMany.mock.calls[1]![0]).toMatchObject({ where: { status: "OPEN" } });
   });
 
@@ -311,14 +322,27 @@ describe("AdminService : lectures du back-office", () => {
       .mockResolvedValueOnce({ qualifiers: [{ teamId: "a" }, { teamId: "inconnue" }] })
       .mockResolvedValueOnce({ qualifiers: [] })
       .mockRejectedValueOnce(new Error("pas de règle"));
-    const prisma = { tournament: { findUniqueOrThrow: vi.fn(async () => row) } };
+    // Équipes de la génération : inscrites acceptées et importée « c » (sans inscription ni seed)
+    const teams = vi.fn(async () => [
+      { id: "a", name: "A", seed: 2 },
+      { id: "b", name: "B", seed: 1 },
+      { id: "c", name: "Importée", seed: null },
+    ]);
+    const prisma = {
+      tournament: { findUniqueOrThrow: vi.fn(async () => row) },
+      team: { findMany: teams },
+    };
     const detail = await service(prisma, { qualification: { preview } as never }).tournament("t1");
+    // Check-in fermé à une date : seules les équipes présentes, comme la génération
+    expect(teams).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ checkedIn: true }) }),
+    );
     expect(detail.registrations.map((r) => r.name)).toEqual(["B", "U2"]);
     expect(detail.registrations[0]!.answers).toEqual([{ label: "Pseudo", value: "x" }]);
     expect(detail.checkIn).toEqual({ opensAt: NOW.toISOString(), closesAt: NOW.toISOString() });
     expect(detail.seeding[0]).toMatchObject({
       mode: "manual",
-      entrants: [{ id: "b" }, { id: "a" }],
+      entrants: [{ id: "b" }, { id: "a" }, { id: "c", name: "Importée" }],
       note: null,
     });
     expect(detail.seeding[1]!.entrants).toEqual([
@@ -336,9 +360,29 @@ describe("AdminService : lectures du back-office", () => {
 
     const noQual = await service({
       tournament: { findUniqueOrThrow: async () => ({ ...row, checkInClosesAt: null }) },
+      team: { findMany: teams },
     }).tournament("t1");
     expect(noQual.checkIn).toBeNull();
     expect(noQual.seeding[1]).toMatchObject({ entrants: [], note: null });
+
+    // Ordre manuel enregistré : la vue le suit (inconnus de l'ordre à la fin), phase 1 et suivantes
+    const ordered = {
+      ...row,
+      stages: [
+        { ...row.stages[0]!, settings: { seeding: "manual", seedingOrder: ["a", "b"] } },
+        { ...row.stages[1]!, settings: { seeding: "manual", seedingOrder: ["inconnue"] } },
+      ],
+    };
+    const manual = await service(
+      { tournament: { findUniqueOrThrow: async () => ordered }, team: { findMany: teams } },
+      {
+        qualification: {
+          preview: async () => ({ qualifiers: [{ teamId: "a" }, { teamId: "inconnue" }] }),
+        } as never,
+      },
+    ).tournament("t1");
+    expect(manual.seeding[0]!.entrants.map((e) => e.id)).toEqual(["a", "b", "c"]);
+    expect(manual.seeding[1]!.entrants.map((e) => e.id)).toEqual(["inconnue", "a"]);
   });
 
   it("overview : matchs en attente, litiges ouverts et derniers imports", async () => {
@@ -358,6 +402,7 @@ describe("AdminService : lectures du back-office", () => {
         ]),
       },
       dispute: { findMany: vi.fn(async () => []) },
+      team: { findMany: vi.fn(async () => []) },
     };
     const res = await service(prisma, { connectors: registry([]) }).overview();
     expect(res.serverTime).toBe(NOW.toISOString());

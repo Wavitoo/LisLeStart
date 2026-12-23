@@ -228,6 +228,9 @@ export class RegistrationConflictDto {
       "fields_locked",
       "no_show",
       "not_pending",
+      "not_reopenable",
+      "full",
+      "places_available",
     ],
     example: "closed",
   })

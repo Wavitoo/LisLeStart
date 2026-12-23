@@ -64,6 +64,7 @@ const NEXT_STATUSES: Record<RegistrationStatus, [RegistrationStatus, string][]> 
   approved: [["refused", "Retirer"]],
   waitlisted: [
     ["approved", "Accepter"],
+    ["pending", "Rouvrir"],
     ["refused", "Refuser"],
   ],
   refused: [["pending", "Rouvrir"]],
@@ -255,8 +256,9 @@ export default async function ManageTournamentPage({ params }: Props) {
                 </h3>
                 {stage.note && <p className="type-body-s text-fg-muted">{stage.note}</p>}
                 <SeedingEditor
-                  // Remonté quand le mode ou l'ensemble des qualifiés change, pas l'ordre (garde le message)
-                  key={`${stage.mode}-${stage.entrants
+                  // Remonté quand l'ensemble des qualifiés change, pas l'ordre ni le mode qu'on vient
+                  // d'enregistrer : le message « Seeding enregistré. » reste affiché
+                  key={`${stage.entrants
                     .map((e) => e.id)
                     .sort()
                     .join()}`}

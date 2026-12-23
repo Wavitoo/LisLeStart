@@ -59,14 +59,6 @@ test("filtrer les tournois par source", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Dupliquer/ })).toHaveCount(0);
 });
 
-test("accepter une inscription en attente", async ({ page }) => {
-  await openAsAdmin(page, "/admin/tournois/coupe-hiver");
-  await page.getByRole("button", { name: "Accepter Les Marmottes" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Les Marmottes" })).toContainText(
-    "acceptée",
-  );
-});
-
 test("l'import CSV montre l'aperçu de la plateforme avant d'appliquer", async ({ page }) => {
   await openAsAdmin(page, "/admin/tournois/coupe-hiver");
   const content = page.getByLabel("Ou colle le contenu");
@@ -77,7 +69,7 @@ test("l'import CSV montre l'aperçu de la plateforme avant d'appliquer", async (
   await content.fill("name,seed\nNouvelle équipe,40");
   await page.getByRole("button", { name: "Vérifier le fichier" }).click();
   await page.getByRole("button", { name: "Valider l'import (1 ligne)" }).click();
-  await expect(page.getByText("Import validé : 1 ligne(s).")).toBeVisible();
+  await expect(page.getByText("Import validé : même recalcul qu'une saisie.")).toBeVisible();
 });
 
 test("publier une question Pick'em", async ({ page }) => {
@@ -94,7 +86,7 @@ test("trancher un litige", async ({ page }) => {
     .getByLabel("Motif de la décision")
     .fill("Capture d'écran vérifiée : la manche 3 est valide.");
   await page.getByRole("button", { name: /^Trancher/ }).click();
-  await expect(page.getByText(/recalculés/)).toBeVisible();
+  await expect(page.getByText("Décision enregistrée, recalcul lancé.")).toBeVisible();
 });
 
 test("start.gg ne répond pas : message et cache", async ({ page }) => {

@@ -84,6 +84,10 @@ export interface TeamsTransaction extends RegistrationsTransaction {
   teamOfUser(tournamentId: string, userId: string): Promise<StoredTeam | null>;
   /** Membres, capitaine compris, par date d'arrivée. */
   members(teamId: string): Promise<StoredMember[]>;
+  /** Équipes et membres de plusieurs équipes en deux requêtes (rapports par tournoi). */
+  teamsWithMembers(
+    teamIds: readonly string[],
+  ): Promise<Map<string, { team: StoredTeam; members: StoredMember[] }>>;
   /**
    * Crée l'équipe et son capitaine (titulaire).
    * @throws TeamNameTakenError | AlreadyInTeamError
@@ -272,6 +276,24 @@ export class PrismaTeamsTransaction
       orderBy: memberOrder,
     });
     return rows.map(toMember);
+  }
+
+  async teamsWithMembers(teamIds: readonly string[]) {
+    const ids = [...teamIds];
+    const [teams, members] = await Promise.all([
+      this.db.team.findMany({ where: { id: { in: ids } }, select: teamSelect }),
+      this.db.teamMember.findMany({
+        where: { teamId: { in: ids } },
+        select: { ...memberSelect, teamId: true },
+        orderBy: memberOrder,
+      }),
+    ]);
+    return new Map(
+      teams.map((team) => [
+        team.id,
+        { team, members: members.filter((m) => m.teamId === team.id).map(toMember) },
+      ]),
+    );
   }
 
   async createTeam(input: {

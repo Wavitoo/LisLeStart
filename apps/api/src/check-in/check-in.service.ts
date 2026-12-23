@@ -896,10 +896,12 @@ export class CheckInService implements OnApplicationBootstrap, OnApplicationShut
     for (const r of await tx.registrationsWithStatus(t.id, ["accepted", "no_show", "waitlisted"])) {
       if (r.replacesRegistrationId) replacedBy.set(r.replacesRegistrationId, r.id);
     }
+    const teams = await tx.teamsWithMembers(rows.flatMap((r) => (r.teamId ? [r.teamId] : [])));
     const out: CheckInReportRow[] = [];
     for (const r of rows) {
-      const team = r.teamId ? await tx.findTeam(r.teamId) : null;
-      const members = r.teamId ? await tx.members(r.teamId) : [];
+      const loaded = r.teamId ? teams.get(r.teamId) : undefined;
+      const team = loaded?.team ?? null;
+      const members = loaded?.members ?? [];
       const deadline = t.checkIn ? deadlineOf(r, t.checkIn) : null;
       out.push({
         registrationId: r.id,

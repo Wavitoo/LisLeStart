@@ -191,7 +191,8 @@ export class RegistrationsController {
     summary: "Accepte une demande (mode validation)",
     description:
       "ACCEPTED s'il reste une place (équipe solo créée), sinon WAITLISTED : la personne sera " +
-      "promue automatiquement. Idempotent pour une inscription déjà admise.",
+      "promue automatiquement. Depuis la liste d'attente : ACCEPTED sur une place libre, " +
+      "sinon 409 full. Idempotent pour une inscription déjà acceptée.",
   })
   @ApiOkResponse({ type: AdminRegistrationDto })
   @ApiUnauthorizedResponse(unauthorized)
@@ -199,7 +200,7 @@ export class RegistrationsController {
   @ApiNotFoundResponse({ description: "Tournoi ou inscription introuvable." })
   @ApiConflictResponse({
     type: RegistrationConflictDto,
-    description: "imported, frozen, rejected, cancelled.",
+    description: "imported, frozen, rejected, cancelled, full.",
   })
   @ApiTooManyRequestsResponse(tooMany)
   accept(
@@ -219,7 +220,8 @@ export class RegistrationsController {
     summary: "Met une demande en liste d'attente",
     description:
       "PENDING → WAITLISTED en fin de file : la personne sera promue automatiquement quand une " +
-      "place se libère. Idempotent pour une inscription déjà en attente.",
+      "place se libère. Refusé (409 places_available) tant qu'il reste des places libres. " +
+      "Idempotent pour une inscription déjà en attente.",
   })
   @ApiOkResponse({ type: AdminRegistrationDto })
   @ApiUnauthorizedResponse(unauthorized)
@@ -227,7 +229,7 @@ export class RegistrationsController {
   @ApiNotFoundResponse({ description: "Tournoi ou inscription introuvable." })
   @ApiConflictResponse({
     type: RegistrationConflictDto,
-    description: "imported, frozen, not_pending.",
+    description: "imported, frozen, not_pending, places_available.",
   })
   @ApiTooManyRequestsResponse(tooMany)
   waitlist(
@@ -236,6 +238,34 @@ export class RegistrationsController {
     @CurrentUser() user: AuthUser,
   ): Promise<AdminRegistrationView> {
     return this.registrations.waitlist(id, registrationId, user);
+  }
+
+  @Post(":id/registrations/:registrationId/reopen")
+  @HttpCode(200)
+  @Roles("admin")
+  @tournamentParam
+  @registrationParam
+  @ApiOperation({
+    summary: "Remet une inscription à valider",
+    description:
+      "REJECTED ou WAITLISTED → PENDING : la demande revient à valider, sans place réservée. " +
+      "Idempotent pour une demande déjà à valider.",
+  })
+  @ApiOkResponse({ type: AdminRegistrationDto })
+  @ApiUnauthorizedResponse(unauthorized)
+  @ApiForbiddenResponse(adminOnly)
+  @ApiNotFoundResponse({ description: "Tournoi ou inscription introuvable." })
+  @ApiConflictResponse({
+    type: RegistrationConflictDto,
+    description: "imported, frozen, not_reopenable.",
+  })
+  @ApiTooManyRequestsResponse(tooMany)
+  reopen(
+    @Param("id") id: string,
+    @Param("registrationId") registrationId: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<AdminRegistrationView> {
+    return this.registrations.reopen(id, registrationId, user);
   }
 
   @Post(":id/registrations/:registrationId/reject")

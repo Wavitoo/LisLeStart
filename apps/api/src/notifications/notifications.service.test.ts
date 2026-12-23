@@ -26,6 +26,7 @@ function make(available: boolean) {
       throw new Error("redis");
     }),
     start: vi.fn(async () => undefined),
+    whenAvailable: (listener: () => void) => listener(),
     schedule: vi.fn(async () => undefined),
   };
   const service = new NotificationsService(

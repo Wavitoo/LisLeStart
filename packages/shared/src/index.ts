@@ -907,6 +907,8 @@ export interface Dispute {
   bestOf: number;
   status: DisputeStatus;
   openedAt: string;
+  /** Participants du match, dans l'ordre des emplacements (celui des scores). */
+  participants: { id: string; name: string }[];
   declarations: DisputeDeclaration[];
   decision: { scores: number[]; comment: string; decidedAt: string } | null;
 }

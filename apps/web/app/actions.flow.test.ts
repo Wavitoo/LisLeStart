@@ -116,7 +116,7 @@ describe("back-office", () => {
         )
       ).ok,
     ).toBe(true);
-    expect((await admin.replaceAbsent(null, form(t))).message).toBe("Aucun absent à remplacer.");
+    expect((await admin.replaceAbsent(null, form(t))).message).toBe("Absents remplacés.");
   });
 
   it("planning : heure invalide, durée hors limites, poste et seeding", async () => {
@@ -147,7 +147,7 @@ describe("back-office", () => {
           }),
         )
       ).message,
-    ).toMatch(/planning enregistré/);
+    ).toBe("Match planifié.");
     expect((await admin.setSeeding(null, form({ stageId: "oe-stage-1", mode: "auto" }))).ok).toBe(
       true,
     );

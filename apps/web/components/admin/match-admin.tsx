@@ -98,6 +98,8 @@ export function MatchAdmin({
               {(a11y) => (
                 <select
                   {...a11y}
+                  // Nouvelle clé = nouveau défaut : le reset du formulaire après l'action garde le poste enregistré
+                  key={match.stationId ?? ""}
                   name="stationId"
                   defaultValue={match.stationId ?? ""}
                   className={cx(controlClass, "type-body-m")}

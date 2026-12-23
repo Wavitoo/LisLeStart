@@ -23,9 +23,10 @@ import type {
 import { MESSAGES } from "./auth-api";
 import { createMockAdminStore } from "./mock-admin";
 import { apiFetch } from "./forward";
+import { toApiTournament } from "./tournament-payload";
 
 /** Réponses des connecteurs (`GET /connectors/:id/search`, `POST /connectors/:id/resolve`). */
-interface ConnectorSearchPage {
+export interface ConnectorSearchPage {
   results: {
     reference: string;
     name: string;
@@ -34,14 +35,14 @@ interface ConnectorSearchPage {
     url: string | null;
   }[];
 }
-interface ConnectorPreview {
+export interface ConnectorPreview {
   events: { reference: string }[];
   selected: { event: { reference: string } } | null;
 }
 
 /** Résultat d'une création : le formulaire affiche `message` en haut de page en cas d'échec. */
 export type CreateTournamentResult =
-  { ok: true; tournament: CreatedTournament } | { ok: false; message: string };
+  { ok: true; tournament: CreatedTournament; warning?: string } | { ok: false; message: string };
 
 /** Résultat d'une écriture du back-office, affiché à côté du bouton qui l'a lancée. */
 export type WriteResult = { ok: boolean; message: string };
@@ -211,9 +212,18 @@ export const ADMIN_ONLY_WRITE: WriteResult = {
 };
 
 function serverDetail(body: unknown): string | null {
-  const message = (body as { message?: unknown } | null)?.message;
+  const { message, errors } = (body ?? {}) as { message?: unknown; errors?: unknown };
   if (!message) return null;
-  return Array.isArray(message) ? message.join(" ") : String(message);
+  const text = Array.isArray(message) ? message.join(" ") : String(message);
+  // Erreurs par champ de l'API (400) : on les montre, sinon « Certains champs sont invalides » seul
+  const details = Array.isArray(errors)
+    ? errors
+        .map((e: { field?: unknown; message?: unknown }) =>
+          e?.message ? `${e.field ? `${String(e.field)} : ` : ""}${String(e.message)}` : null,
+        )
+        .filter(Boolean)
+    : [];
+  return details.length ? `${text} ${details.join(" ; ")}` : text;
 }
 
 function errorMessage(status: number, body: unknown): string {
@@ -290,12 +300,13 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
     tournament: (id) => read<AdminTournamentDetail>(`/admin/tournaments/${enc(id)}`),
 
     async createTournament(input) {
+      const api = toApiTournament(input);
       let response: Response;
       try {
         response = await apiFetch(`${baseUrl}/tournaments`, {
           method: "POST",
           headers,
-          body: JSON.stringify(input),
+          body: JSON.stringify(api.body),
           cache: "no-store",
         });
       } catch {
@@ -303,7 +314,25 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
       }
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) return { ok: false, message: errorMessage(response.status, body) };
-      return { ok: true, tournament: body as CreatedTournament };
+      const tournament = body as CreatedTournament;
+      // Réglages posés après coup : un échec ne doit pas faire republier (doublon), on l'annonce
+      const path = `/tournaments/${enc(tournament.id)}`;
+      const failed: string[] = [];
+      const steps: [string, string, object | null][] = [
+        ["le mode d'inscription", `${path}/registration-settings`, api.registration],
+        ["le check-in", `${path}/check-in-settings`, api.checkIn],
+        ["les champs personnalisés", `${path}/registration-fields`, api.fields],
+      ];
+      for (const [label, url, payload] of steps) {
+        if (payload && !(await write("PUT", url, payload, "")).ok) failed.push(label);
+      }
+      return failed.length
+        ? {
+            ok: true,
+            tournament,
+            warning: `Le tournoi est créé, mais ${failed.join(", ")} n'a pas pu être enregistré : ne le republie pas, il existe déjà.`,
+          }
+        : { ok: true, tournament };
     },
 
     async duplicateTournament(id, edition) {
@@ -328,10 +357,15 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
       if (status === "refused") return write("POST", `${path}/reject`, {}, "Inscription refusée.");
       if (status === "waitlisted")
         return write("POST", `${path}/waitlist`, undefined, "Inscription mise en liste d'attente.");
-      return { ok: false, message: "Une demande ne peut pas revenir en attente de validation." };
+      return write("POST", `${path}/reopen`, undefined, "Inscription remise à valider.");
     },
     setCheckIn: (id, window) =>
-      write("PUT", `/tournaments/${enc(id)}/check-in-settings`, window, "Check-in enregistré."),
+      write(
+        "PUT",
+        `/tournaments/${enc(id)}/check-in-settings`,
+        window,
+        window ? "Check-in enregistré." : "Check-in désactivé.",
+      ),
     replaceAbsent: (id) =>
       write("POST", `/tournaments/${enc(id)}/check-in/process`, undefined, "Absents remplacés."),
     setSeeding: (stageId, mode, order) =>

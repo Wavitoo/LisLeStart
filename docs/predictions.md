@@ -420,13 +420,13 @@ Le constructeur ne propose que les questions réellement résolubles avec les do
 
 Le moteur pur (`packages/engine/src/pickem.ts`) décide de tout ; l'API ne fait que lire et écrire. Une question stocke dans `PickemQuestion.config` son titre, ses options (figées à la création), son sujet et sa portée (`stageId`, null = tout le tournoi).
 
-| Modèle         | Sujets (`subject`)                       | Options                     | Bonne réponse                                                                        |
-| -------------- | ---------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------ |
-| `most_picked`  | clé d'une statistique à choix            | les choix de la statistique | valeur la plus fréquente sur les manches ; ex æquo : toutes sont justes              |
-| `best_on_stat` | clé d'une statistique joueur ou chiffrée | joueurs (joueur) ou équipes | joueur le plus souvent désigné ; chiffrée : total des manches **gagnées** par équipe |
-| `total`        | `decider_matches`                        | 4 tranches (`b0`…`b3`)      | nombre de matchs allés jusqu'à la manche décisive                                    |
-| `ranking`      | `winner`, `top4`, `upset`                | les équipes                 | vainqueur de la finale, demi-finalistes, vainqueur au plus grand écart de seed       |
-| `yes_no`       | `final_sweep`, `top_seed_wins`           | `yes`, `no`                 | finale sans manche perdue ; tête de série n°1 vainqueur                              |
+| Modèle         | Sujets (`subject`)                       | Options                     | Bonne réponse                                                                                                                               |
+| -------------- | ---------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `most_picked`  | clé d'une statistique à choix            | les choix de la statistique | valeur la plus fréquente sur les manches ; ex æquo : toutes sont justes                                                                     |
+| `best_on_stat` | clé d'une statistique joueur ou chiffrée | joueurs (joueur) ou équipes | joueur le plus souvent désigné ; chiffrée : total des manches **gagnées** par équipe                                                        |
+| `total`        | `decider_matches`                        | 4 tranches (`b0`…`b3`)      | nombre de matchs allés jusqu'à la manche décisive, d'après le score en manches (ou le détail des manches) ; annulée si aucun n'a été relevé |
+| `ranking`      | `winner`, `top4`, `upset`                | les équipes                 | vainqueur de la finale, demi-finalistes, vainqueur au plus grand écart de seed                                                              |
+| `yes_no`       | `final_sweep`, `top_seed_wins`           | `yes`, `no`                 | finale sans manche perdue ; tête de série n°1 vainqueur                                                                                     |
 
 **Refus à la création** (400, message par champ `subject`) : statistique non relevée pour le jeu (ou tournoi importé, sans statistiques), phase sans finale pour `ranking` et `yes_no` (poules, suisse, FFA), tournoi sans match à plusieurs manches pour `total`, moins de deux choix.
 

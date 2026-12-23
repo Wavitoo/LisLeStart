@@ -45,6 +45,13 @@ export class BullMqSyncScheduler extends SyncScheduler {
     this.handler = handler;
   }
 
+  override whenAvailable(listener: () => void): void {
+    if (!this.redis.enabled) return;
+    this.redis.readyListeners.push(listener);
+    if (this.redis.isReady()) listener();
+    else this.redis.get(); // lance la connexion si personne ne l'a encore fait
+  }
+
   async schedule(tournamentId: string, everyMs: number, firstRunAt: Date): Promise<void> {
     const queue = this.ensureQueue();
     await queue.upsertJobScheduler(

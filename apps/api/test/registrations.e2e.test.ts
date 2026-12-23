@@ -290,18 +290,24 @@ describe("administration", () => {
 });
 
 describe("liste d'attente par l'administrateur (#175)", () => {
-  it("PENDING → WAITLISTED, idempotent, 409 sur une inscription acceptée, 403 hors admin", async () => {
-    await call("PUT", `/tournaments/${T}/registration-settings`, "admin", {
-      mode: "validation",
-      capacity: 8,
-    });
-    const pending = await call("POST", `/tournaments/${T}/registrations`, "player", {
-      answers: { poste: "A" },
-    });
-    const id = pending.json().id as string;
+  it("PENDING → WAITLISTED quand c'est complet ; 409 s'il reste des places ou si déjà acceptée", async () => {
+    await call("PUT", `/tournaments/${T}/registration-settings`, "admin", { mode: "validation" });
+    repo.addTournament({ id: T, mode: "validation", capacity: 1 }); // l'API impose 2 places minimum
+    const id = (
+      await call("POST", `/tournaments/${T}/registrations`, "player", { answers: { poste: "A" } })
+    ).json().id as string;
+    const otherId = (
+      await call("POST", `/tournaments/${T}/registrations`, "other", { answers: { poste: "B" } })
+    ).json().id as string;
     const url = `/tournaments/${T}/registrations/${id}/waitlist`;
     expect((await call("POST", url, "player")).statusCode).toBe(403);
 
+    // Place libre : la file ne l'aurait jamais promue (aucune place ne se libère)
+    const free = await call("POST", url, "admin");
+    expect(free.statusCode).toBe(409);
+    expect(free.json()).toMatchObject({ code: "places_available" });
+
+    await call("POST", `/tournaments/${T}/registrations/${otherId}/accept`, "admin");
     const waiting = await call("POST", url, "admin");
     expect(waiting.statusCode).toBe(200);
     expect(waiting.json()).toMatchObject({ status: "waitlisted" });
@@ -310,11 +316,6 @@ describe("liste d'attente par l'administrateur (#175)", () => {
       (await call("POST", `/tournaments/${T}/registrations/inconnue/waitlist`, "admin")).statusCode,
     ).toBe(404);
 
-    const other = await call("POST", `/tournaments/${T}/registrations`, "other", {
-      answers: { poste: "B" },
-    });
-    const otherId = other.json().id as string;
-    await call("POST", `/tournaments/${T}/registrations/${otherId}/accept`, "admin");
     const refused = await call(
       "POST",
       `/tournaments/${T}/registrations/${otherId}/waitlist`,
@@ -322,6 +323,58 @@ describe("liste d'attente par l'administrateur (#175)", () => {
     );
     expect(refused.statusCode).toBe(409);
     expect(refused.json()).toMatchObject({ code: "not_pending" });
+  });
+});
+
+describe("sortir de la liste d'attente ou d'un refus", () => {
+  const reg = (id: string, action: string) => `/tournaments/${T}/registrations/${id}/${action}`;
+
+  it("Accepter depuis la liste d'attente : place libre → ACCEPTED, complet → 409 full", async () => {
+    await call("PUT", `/tournaments/${T}/registration-settings`, "admin", { mode: "validation" });
+    repo.addTournament({ id: T, mode: "validation", capacity: 1 }); // l'API impose 2 places minimum
+    const id = (
+      await call("POST", `/tournaments/${T}/registrations`, "player", { answers: { poste: "A" } })
+    ).json().id as string;
+    const otherId = (
+      await call("POST", `/tournaments/${T}/registrations`, "other", { answers: { poste: "B" } })
+    ).json().id as string;
+    expect((await call("POST", reg(otherId, "accept"), "admin")).json().status).toBe("accepted");
+    await call("POST", reg(id, "waitlist"), "admin");
+
+    const full = await call("POST", reg(id, "accept"), "admin");
+    expect(full.statusCode).toBe(409);
+    expect(full.json()).toMatchObject({ code: "full" });
+
+    await call("POST", reg(otherId, "reject"), "admin", {});
+    // La place libérée est déjà allée à la file ; sinon, Accepter la donne
+    const after = await call("POST", reg(id, "accept"), "admin");
+    expect(after.statusCode).toBe(200);
+    expect(after.json()).toMatchObject({ status: "accepted" });
+  });
+
+  it("Rouvrir : refusée ou en attente → PENDING, idempotent, 409 sur une acceptée", async () => {
+    await call("PUT", `/tournaments/${T}/registration-settings`, "admin", { mode: "validation" });
+    repo.addTournament({ id: T, mode: "validation", capacity: 1 });
+    const id = (
+      await call("POST", `/tournaments/${T}/registrations`, "player", { answers: { poste: "A" } })
+    ).json().id as string;
+    expect((await call("POST", reg(id, "reopen"), "player")).statusCode).toBe(403);
+    await call("POST", reg(id, "reject"), "admin", {});
+    expect((await call("POST", reg(id, "reopen"), "admin")).json()).toMatchObject({
+      status: "pending",
+    });
+    expect((await call("POST", reg(id, "reopen"), "admin")).json().status).toBe("pending");
+    const otherId = (
+      await call("POST", `/tournaments/${T}/registrations`, "other", { answers: { poste: "B" } })
+    ).json().id as string;
+    await call("POST", reg(otherId, "accept"), "admin"); // complet : la liste d'attente a un sens
+    expect((await call("POST", reg(id, "waitlist"), "admin")).json().status).toBe("waitlisted");
+    expect((await call("POST", reg(id, "reopen"), "admin")).json().status).toBe("pending");
+    await call("POST", reg(otherId, "reject"), "admin", {});
+    await call("POST", reg(id, "accept"), "admin");
+    const refused = await call("POST", reg(id, "reopen"), "admin");
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: "not_reopenable" });
   });
 });
 
@@ -360,6 +413,11 @@ describe("OpenAPI", () => {
       ],
       [
         "/tournaments/{id}/registrations/{registrationId}/waitlist",
+        "post",
+        ["200", "401", "403", "404", "409", "429"],
+      ],
+      [
+        "/tournaments/{id}/registrations/{registrationId}/reopen",
         "post",
         ["200", "401", "403", "404", "409", "429"],
       ],

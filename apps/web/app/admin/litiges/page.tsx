@@ -54,7 +54,8 @@ export default async function DisputesPage() {
 }
 
 function DisputeCard({ dispute }: { dispute: Dispute }) {
-  const names = dispute.declarations.map((declaration) => declaration.participantName);
+  // Ordre des emplacements, celui des scores ; l'adversaire qui conteste sans déclarer y figure aussi
+  const names = dispute.participants.map((participant) => participant.name);
   const first = dispute.declarations[0];
   return (
     <AdminPanel

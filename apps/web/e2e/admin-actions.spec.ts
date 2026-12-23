@@ -26,7 +26,7 @@ test.describe("planning et résultats", () => {
     await card.getByLabel("Poste").selectOption({ label: "Table 9" });
     await card.getByLabel("Durée (min)").fill("50");
     await card.getByRole("button", { name: /^Planifier/ }).click();
-    await expect(card.getByText("Quart 2 : planning enregistré.")).toBeVisible();
+    await expect(card.getByText("Match planifié.")).toBeVisible();
 
     await page.reload();
     await expect(card.getByLabel("Poste").locator("option:checked")).toHaveText("Table 9");
@@ -43,7 +43,7 @@ test.describe("planning et résultats", () => {
     expect(
       await duration.evaluate((input: HTMLInputElement) => input.validity.rangeUnderflow),
     ).toBe(true);
-    await expect(card.getByText("planning enregistré")).toHaveCount(0);
+    await expect(card.getByText("Match planifié.")).toHaveCount(0);
   });
 
   test("score saisi puis corrigé avec un motif", async ({ page }) => {
@@ -52,7 +52,9 @@ test.describe("planning et résultats", () => {
     await card.getByLabel("Zugzwang").fill("1");
     await card.getByLabel("Échec Perpétuel").fill("0");
     await card.getByRole("button", { name: /^Enregistrer le résultat/ }).click();
-    await expect(card.getByText(/résultat enregistré au journal d'audit/)).toBeVisible();
+    await expect(
+      card.getByText(/Résultat enregistré au journal d'audit|Résultat corrigé/),
+    ).toBeVisible();
 
     await page.reload();
     await expect(card.getByRole("button", { name: /^Corriger/ })).toBeVisible();
@@ -60,7 +62,9 @@ test.describe("planning et résultats", () => {
     await card.getByLabel("Échec Perpétuel").fill("1");
     await card.getByLabel("Motif de la correction").fill("Feuille de match relue par l'arbitre");
     await card.getByRole("button", { name: /^Corriger/ }).click();
-    await expect(card.getByText(/résultat enregistré au journal d'audit/)).toBeVisible();
+    await expect(
+      card.getByText(/Résultat enregistré au journal d'audit|Résultat corrigé/),
+    ).toBeVisible();
   });
 
   test("égalité refusée : un vainqueur est obligatoire", async ({ page }) => {
@@ -78,9 +82,7 @@ test.describe("planning et résultats", () => {
     await card.getByLabel("Saisie").selectOption("forfeit");
     await card.getByLabel("Participant concerné").selectOption({ label: "Pat Royal" });
     await card.getByRole("button", { name: /^Enregistrer le résultat/ }).click();
-    await expect(
-      card.getByText("Forfait de « Pat Royal » enregistré au journal d'audit."),
-    ).toBeVisible();
+    await expect(card.getByText("Forfait enregistré : arbre et points recalculés.")).toBeVisible();
   });
 
   test("disqualification : motif obligatoire, politique choisie", async ({ page }) => {
@@ -98,7 +100,9 @@ test.describe("planning et résultats", () => {
     await reason.fill("Aide extérieure constatée par l'arbitre");
     await card.getByLabel("Matchs déjà joués").selectOption("void");
     await card.getByRole("button", { name: /^Enregistrer le résultat/ }).click();
-    await expect(card.getByText(/Disqualification de « Petit Roque »/)).toBeVisible();
+    await expect(
+      card.getByText("Disqualification enregistrée : arbre et points recalculés."),
+    ).toBeVisible();
   });
 
   test("retard noté, le match continue", async ({ page }) => {
@@ -109,25 +113,33 @@ test.describe("planning et résultats", () => {
     await card.getByLabel("Saisie").selectOption("late");
     await card.getByLabel("Participant concerné").selectOption({ label: "Échec et Mat" });
     await card.getByRole("button", { name: /^Enregistrer le résultat/ }).click();
-    await expect(
-      card.getByText("Retard de « Échec et Mat » noté au journal d'audit."),
-    ).toBeVisible();
+    await expect(card.getByText("Retard signalé.")).toBeVisible();
   });
 });
 
 test.describe("inscriptions, check-in et seeding", () => {
-  test("refuser une inscription en liste d'attente", async ({ page }) => {
+  // Un seul test pour « Vent du Nord » : l'état simulé est partagé entre les tests parallèles
+  test("liste d'attente : « Accepter » refusé quand c'est complet, puis rouvrir et refuser", async ({
+    page,
+  }) => {
     await openAsAdmin(page, "/admin/tournois/coupe-hiver");
+    await page.getByRole("button", { name: "Accepter Vent du Nord" }).click();
+    await expect(page.getByText(/Aucune place libre/).first()).toBeVisible();
+    await page.getByRole("button", { name: "Rouvrir Vent du Nord" }).click();
+    await expect(page.getByText("Inscription remise à valider.").first()).toBeVisible();
     await page.getByRole("button", { name: "Refuser Vent du Nord" }).click();
-    await expect(page.getByText("Inscription de « Vent du Nord » refusée.").first()).toBeVisible();
+    await expect(page.getByText("Inscription refusée.").first()).toBeVisible();
   });
 
-  test("mettre une inscription à valider en liste d'attente", async ({ page }) => {
+  // Un seul test pour « Les Marmottes » : l'état simulé est partagé entre les tests parallèles
+  test("à valider : liste d'attente (complet), rouvrir, puis accepter", async ({ page }) => {
     await openAsAdmin(page, "/admin/tournois/coupe-hiver");
     await page.getByRole("button", { name: "Liste d'attente Les Marmottes" }).click();
-    await expect(
-      page.getByText("Inscription de « Les Marmottes » mise en liste d'attente.").first(),
-    ).toBeVisible();
+    await expect(page.getByText("Inscription mise en liste d'attente.").first()).toBeVisible();
+    await page.getByRole("button", { name: "Rouvrir Les Marmottes" }).click();
+    await expect(page.getByText("Inscription remise à valider.").first()).toBeVisible();
+    await page.getByRole("button", { name: "Accepter Les Marmottes" }).click();
+    await expect(page.getByText("Inscription acceptée.").first()).toBeVisible();
   });
 
   test("seeding : une section par phase, qualifiés pas encore connus après la première", async ({
@@ -148,12 +160,12 @@ test.describe("inscriptions, check-in et seeding", () => {
     await page.getByLabel("Ouverture").fill("2027-01-23T09:00");
     await page.getByLabel("Fermeture").fill("2027-01-23T10:00");
     await page.getByRole("button", { name: "Enregistrer la plage" }).click();
-    await expect(page.getByText("Plage de check-in enregistrée.").first()).toBeVisible();
+    await expect(page.getByText("Check-in enregistré.").first()).toBeVisible();
 
     await page
       .getByRole("button", { name: "Remplacer les absents par la liste d'attente" })
       .click();
-    await expect(page.getByText(/sans remplaçant/).first()).toBeVisible();
+    await expect(page.getByText("Absents remplacés.").first()).toBeVisible();
   });
 
   test("seeding manuel au clavier, puis automatique", async ({ page }) => {
@@ -163,11 +175,11 @@ test.describe("inscriptions, check-in et seeding", () => {
     await page.getByRole("button", { name: "Enregistrer le seeding" }).click();
     // Message du formulaire (pas l'annonceur, plus rapide) : la transition et sa remise à zéro sont finies
     const seeding = page.getByRole("region", { name: "Seeding" });
-    await expect(seeding.getByText("Seeding manuel enregistré.")).toBeVisible();
+    await expect(seeding.getByText("Seeding enregistré.")).toBeVisible();
 
     await page.getByRole("radio", { name: /^Automatique/ }).check();
     await page.getByRole("button", { name: "Enregistrer le seeding" }).click();
-    await expect(page.getByText("Seeding automatique appliqué.").first()).toBeVisible();
+    await expect(page.getByText("Seeding enregistré.").first()).toBeVisible();
   });
 });
 
@@ -206,7 +218,9 @@ test.describe("import CSV/JSON", () => {
     await expect(page.getByText("Fichier lu : participants.csv")).toBeVisible();
     await page.getByRole("button", { name: "Vérifier le fichier" }).click();
     await page.getByRole("button", { name: "Valider l'import (2 lignes)" }).click();
-    await expect(page.getByText("Import validé : 2 ligne(s).").first()).toBeVisible();
+    await expect(
+      page.getByText("Import validé : même recalcul qu'une saisie.").first(),
+    ).toBeVisible();
 
     await page.reload();
     await page.getByRole("button", { name: /^Annuler l'import du/ }).click();
@@ -222,7 +236,9 @@ test.describe("réglages et contenus", () => {
     ).toBeVisible();
     await page.getByLabel("Points d'un bon vainqueur").first().fill("12");
     await page.getByRole("button", { name: /^Enregistrer les réglages de Tableau/ }).click();
-    await expect(page.getByText("Réglages de « Tableau » enregistrés.").first()).toBeVisible();
+    await expect(
+      page.getByText("Mode et barème des pronostics enregistrés.").first(),
+    ).toBeVisible();
   });
 
   test("barème hors limites : refus expliqué", async ({ page }) => {
@@ -275,13 +291,11 @@ test.describe("réglages et contenus", () => {
   test("start.gg : importer un tournoi trouvé, puis le synchroniser", async ({ page }) => {
     await openAsAdmin(page, "/admin/imports?q=phare");
     await page.getByRole("button", { name: "Importer Tournoi du Phare" }).click();
-    await expect(
-      page.getByText(/« Tournoi du Phare » importé en lecture seule/).first(),
-    ).toBeVisible();
+    await expect(page.getByText("Import terminé.").first()).toBeVisible();
 
     await page.goto("/admin/imports");
     await page.getByRole("button", { name: "Synchroniser Tournoi du Phare" }).click();
-    await expect(page.getByText("« Tournoi du Phare » synchronisé.").first()).toBeVisible();
+    await expect(page.getByText("Synchronisation lancée.").first()).toBeVisible();
   });
 });
 

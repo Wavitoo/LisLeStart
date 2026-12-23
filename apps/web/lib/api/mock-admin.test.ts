@@ -112,17 +112,38 @@ describe("tournoi : duplication, modèle, inscriptions, check-in", () => {
           closesAt: "2027-01-01T10:00:00Z",
         })
       ).message,
-    ).toBe("Plage de check-in enregistrée.");
+    ).toBe("Check-in enregistré.");
     expect((await store.setCheckIn("inconnu", null)).ok).toBe(false);
 
     // Coupe d'hiver : personne d'absent ; Open d'échecs : un absent, sans liste d'attente
-    expect((await store.replaceAbsent("coupe-hiver")).message).toBe("Aucun absent à remplacer.");
-    expect((await store.replaceAbsent("open-echecs")).message).toMatch(/1 sans remplaçant/);
+    expect((await store.replaceAbsent("coupe-hiver")).message).toBe("Absents remplacés.");
+    expect((await store.replaceAbsent("open-echecs")).message).toBe("Absents remplacés.");
     expect((await store.replaceAbsent("inconnu")).ok).toBe(false);
+  });
+
+  it("mêmes règles que l'API : places libres, liste d'attente pleine, réouverture", async () => {
+    const set = (id: string, status: Parameters<typeof store.setRegistrationStatus>[2]) =>
+      store.setRegistrationStatus("coupe-hiver", id, status);
+    // Coupe d'hiver complète (16/16), check-in fermé : ni promotion ni contrôle des places
+    expect((await set("reg-wait-1", "approved")).message).toMatch(/Aucune place libre/);
+    await store.setCheckIn("coupe-hiver", null);
+    expect((await set("reg-wait-1", "approved")).message).toMatch(/Aucune place libre/);
+    await set("reg-team-1", "refused");
+    await set("reg-team-2", "refused");
+    // 2 places libres pour 1 en attente : on accepte au lieu de mettre en attente
+    expect((await set("reg-pending-1", "waitlisted")).message).toMatch(/Il reste des places/);
+    expect((await set("reg-wait-1", "approved")).ok).toBe(true);
+    expect((await set("reg-wait-1", "pending")).message).toMatch(/Seule une inscription refusée/);
+    expect((await set("reg-team-1", "pending")).ok).toBe(true);
   });
 
   it("remplacement : l'absent cède sa place et sa tête de série au premier en attente", async () => {
     await store.setRegistrationStatus("open-echecs", "reg-p-cavalier-7", "approved");
+    // Check-in fermé : liste d'attente possible même avec une place libre (comme l'API)
+    await store.setCheckIn("open-echecs", {
+      opensAt: "2026-01-01T09:00:00Z",
+      closesAt: "2026-01-01T10:00:00Z",
+    });
     const before = await detail("open-echecs");
     const absent = before.registrations.find((r) => r.checkIn === "absent");
     expect(absent).toBeDefined();
@@ -133,7 +154,7 @@ describe("tournoi : duplication, modèle, inscriptions, check-in", () => {
       "waitlisted",
     );
     const result = await store.replaceAbsent("open-echecs");
-    expect(result.message).toMatch(/1 absent remplacé/);
+    expect(result.message).toBe("Absents remplacés.");
   });
 });
 
@@ -141,14 +162,12 @@ describe("seeding, postes, planning, résultats", () => {
   it("seeding manuel par équipe, automatique, liste périmée, phase inconnue", async () => {
     const teams = (await detail("rondes-echecs")).registrations.map((r) => r.teamId ?? "");
     expect((await store.setSeeding("rs-stage-1", "manual", [...teams].reverse())).message).toBe(
-      "Seeding manuel enregistré.",
+      "Seeding enregistré.",
     );
     expect(
       (await detail("rondes-echecs")).registrations.find((r) => r.teamId === teams.at(-1))?.seed,
     ).toBe(1);
-    expect((await store.setSeeding("rs-stage-1", "auto", [])).message).toBe(
-      "Seeding automatique appliqué.",
-    );
+    expect((await store.setSeeding("rs-stage-1", "auto", [])).message).toBe("Seeding enregistré.");
     expect((await store.setSeeding("rs-stage-1", "manual", teams.slice(1))).ok).toBe(false);
     expect((await store.setSeeding("inconnue", "auto", [])).message).toMatch(NOT_FOUND);
     // Phase suivante : automatique seulement tant que les qualifiés ne sont pas connus
@@ -256,7 +275,7 @@ describe("import par aperçu", () => {
     );
     expect(first).toMatchObject({ ok: true, batch: { rowCount: 2, canCommit: true } });
     expect((await store.commitImport(first.batch?.id ?? "", false)).message).toBe(
-      "Import validé : 2 ligne(s).",
+      "Import validé : même recalcul qu'une saisie.",
     );
     expect((await detail("ligue-babyfoot")).registrations.map((r) => [r.name, r.seed])).toEqual([
       ["Alpha", 1],
@@ -325,7 +344,7 @@ describe("pronostics, Pick'em, litiges, start.gg", () => {
       exactScoreBonus: 3,
       risingPoints: false,
     });
-    expect(saved.message).toBe("Réglages de « Tableau » enregistrés.");
+    expect(saved.message).toBe("Mode et barème des pronostics enregistrés.");
     expect((await store.predictionSettings("open-echecs"))?.[0]).toMatchObject({
       points: 12,
       bracketMode: false,
@@ -393,7 +412,9 @@ describe("pronostics, Pick'em, litiges, start.gg", () => {
     expect((await store.searchStartgg("phare"))?.[0]?.alreadyImported).toBe(true);
     expect((await store.importStartgg("tournoi-du-phare")).message).toMatch(/déjà importé/);
     expect((await store.importStartgg("inconnu")).ok).toBe(false);
-    expect((await store.syncStartgg("sgg-tournoi-du-phare")).message).toMatch(/synchronisé/);
+    expect((await store.syncStartgg("sgg-tournoi-du-phare")).message).toBe(
+      "Synchronisation lancée.",
+    );
     expect((await store.syncStartgg("inconnu")).ok).toBe(false);
   });
 });

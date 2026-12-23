@@ -480,6 +480,18 @@ describe.skipIf(!url)("application complète sur PostgreSQL", () => {
         { declarationId: decId },
         [200, 201],
       );
+      // Pronostic d'arbre recalculé par la requête groupée (UPDATE … FROM jsonb_to_recordset)
+      const scored = await call(
+        "fan",
+        "GET",
+        `/stages/${ids.stage}/bracket-prediction`,
+        undefined,
+        200,
+      );
+      expect(scored.json.points.total).not.toBeNull();
+      expect(scored.json.points.breakdown).toContainEqual(
+        expect.objectContaining({ matchId: m1.id, status: "correct" }),
+      );
 
       // Contestation puis litige tranché par l'administrateur
       await call("admin", "POST", `/matches/${m2.id}/start`, undefined, [200, 201]);

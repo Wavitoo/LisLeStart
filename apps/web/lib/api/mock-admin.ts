@@ -452,6 +452,10 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       bestOf: 3,
       status: "open",
       openedAt: new Date(now - 20 * 60_000).toISOString(),
+      participants: [
+        { id: "p1", name: "Les Hiboux" },
+        { id: "p2", name: "Brise-Glace" },
+      ],
       declarations: [
         {
           participantId: "p1",
@@ -510,8 +514,6 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
     }
     return null;
   };
-  const slotName = (match: AdminMatch, id: string) =>
-    match.slots.find((slot) => slot.participantId === id)?.name ?? "Participant";
   const applyScores = (match: AdminMatch, scores: number[]) => {
     match.slots.forEach((slot, index) => (slot.score = scores[index] ?? 0));
     const best = Math.max(...scores);
@@ -581,32 +583,54 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       };
       Object.assign(copy, { registrations: [], matches: [], imports: [] });
       tournaments.set(copyId, copy);
-      return { ok: true, message: "Tournoi dupliqué, sans inscrits ni matchs.", id: copyId };
+      return { ok: true, message: "Tournoi dupliqué.", id: copyId };
     },
     async saveTemplate(id, name) {
       if (!tournaments.has(id)) return notFound;
       templates.push(name);
-      return ok(`Modèle « ${name} » enregistré : il sera proposé à la création d'un tournoi.`);
+      return ok(`Modèle « ${name} » enregistré.`);
     },
     async setRegistrationStatus(tournamentId, registrationId, status) {
-      const registration = tournaments
-        .get(tournamentId)
-        ?.registrations.find((r) => r.id === registrationId);
-      if (!registration) return notFound;
+      const detail = tournaments.get(tournamentId);
+      const registration = detail?.registrations.find((r) => r.id === registrationId);
+      if (!detail || !registration) return notFound;
+      // Mêmes règles que l'API (registrations.service, promotionRule) ; shortcut: sans promotion par remplacement
+      const count = (s: Registration["status"]) =>
+        detail.registrations.filter((r) => r.status === s).length;
+      const free = detail.tournament.capacity - count("approved");
+      const standard = !detail.checkIn || Date.now() < Date.parse(detail.checkIn.closesAt);
+      if (status === "waitlisted" && standard && free > count("waitlisted"))
+        return {
+          ok: false,
+          message:
+            "Il reste des places libres : accepte la demande plutôt que de la mettre en liste d'attente.",
+        };
+      if (status === "approved" && registration.status === "waitlisted" && (!standard || free <= 0))
+        return {
+          ok: false,
+          message:
+            "Aucune place libre (ou check-in déjà fermé) : l'inscription reste en liste d'attente.",
+        };
+      if (status === "pending" && !["refused", "waitlisted"].includes(registration.status))
+        return {
+          ok: false,
+          message:
+            "Seule une inscription refusée ou en liste d'attente peut être remise à valider.",
+        };
       registration.status = status;
-      const labels = {
-        approved: "acceptée",
-        refused: "refusée",
-        waitlisted: "mise en liste d'attente",
-        pending: "remise en attente",
+      const messages = {
+        approved: "Inscription acceptée.",
+        refused: "Inscription refusée.",
+        waitlisted: "Inscription mise en liste d'attente.",
+        pending: "Inscription remise à valider.",
       };
-      return ok(`Inscription de « ${registration.name} » ${labels[status]}.`);
+      return ok(messages[status]);
     },
     async setCheckIn(id, window) {
       const detail = tournaments.get(id);
       if (!detail) return notFound;
       detail.checkIn = window;
-      return ok(window ? "Plage de check-in enregistrée." : "Check-in désactivé.");
+      return ok(window ? "Check-in enregistré." : "Check-in désactivé.");
     },
     async replaceAbsent(id) {
       const detail = tournaments.get(id);
@@ -626,7 +650,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         });
         Object.assign(registration, { status: "refused", seed: null });
       });
-      if (absent.length === 0) return ok("Aucun absent à remplacer.");
+      return ok("Absents remplacés.");
       return ok(
         `${count} absent${count > 1 ? "s" : ""} remplacé${count > 1 ? "s" : ""} par la liste d'attente` +
           (absent.length > count ? ` ; ${absent.length - count} sans remplaçant.` : "."),
@@ -641,7 +665,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         if (mode === "manual")
           return { ok: false, message: "Les qualifiés de cette phase ne sont pas encore connus." };
         detail.seeding = detail.seeding.map((s) => (s.stageId === stageId ? { ...s, mode } : s));
-        return ok("Seeding automatique appliqué.");
+        return ok("Seeding enregistré.");
       }
       const approved = detail.registrations.filter((r) => r.status === "approved");
       const sorted =
@@ -659,7 +683,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       detail.seeding = detail.seeding.map((stage) =>
         stage.stageId === stageId ? { ...stage, mode } : stage,
       );
-      return ok(mode === "auto" ? "Seeding automatique appliqué." : "Seeding manuel enregistré.");
+      return ok("Seeding enregistré.");
     },
     async scheduleMatch(matchId, input) {
       const found = findMatch(matchId);
@@ -670,7 +694,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       found.match.stationId = input.stationId;
       found.match.station =
         found.detail.stations.find((station) => station.id === input.stationId)?.name ?? null;
-      return ok(`${found.match.roundLabel} : planning enregistré.`);
+      return ok("Match planifié.");
     },
     async createStation(tournamentId, name) {
       const detail = tournaments.get(tournamentId);
@@ -681,7 +705,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       detail.stations.push({ id: stationId(name), name });
       return ok(`Poste « ${name} » créé.`);
     },
-    async recordResult(matchId, input) {
+    async recordResult(matchId, input, context) {
       const found = findMatch(matchId);
       if (!found) return notFound;
       const { match, detail } = found;
@@ -694,19 +718,24 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
           };
         }
         applyScores(match, input.scores);
-        return ok(`${match.roundLabel} : résultat enregistré au journal d'audit.`);
+        return ok(
+          context?.correction
+            ? "Résultat corrigé : arbre et points recalculés."
+            : "Résultat enregistré au journal d'audit.",
+        );
       }
-      const name = slotName(match, input.participantId);
       if (input.outcome === "late") {
         match.lateParticipantIds.push(input.participantId);
-        return ok(`Retard de « ${name} » noté au journal d'audit.`);
+        return ok("Retard signalé.");
       }
       match.winnerId =
         match.slots.find((slot) => slot.participantId !== input.participantId)?.participantId ??
         null;
       match.status = input.outcome === "forfeit" ? "forfeit" : "done";
       return ok(
-        `${input.outcome === "forfeit" ? "Forfait" : "Disqualification"} de « ${name} » enregistré au journal d'audit.`,
+        input.outcome === "forfeit"
+          ? "Forfait enregistré : arbre et points recalculés."
+          : "Disqualification enregistrée : arbre et points recalculés.",
       );
     },
     async previewImport(id, input) {
@@ -752,7 +781,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         importedAt: new Date().toISOString(),
         undoable: true,
       });
-      return ok(`Import validé : ${batch.rowCount} ligne(s).`);
+      return ok("Import validé : même recalcul qu'une saisie.");
     },
     async cancelImport(batchId) {
       return previews.delete(batchId) ? ok("Aperçu abandonné.") : notFound;
@@ -766,7 +795,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       // Annulation du dernier import seulement : l'état d'avant contient déjà la bonne liste.
       tournaments.set(tournamentId, before);
       snapshots.delete(importId);
-      return ok("Import annulé : le tournoi est revenu à son état précédent.");
+      return ok("Import annulé.");
     },
 
     async predictionSettings(id) {
@@ -779,7 +808,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         const index = list.findIndex((entry) => entry.stageId === input.stageId);
         if (index >= 0) {
           list[index] = input;
-          return ok(`Réglages de « ${input.stageName} » enregistrés.`);
+          return ok("Mode et barème des pronostics enregistrés.");
         }
       }
       return notFound;
@@ -812,20 +841,14 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         cancelReason: null,
       });
       questions.set(id, list);
-      return ok(
-        input.publish
-          ? "Question publiée, inscrite au journal d'audit."
-          : "Question enregistrée en brouillon.",
-      );
+      return ok(input.publish ? "Question publiée." : "Question enregistrée en brouillon.");
     },
     async cancelPickem(questionId, reason) {
       for (const list of questions.values()) {
         const question = list.find((candidate) => candidate.id === questionId);
         if (question) {
           Object.assign(question, { status: "cancelled", cancelReason: reason });
-          return ok(
-            `« ${question.title} » annulée : les ${question.answerCount} participants sont prévenus.`,
-          );
+          return ok("Question annulée, participants prévenus.");
         }
       }
       return notFound;
@@ -852,9 +875,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       dispute.decision = { ...input, decidedAt: new Date().toISOString() };
       const found = findMatch(dispute.matchId);
       if (found) applyScores(found.match, input.scores);
-      return ok(
-        "Décision enregistrée au journal d'audit ; arbre, pronostics et classements recalculés.",
-      );
+      return ok("Décision enregistrée, recalcul lancé.");
     },
 
     async startgg(): Promise<StartggStatusResponse> {
@@ -900,7 +921,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         nextSyncAt: new Date(Date.now() + 60_000).toISOString(),
         error: null,
       });
-      return ok(`« ${result.name} » importé en lecture seule ; première synchronisation en cours.`);
+      return ok("Import terminé.");
     },
     async syncStartgg(tournamentId) {
       const entry = imports.find((candidate) => candidate.tournamentId === tournamentId);
@@ -911,7 +932,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         lastSyncAt: new Date().toISOString(),
         nextSyncAt: new Date(Date.now() + 5 * 60_000).toISOString(),
       });
-      return ok(`« ${entry.name} » synchronisé.`);
+      return ok("Synchronisation lancée.");
     },
   };
 }

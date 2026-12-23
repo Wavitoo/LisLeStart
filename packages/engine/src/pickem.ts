@@ -235,7 +235,19 @@ export function resolvePickem(spec: PickemSpec, ctx: PickemContext): PickemOutco
     }
     case "total": {
       const width = spec.bucketWidth ?? 1;
-      const decisive = scope.filter((m) => m.bestOf > 1 && m.games.length >= m.bestOf).length;
+      // Manches jouées : score en manches (toujours relevé, même quand start.gg ne détaille pas les
+      // manches), sinon le détail des manches ; null si ni l'un ni l'autre n'est connu
+      const played = (m: PickemMatchData): number | null =>
+        m.slots.length === 2 && m.slots.every((x) => x.score !== null)
+          ? m.slots.reduce((sum, x) => sum + (x.score ?? 0), 0)
+          : m.games.length > 0
+            ? m.games.length
+            : null;
+      const multi = scope.filter((m) => m.bestOf > 1 && !m.isBye);
+      if (multi.length > 0 && multi.every((m) => played(m) === null)) {
+        return cancelled("Le nombre de manches n'a été relevé sur aucun match.");
+      }
+      const decisive = multi.filter((m) => (played(m) ?? 0) >= m.bestOf).length;
       const bucket = Math.min(3, Math.floor(decisive / width));
       return { status: "resolved", correctOptionIds: [`b${bucket}`] };
     }

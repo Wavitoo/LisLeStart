@@ -316,8 +316,8 @@ describe("mode validation : décisions de l'administrateur", () => {
     const [r1, r2] = repo.state.registrations;
     expect((await service.accept(T, r1!.id, admin)).status).toBe("accepted");
     expect((await service.accept(T, r2!.id, admin)).status).toBe("waitlisted");
-    // Idempotent
-    expect((await service.accept(T, r2!.id, admin)).status).toBe("waitlisted");
+    // Déjà en liste d'attente et toujours complet : refus explicite, plus de faux succès
+    expect(await conflictCode(service.accept(T, r2!.id, admin))).toBe("full");
     await service.cancelMine(T, player(1));
     expect(statusOf(2)).toBe("accepted");
     expect(repo.state.registrations[1]).toMatchObject({ decidedById: admin.id });
