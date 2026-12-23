@@ -1,6 +1,7 @@
 import type { AuthUser, FriendGroup, LeaderboardResponse } from "@lislestart/shared";
 import { MESSAGES, MOCK_SPECTATOR_ID } from "./auth-api";
 import { PublicApiError } from "./public-api";
+import { apiFetch } from "./forward";
 
 /** Résultat d'une création ou d'une adhésion : `message` s'affiche sous le champ. */
 export type GroupResult = { ok: true; group: FriendGroup } | { ok: false; message: string };
@@ -34,7 +35,7 @@ export function createHttpGroupsApi(baseUrl: string, sessionCookie: string | nul
   async function get<T>(path: string): Promise<T> {
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}${path}`, { headers, cache: "no-store" });
+      response = await apiFetch(`${baseUrl}${path}`, { headers, cache: "no-store" });
     } catch {
       throw new PublicApiError(null);
     }
@@ -45,7 +46,7 @@ export function createHttpGroupsApi(baseUrl: string, sessionCookie: string | nul
   async function post(path: string, payload: object): Promise<GroupResult> {
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}${path}`, {
+      response = await apiFetch(`${baseUrl}${path}`, {
         method: "POST",
         headers,
         body: JSON.stringify(payload),

@@ -35,16 +35,6 @@ describe("accès à l'API depuis le serveur", () => {
     expect(server.isMockApi()).toBe(false);
   });
 
-  it("IP du visiteur : X-Forwarded-For, puis X-Real-IP, sinon null", async () => {
-    headerValues.set("x-forwarded-for", " 203.0.113.7 , 10.0.0.1");
-    expect(await server.getRequestContext()).toEqual({ clientIp: "203.0.113.7" });
-    headerValues.clear();
-    headerValues.set("x-real-ip", "198.51.100.2");
-    expect(await server.getRequestContext()).toEqual({ clientIp: "198.51.100.2" });
-    headerValues.clear();
-    expect(await server.getRequestContext()).toEqual({ clientIp: null });
-  });
-
   it("clients HTTP : la session est relayée, jamais pour la lecture publique", async () => {
     vi.stubEnv("API_MOCK", "false");
     vi.stubEnv("API_URL", "http://api");

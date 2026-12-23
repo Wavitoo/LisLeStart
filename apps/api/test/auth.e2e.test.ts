@@ -155,3 +155,56 @@ describe("session", () => {
     expect((await t.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
   });
 });
+
+describe("limite de connexion : visiteurs relayés par le web", () => {
+  const relaySecret = "secret-de-relais-de-test-pas-un-vrai-secret";
+  let relay: TestApp;
+
+  beforeEach(async () => {
+    relay = await createTestApp([], { webProxySecret: relaySecret });
+  });
+  afterEach(() => relay.app.close());
+
+  const attempt = (headers: Record<string, string>) =>
+    relay.app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: alice.email, password: "mauvais essai" },
+      headers,
+    });
+
+  it("chaque visiteur a sa propre limite ; un même visiteur est bloqué au 6e essai", async () => {
+    const codes = [];
+    for (let i = 1; i <= 6; i++) {
+      codes.push(
+        (
+          await attempt({
+            "x-seedline-web-secret": relaySecret,
+            "x-seedline-client-ip": `203.0.113.${i}`,
+          })
+        ).statusCode,
+      );
+    }
+    expect(codes).toEqual([401, 401, 401, 401, 401, 401]);
+
+    const same = { "x-seedline-web-secret": relaySecret, "x-seedline-client-ip": "198.51.100.7" };
+    for (let i = 0; i < 5; i++) await attempt(same);
+    expect((await attempt(same)).statusCode).toBe(429);
+  });
+
+  it("sans le bon secret, l'IP annoncée est ignorée : pas de contournement", async () => {
+    const codes = [];
+    for (let i = 1; i <= 6; i++) {
+      codes.push(
+        (
+          await attempt({
+            "x-seedline-web-secret": "x".repeat(relaySecret.length),
+            "x-seedline-client-ip": `203.0.113.${i}`,
+            "x-forwarded-for": `6.6.6.${i}`,
+          })
+        ).statusCode,
+      );
+    }
+    expect(codes.at(-1)).toBe(429);
+  });
+});

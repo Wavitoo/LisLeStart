@@ -9,6 +9,7 @@ import type {
   TournamentSummary,
 } from "@lislestart/shared";
 import { mockTournamentData } from "./mock-tournaments";
+import { apiFetch } from "./forward";
 
 /**
  * Lecture publique d'un tournoi (sans session). Deux implémentations derrière la même interface :
@@ -96,7 +97,7 @@ export function createHttpPublicApi(baseUrl: string): PublicApi {
     let response: Response;
     try {
       // Données en direct : pas de cache entre deux visites
-      response = await fetch(`${baseUrl}${path}`, { cache: "no-store" });
+      response = await apiFetch(`${baseUrl}${path}`, { cache: "no-store" });
     } catch {
       throw new PublicApiError(null);
     }

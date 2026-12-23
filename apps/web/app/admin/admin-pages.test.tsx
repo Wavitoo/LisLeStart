@@ -143,6 +143,7 @@ describe("pages du back-office", () => {
     const store = await getAdminApi();
     vi.spyOn(store, "startgg").mockResolvedValueOnce({
       available: false,
+      configured: true,
       checkedAt: new Date().toISOString(),
       rateLimit: null,
       imports: [
@@ -165,6 +166,7 @@ describe("pages du back-office", () => {
 
     vi.spyOn(store, "startgg").mockResolvedValueOnce({
       available: true,
+      configured: true,
       checkedAt: new Date().toISOString(),
       rateLimit: { remaining: 12, limit: 60, resetsAt: new Date().toISOString() },
       imports: [],
@@ -172,6 +174,18 @@ describe("pages du back-office", () => {
     await renderPage(() => import("./imports/page"));
     expect(screen.getByText("12/60")).toBeInTheDocument();
     expect(screen.getByText(/Aucun tournoi importé/)).toBeInTheDocument();
+
+    vi.spyOn(store, "startgg").mockResolvedValueOnce({
+      available: false,
+      configured: false,
+      checkedAt: new Date().toISOString(),
+      rateLimit: null,
+      imports: [],
+    });
+    await renderPage(() => import("./imports/page"));
+    expect(screen.getByText(/Connecteur start.gg non configuré/)).toBeInTheDocument();
+    expect(screen.getByText("⚠ Non configuré")).toBeInTheDocument();
+    expect(screen.queryByText(/Réessaie la recherche/)).toBeNull();
 
     vi.spyOn(store, "startgg").mockResolvedValueOnce(null);
     await renderPage(() => import("./imports/page"));

@@ -68,7 +68,6 @@ export async function loginAs(role: "admin" | "spectator" | null) {
   if (!role) return;
   const result = await createMockAuthApi().login(
     role === "admin" ? MOCK_ADMIN_CREDENTIALS : MOCK_SPECTATOR_CREDENTIALS,
-    { clientIp: null },
   );
   if (!result.ok) throw new Error(result.message);
   jar.set(SESSION_COOKIE, result.session.id);

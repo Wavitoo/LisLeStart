@@ -1,5 +1,6 @@
 import type { BadgeProgress, RecentPrediction, UserProfile } from "@lislestart/shared";
 import { MESSAGES } from "./auth-api";
+import { apiFetch } from "./forward";
 
 export type SetTitleResult = { ok: true } | { ok: false; message: string };
 
@@ -20,7 +21,7 @@ export function createHttpProfileApi(baseUrl: string, sessionCookie: string | nu
   return {
     async profile() {
       try {
-        const response = await fetch(`${baseUrl}/me/profile`, { headers, cache: "no-store" });
+        const response = await apiFetch(`${baseUrl}/me/profile`, { headers, cache: "no-store" });
         return response.ok ? ((await response.json()) as UserProfile) : null;
       } catch {
         return null;
@@ -29,7 +30,7 @@ export function createHttpProfileApi(baseUrl: string, sessionCookie: string | nu
     async setTitle(badgeId) {
       let response: Response;
       try {
-        response = await fetch(`${baseUrl}/me/title`, {
+        response = await apiFetch(`${baseUrl}/me/title`, {
           method: "PUT",
           headers,
           body: JSON.stringify({ badgeId }),

@@ -992,10 +992,12 @@ export interface StartggImport {
 
 /** Réponse de `GET /admin/startgg` : état du connecteur et tournois importés. */
 export interface StartggStatusResponse {
-  /** false : start.gg ne répond pas, les données en cache restent affichées. */
+  /** false : start.gg ne répond pas (ou n'est pas configuré), le cache reste affiché. */
   available: boolean;
+  /** false : aucun jeton start.gg sur ce serveur, recherche et import désactivés (503). */
+  configured: boolean;
   checkedAt: string;
-  /** Quota de requêtes ; null tant que l'API ne l'expose pas. */
+  /** Quota de requêtes restant ; null sans jeton. */
   rateLimit: { remaining: number; limit: number; resetsAt: string } | null;
   imports: StartggImport[];
 }

@@ -276,6 +276,7 @@ export const testConfig: AppConfig = {
   redisUrl: "redis://test.invalid:6379",
   cookie: { secure: false, sameSite: "lax" },
   initialAdmin: null,
+  webProxySecret: null,
 };
 
 export interface TestApp {

@@ -22,6 +22,7 @@ import type {
 } from "@lislestart/shared";
 import { MESSAGES } from "./auth-api";
 import { createMockAdminStore } from "./mock-admin";
+import { apiFetch } from "./forward";
 
 /** Réponses des connecteurs (`GET /connectors/:id/search`, `POST /connectors/:id/resolve`). */
 interface ConnectorSearchPage {
@@ -242,7 +243,7 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
 
   async function read<T>(path: string): Promise<T | null> {
     try {
-      const response = await fetch(`${baseUrl}${path}`, { headers, cache: "no-store" });
+      const response = await apiFetch(`${baseUrl}${path}`, { headers, cache: "no-store" });
       return response.ok ? ((await response.json()) as T) : null;
     } catch {
       return null;
@@ -257,7 +258,7 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
   ): Promise<WriteResult & { body?: unknown }> {
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}${path}`, {
+      response = await apiFetch(`${baseUrl}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -291,7 +292,7 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
     async createTournament(input) {
       let response: Response;
       try {
-        response = await fetch(`${baseUrl}/tournaments`, {
+        response = await apiFetch(`${baseUrl}/tournaments`, {
           method: "POST",
           headers,
           body: JSON.stringify(input),
@@ -399,7 +400,7 @@ export function createHttpAdminApi(baseUrl: string, sessionCookie: string | null
       let response: Response;
       try {
         // Multipart : pas d'en-tête content-type, fetch pose la frontière lui-même
-        response = await fetch(`${baseUrl}/tournaments/${enc(tournamentId)}/imports?${query}`, {
+        response = await apiFetch(`${baseUrl}/tournaments/${enc(tournamentId)}/imports?${query}`, {
           method: "POST",
           headers: sessionCookie ? { cookie: sessionCookie } : {},
           body,

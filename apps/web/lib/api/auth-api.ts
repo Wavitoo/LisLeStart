@@ -1,4 +1,5 @@
 import type { AuthUser } from "@lislestart/shared";
+import { apiFetch } from "./forward";
 
 export interface Credentials {
   email: string;
@@ -19,18 +20,13 @@ export type AuthResult =
   | { ok: true; user: AuthUser; session: { id: string; maxAgeSeconds: number } }
   | { ok: false; message: string; field?: AuthField };
 
-/** Contexte de la requête du visiteur, relayé à l'API (limite de tentatives par IP). */
-export interface RequestContext {
-  clientIp: string | null;
-}
-
 /**
  * Authentification vue du serveur Next. Le serveur Next appelle l'API puis pose lui-même le cookie
  * de session sur le domaine du site : en production, web et API sont sur deux domaines distincts.
  */
 export interface AuthApi {
-  login(credentials: Credentials, context: RequestContext): Promise<AuthResult>;
-  register(registration: Registration, context: RequestContext): Promise<AuthResult>;
+  login(credentials: Credentials): Promise<AuthResult>;
+  register(registration: Registration): Promise<AuthResult>;
   logout(sessionId: string): Promise<void>;
   /** null : session absente, expirée ou révoquée. */
   me(sessionId: string): Promise<AuthUser | null>;
@@ -96,15 +92,12 @@ export function createHttpAuthApi(baseUrl: string): AuthApi {
   async function authenticate(
     path: string,
     body: Credentials | Registration,
-    context: RequestContext,
     mode: "login" | "register",
   ): Promise<AuthResult> {
-    const headers: Record<string, string> = { "content-type": "application/json" };
-    // Voir docs/security.md : l'API ne doit faire confiance à cet en-tête que derrière un proxy.
-    if (context.clientIp) headers["x-forwarded-for"] = context.clientIp;
+    const headers = { "content-type": "application/json" };
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}${path}`, {
+      response = await apiFetch(`${baseUrl}${path}`, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -121,11 +114,10 @@ export function createHttpAuthApi(baseUrl: string): AuthApi {
   }
 
   return {
-    login: (credentials, context) => authenticate("/auth/login", credentials, context, "login"),
-    register: (registration, context) =>
-      authenticate("/auth/register", registration, context, "register"),
+    login: (credentials) => authenticate("/auth/login", credentials, "login"),
+    register: (registration) => authenticate("/auth/register", registration, "register"),
     async logout(sessionId) {
-      await fetch(`${baseUrl}/auth/logout`, {
+      await apiFetch(`${baseUrl}/auth/logout`, {
         method: "POST",
         headers: { cookie: sessionCookieHeader(sessionId) },
         cache: "no-store",
@@ -133,7 +125,7 @@ export function createHttpAuthApi(baseUrl: string): AuthApi {
     },
     async me(sessionId) {
       try {
-        const response = await fetch(`${baseUrl}/auth/me`, {
+        const response = await apiFetch(`${baseUrl}/auth/me`, {
           headers: { cookie: sessionCookieHeader(sessionId) },
           cache: "no-store",
         });

@@ -21,8 +21,12 @@ step "Fichier d'environnement"
 if [ ! -f .env ]; then
   cp .env.example .env
   secret=$(node -e 'console.log(require("crypto").randomBytes(48).toString("base64"))')
-  sed -i.bak "s|^SESSION_SECRET=.*|SESSION_SECRET=${secret}|" .env && rm -f .env.bak
-  echo ".env créé à partir de .env.example (SESSION_SECRET généré)."
+  # Compte administrateur fictif pour le back-office (créé au démarrage de l'API)
+  admin_password=$(node -e 'console.log(require("crypto").randomBytes(12).toString("base64url"))')
+  sed -i.bak -e "s|^SESSION_SECRET=.*|SESSION_SECRET=${secret}|" \
+    -e "s|^ADMIN_EMAIL=.*|ADMIN_EMAIL=admin@example.test|" \
+    -e "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=${admin_password}|" .env && rm -f .env.bak
+  echo ".env créé à partir de .env.example (SESSION_SECRET et compte administrateur générés)."
 else
   echo ".env existe déjà : conservé."
 fi
@@ -61,5 +65,6 @@ LisLeStart est prêt :
   API     http://localhost:4000
   Docs    http://localhost:4000/docs
 
+Back-office : $(grep '^ADMIN_EMAIL=' .env | cut -d= -f2-) (mot de passe : ADMIN_PASSWORD dans .env)
 Tests : pnpm test   ·   Arrêt : docker compose down
 MSG

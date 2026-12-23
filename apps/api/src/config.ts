@@ -8,6 +8,8 @@ export interface AppConfig {
   };
   /** Premier administrateur à créer au démarrage, si ADMIN_EMAIL est défini. */
   initialAdmin: { email: string; displayName: string; password: string } | null;
+  /** Secret partagé avec le serveur Next pour relayer l'IP de ses visiteurs ; null = pas de relais. */
+  webProxySecret: string | null;
 }
 
 const SAME_SITE = ["lax", "strict", "none"] as const;
@@ -25,6 +27,17 @@ function loadInitialAdmin(env: NodeJS.ProcessEnv): AppConfig["initialAdmin"] {
     );
   }
   return { email, displayName: env.ADMIN_DISPLAY_NAME?.trim() || "admin", password };
+}
+
+function loadWebProxySecret(env: NodeJS.ProcessEnv): string | null {
+  const secret = env.WEB_PROXY_SECRET?.trim();
+  if (!secret) return null;
+  if (secret.length < 32) {
+    throw new Error(
+      "WEB_PROXY_SECRET trop court (32 caractères minimum) : génère-le avec openssl rand -hex 32",
+    );
+  }
+  return secret;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -49,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       sameSite: sameSite as AppConfig["cookie"]["sameSite"],
     },
     initialAdmin: loadInitialAdmin(env),
+    webProxySecret: loadWebProxySecret(env),
   };
 }
 

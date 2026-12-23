@@ -860,6 +860,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
     async startgg(): Promise<StartggStatusResponse> {
       return {
         available: true,
+        configured: true,
         checkedAt: new Date().toISOString(),
         rateLimit: {
           remaining: 68,

@@ -4,12 +4,13 @@ import { FastifyAdapter, type NestFastifyApplication } from "@nestjs/platform-fa
 import { SwaggerModule } from "@nestjs/swagger";
 import { AppModule } from "./app.module";
 import { configureApp, createOpenApiDocument } from "./app.setup";
+import { trustProxyOption } from "./common/client-ip";
 import { APP_CONFIG, type AppConfig } from "./config";
 import { RedisIoAdapter } from "./realtime/realtime.adapter";
 
 async function bootstrap(): Promise<void> {
-  // Derrière le proxy de l'hébergeur, l'IP du client (limitation de débit) vient de X-Forwarded-For
-  const adapter = new FastifyAdapter({ trustProxy: process.env.TRUST_PROXY === "true" });
+  // Derrière le proxy de l'hébergeur : IP du client prise dans l'entrée de X-Forwarded-For qu'il ajoute
+  const adapter = new FastifyAdapter({ trustProxy: trustProxyOption(process.env.TRUST_PROXY) });
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, adapter);
 
   const corsOrigin = process.env.CORS_ORIGIN ?? "http://localhost:3000";

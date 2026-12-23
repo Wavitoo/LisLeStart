@@ -120,8 +120,20 @@ describe("AdminService : lectures du back-office", () => {
     expect(
       (await service(prisma, { connectors: registry([{ id: "startgg" }]) }).startgg()).rateLimit,
     ).toBeNull();
-    const bare = await service({ tournament: { findMany: async () => [] } }).startgg();
-    expect(bare).toMatchObject({ available: true, rateLimit: null, imports: [] });
+    const empty = { tournament: { findMany: async () => [] } };
+    const bare = await service(empty).startgg();
+    expect(bare).toMatchObject({
+      available: false,
+      configured: false,
+      rateLimit: null,
+      imports: [],
+    });
+    const working = await service(empty, { connectors: registry([connector]) }).startgg();
+    expect(working).toMatchObject({ available: true, configured: true });
+    const noToken = new StartggConnector(null);
+    expect((await service(empty, { connectors: registry([noToken]) }).startgg()).available).toBe(
+      false,
+    );
   });
 
   it("predictionSettings : modes et barème, 404 sans tournoi", async () => {

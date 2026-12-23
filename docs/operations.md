@@ -84,17 +84,18 @@ New › Web Service › dépôt `Wavitoo/LisLeStart`, puis :
 
 Variables d'environnement :
 
-| Service | Variable                        | Valeur                                                                                                                                                                            |
-| ------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| API     | `DATABASE_URL`                  | Chaîne Neon de la branche de l'environnement, **sans `-pooler`** et sans `channel_binding`                                                                                        |
-| API     | `SESSION_SECRET`                | Bouton « Generate » de Render, différent par environnement                                                                                                                        |
-| API     | `API_PORT`                      | `10000` (port attendu par Render)                                                                                                                                                 |
-| API     | `CORS_ORIGIN`                   | URL du web du même environnement, sans `/` final                                                                                                                                  |
-| API     | `REDIS_URL`                     | Staging : URL interne de Render Key Value `lislestart-redis-staging`. Production : URL `rediss://` d'Upstash `lislestart-redis`                                                   |
-| API     | `TRUST_PROXY`                   | `true` (Render est un proxy : vraie IP pour la limitation de débit)                                                                                                               |
-| API     | `COOKIE_SAME_SITE`              | `none` tant que le web appelle l'API sur un autre domaine, `lax` avec un proxy `/api` (voir [security.md](security.md))                                                           |
-| API     | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Premier administrateur, créé au démarrage s'il n'existe pas. Mot de passe généré, gardé dans un gestionnaire de mots de passe, puis variable retirée après le premier déploiement |
-| Web     | `HOSTNAME`                      | `0.0.0.0` (sinon Next.js n'écoute que sur le nom interne du conteneur)                                                                                                            |
+| Service  | Variable                        | Valeur                                                                                                                                                                                 |
+| -------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API      | `DATABASE_URL`                  | Chaîne Neon de la branche de l'environnement, **sans `-pooler`** et sans `channel_binding`                                                                                             |
+| API      | `SESSION_SECRET`                | Bouton « Generate » de Render, différent par environnement                                                                                                                             |
+| API      | `API_PORT`                      | `10000` (port attendu par Render)                                                                                                                                                      |
+| API      | `CORS_ORIGIN`                   | URL du web du même environnement, sans `/` final                                                                                                                                       |
+| API      | `REDIS_URL`                     | Staging : URL interne de Render Key Value `lislestart-redis-staging`. Production : URL `rediss://` d'Upstash `lislestart-redis`                                                        |
+| API      | `TRUST_PROXY`                   | `true` : un seul proxy de confiance (Render), l'API lit l'IP qu'il ajoute à `X-Forwarded-For`                                                                                          |
+| API, Web | `WEB_PROXY_SECRET`              | Même valeur sur les deux services (`openssl rand -hex 32`, 32 caractères minimum), différente par environnement : le web relaie l'IP de ses visiteurs, voir [security.md](security.md) |
+| API      | `COOKIE_SAME_SITE`              | `none` tant que le web appelle l'API sur un autre domaine, `lax` avec un proxy `/api` (voir [security.md](security.md))                                                                |
+| API      | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Premier administrateur, créé au démarrage s'il n'existe pas. Mot de passe généré, gardé dans un gestionnaire de mots de passe, puis variable retirée après le premier déploiement      |
+| Web      | `HOSTNAME`                      | `0.0.0.0` (sinon Next.js n'écoute que sur le nom interne du conteneur)                                                                                                                 |
 
 Synchronisation start.gg (#57) : les variables `SYNC_*` sont toutes facultatives (valeurs par défaut dans `.env.example` et [connectors/sync.md](connectors/sync.md#configuration)). `REDIS_URL` est nécessaire à la tâche planifiée : sans Redis, l'API répond mais la synchronisation est suspendue (503 sur son activation). `STARTGG_API_TOKEN` n'est fourni qu'en **production** (un seul jeton par produit) ; en staging, les routes start.gg répondent 503. Avec Upstash gratuit (500 000 commandes par mois), surveiller la consommation pendant les tournois synchronisés.
 
@@ -113,4 +114,32 @@ Ne jamais coller une chaîne de connexion, un hook ou un `SESSION_SECRET` dans u
 
 ## Tests de charge (sprint 5)
 
-À documenter : nombre de spectateurs simulés pendant un même match, délai de mise à jour des classements, limites observées.
+### Premiers résultats (24/12/2026, en local)
+
+**Environnement** : une seule machine (Intel i7-9750H, 12 fils, 8 Go, WSL 2, Node 24) qui fait tourner l'API (`node`, sans build), PostgreSQL 18 en Docker, Redis et le client de test. Une seule instance d'API. Les chiffres valent pour cette machine, pas pour Render.
+
+**Scénario** (script ponctuel, pas encore dans le dépôt) : l'administrateur crée un tournoi solo en élimination simple, 4 joueurs s'inscrivent, les matchs sont générés. Des spectateurs fictifs s'inscrivent et pronostiquent le premier match. Des clients Socket.IO anonymes s'abonnent à la room du tournoi. L'administrateur saisit le résultat, puis on mesure, pour chaque client, le délai entre l'envoi de la saisie et la réception de `match:updated`.
+
+| Spectateurs qui pronostiquent | Clients temps réel abonnés | Abonnement de tous les clients | Saisie du résultat (HTTP) | `match:updated` reçu | Médiane |    p95 | Maximum |
+| ----------------------------: | -------------------------: | -----------------------------: | ------------------------: | -------------------: | ------: | -----: | ------: |
+|                            10 |                         50 |                          0,2 s |                     90 ms |              50 / 50 |   88 ms |  89 ms |   89 ms |
+|                           200 |                      3 000 |                          3,2 s |                    162 ms |        3 000 / 3 000 |  133 ms | 158 ms |  162 ms |
+|                            50 |                      6 000 |                          5,8 s |                    216 ms |        6 000 / 6 000 |  146 ms | 211 ms |  216 ms |
+
+Aucune erreur de connexion ni d'abonnement. Juste après la saisie, les pronostics sont résolus : le profil d'un spectateur qui a vu juste affiche le 1er rang (sur 210 classés) et le match dans « Derniers pronostics » ; le classement du tournoi est à jour.
+
+**Limitation de débit, à travers le web** (`API_MOCK=false`, relais `WEB_PROXY_SECRET` actif, `X-Forwarded-For` simulé comme le proxy de Render) :
+
+| Mesure                                                                                   | Résultat                                                                                              |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 130 pages `/tournois` par 130 visiteurs distincts, en une minute, sans relais            | 120 pages avec données, puis 10 vides (API en 429 : tous les visiteurs partagent l'IP du serveur web) |
+| Même mesure avec le relais                                                               | 130 pages sur 130 avec données                                                                        |
+| 6 connexions avec une fausse IP différente à chaque essai                                | `401` × 5 puis `429` : la limite ne se contourne plus                                                 |
+| Via le formulaire du web : 6 mauvais mots de passe d'un visiteur, puis un autre visiteur | le 1er est bloqué au 6e essai (« Trop de tentatives »), le 2e se connecte                             |
+
+**Limites et points non mesurés**
+
+- `standings:updated` n'est pas chronométré séparément : il part dans le même recalcul que `match:updated`, et le client recharge ensuite le classement par HTTP.
+- Pas encore mesuré sur Render (réseau réel, offre gratuite, démarrage à froid) ni avec plusieurs instances d'API reliées par Redis.
+- Pas de charge HTTP soutenue (k6) : des milliers de spectateurs qui rechargent le classement en même temps après `standings:updated` restent à mesurer. Le calcul du rang reprend tout le classement à chaque lecture, ce qui tient avec quelques milliers d'utilisateurs.
+- Au-delà de 6 000 clients, la limite atteinte serait d'abord celle de la machine de test (un seul processus client).

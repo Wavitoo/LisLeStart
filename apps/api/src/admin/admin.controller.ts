@@ -76,7 +76,10 @@ export class AdminController {
 
   @Get("startgg")
   @ApiOperation({ summary: "Tournois importés de start.gg et état de leur synchronisation" })
-  @ApiOkResponse({ description: "`rateLimit` est null tant que le quota n'est pas exposé." })
+  @ApiOkResponse({
+    description:
+      "`configured` : false sans jeton start.gg (recherche et import en 503) ; `rateLimit` : quota restant, null sans jeton.",
+  })
   startgg(): Promise<StartggStatusResponse> {
     return this.admin.startgg();
   }

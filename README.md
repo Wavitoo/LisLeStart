@@ -48,7 +48,7 @@ git clone https://github.com/Wavitoo/LisLeStart.git lislestart && cd lislestart
 
 Le script :
 
-1. copie `.env.example` vers `.env` s'il n'existe pas ;
+1. copie `.env.example` vers `.env` s'il n'existe pas, avec un secret de session et un compte administrateur fictif générés ;
 2. installe les dépendances (`pnpm install`) ;
 3. démarre PostgreSQL, Redis, l'API et le web avec Docker Compose ;
 4. applique les migrations et charge les données de démonstration (tournoi simulé).
@@ -60,6 +60,8 @@ Ensuite :
 | Web                              | http://localhost:3000      |
 | API                              | http://localhost:4000      |
 | Documentation de l'API (OpenAPI) | http://localhost:4000/docs |
+
+Back-office (http://localhost:3000/admin) : `admin@example.test`, mot de passe dans `ADMIN_PASSWORD` du fichier `.env`. Avec un `.env` plus ancien, remplis `ADMIN_EMAIL` et `ADMIN_PASSWORD` (12 caractères minimum) puis redémarre l'API : le compte est créé au démarrage.
 
 Sans Docker pour les apps (pratique en développement) : `docker compose up -d db redis` puis `pnpm dev`.
 

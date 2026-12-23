@@ -465,17 +465,22 @@ export class AdminService {
             : null,
       };
     });
+    const connector = this.connectors?.list().find((c) => c.id === "startgg");
+    const startgg = connector instanceof StartggConnector ? connector : null;
     return {
-      available: !rows.some((t) => t.sync?.circuitOpenedAt),
+      // Sans jeton, la recherche et l'import répondent 503 : le connecteur ne « répond » pas
+      available: !!startgg?.isConfigured() && !rows.some((t) => t.sync?.circuitOpenedAt),
+      configured: !!startgg?.isConfigured(),
       checkedAt: (this.clock?.now() ?? new Date()).toISOString(),
-      rateLimit: await this.startggQuota(),
+      rateLimit: await this.startggQuota(startgg),
       imports,
     };
   }
 
-  private async startggQuota(): Promise<StartggStatusResponse["rateLimit"]> {
-    const connector = this.connectors?.list().find((c) => c.id === "startgg");
-    if (!(connector instanceof StartggConnector)) return null;
+  private async startggQuota(
+    connector: StartggConnector | null,
+  ): Promise<StartggStatusResponse["rateLimit"]> {
+    if (!connector) return null;
     const usage = await connector.quota().catch(() => null);
     return usage && { ...usage, resetsAt: new Date(usage.resetsAt).toISOString() };
   }
