@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { toApiTournament } from "../lib/api/tournament-payload";
 import { defaultTournamentValues, toCreateTournamentInput } from "../lib/tournament-form/values";
@@ -60,11 +61,24 @@ const myPredictions = async () =>
 const BROKEN =
   /indisponible pour le moment|Tournoi indisponible|ne répond pas|Accès réservé|introuvable|Application error|Unhandled Runtime Error|Internal Server Error/;
 
+/** Même seuil que e2e/a11y.spec.ts, mais sur les vraies données (listes pleines, litiges, répartition). */
+async function expectNoAxeViolation(page: Page, label: string) {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  const blocking = violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .map((v) => `${v.id} (${v.impact}) : ${v.help} — ${v.nodes.map((n) => n.target).join(", ")}`);
+  expect(blocking, `${label}\n${blocking.join("\n")}`).toEqual([]);
+}
+
 async function expectPageOk(page: Page, path: string) {
   const response = await page.goto(path);
   expect(response?.status(), path).toBeLessThan(400);
   await expect(page.getByRole("heading", { level: 1 }).first(), path).toBeVisible();
   await expect(page.locator("main"), path).not.toContainText(BROKEN);
+  await page.waitForLoadState("networkidle");
+  await expectNoAxeViolation(page, path);
 }
 
 test.describe("chaque page s'affiche avec les données de l'API", () => {
@@ -115,22 +129,43 @@ test.describe("chaque page s'affiche avec les données de l'API", () => {
 });
 
 test.describe("pronostic, résultat et points", () => {
-  test("le spectateur pronostique une demi-finale depuis la page du tournoi", async ({
+  test("le spectateur pronostique une demi-finale au clavier depuis la page du tournoi", async ({
     page,
     context,
   }) => {
     await signInAs(context, FAN.key);
     await page.goto(`/tournois/${tournamentId}`);
-    await page
+    await page.waitForLoadState("networkidle");
+    // Épinglé par son id : une fois pronostiqué, son libellé ne finit plus par « à pronostiquer »
+    const matchId = await page
       .getByRole("button", { name: /à pronostiquer$/ })
       .first()
-      .click();
+      .getAttribute("data-match-id");
+    const trigger = page.locator(`button[data-match-id="${matchId}"]`).first();
+    await trigger.focus();
+    await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Mon pronostic" })).toBeVisible();
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    await expectNoAxeViolation(page, "fiche de match ouverte");
+
+    // Choix du vainqueur et validation sans souris : Tab jusqu'au groupe, flèche, Tab jusqu'au bouton
     const winner = dialog.getByRole("radiogroup", { name: "Qui gagne ?" });
-    await winner.getByRole("radio").first().check();
-    await dialog.getByRole("button", { name: "Valider mon prono" }).click();
+    const submit = dialog.getByRole("button", { name: "Valider mon prono" });
+    const tabUntil = async (ok: () => Promise<boolean>, what: string) => {
+      for (let i = 0; i < 15 && !(await ok()); i++) await page.keyboard.press("Tab");
+      expect(await ok(), `${what} atteint au clavier`).toBe(true);
+    };
+    await tabUntil(() => winner.evaluate((g) => g.contains(document.activeElement)), "le choix");
+    await page.keyboard.press("Space");
+    await expect(winner.getByRole("radio", { checked: true })).toHaveCount(1);
+    await tabUntil(() => submit.evaluate((b) => b === document.activeElement), "« Valider »");
+    await page.keyboard.press("Enter");
     await expect(dialog.getByRole("status")).toContainText("Pronostic enregistré");
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger, "le focus revient sur le match").toBeFocused();
 
     await page.goto("/pronostics");
     const table = page
@@ -163,6 +198,7 @@ test.describe("pronostic, résultat et points", () => {
     await card.getByLabel(second, { exact: true }).fill("0");
     await card.getByRole("button", { name: /^Enregistrer le résultat/ }).click();
     await expect(card.getByText(/résultat enregistré au journal d'audit/i)).toBeVisible();
+    await expectNoAxeViolation(page, "carte de match après saisie");
 
     // Résolution par l'API (éventuellement en tâche de fond) : les points apparaissent
     await expect
