@@ -38,6 +38,6 @@ export default defineConfig({
     url: `http://localhost:${PORT}/connexion`,
     reuseExistingServer: false,
     timeout: 120_000,
-    env: { API_MOCK: "false", API_URL },
+    env: { API_MOCK: "false", NEXT_DIST_DIR: ".next/e2e-api", API_URL },
   },
 });

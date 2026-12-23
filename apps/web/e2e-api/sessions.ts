@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type BrowserContext } from "@playwright/test";
 
@@ -68,7 +68,13 @@ export async function ensureSessions(): Promise<Sessions> {
   if (!ADMIN_EMAIL || !ADMIN_PASSWORD)
     throw new Error("ADMIN_EMAIL et ADMIN_PASSWORD manquent (.env à la racine).");
 
-  const cached: Sessions = existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : {};
+  // Lecture directe, sans test d'existence préalable (pas de fenêtre entre test et lecture)
+  let cached: Sessions = {};
+  try {
+    cached = JSON.parse(readFileSync(FILE, "utf8")) as Sessions;
+  } catch {
+    // Premier lancement ou fichier illisible : on se reconnecte
+  }
   const sessions: Sessions = {};
   const keep = async (key: string, open: () => Promise<string>) => {
     const sid = cached[key];
