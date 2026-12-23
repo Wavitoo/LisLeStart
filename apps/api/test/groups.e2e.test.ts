@@ -85,6 +85,7 @@ describe("GET /leaderboards?scope=group", () => {
       scope: "group",
       title: "LAN du jeudi",
       participantCount: 3,
+      nextOffset: null,
       entries: [
         { rank: 1, userId: mila, displayName: "mila", points: 120 },
         { rank: 2, userId: pacome, displayName: "pacome", points: 90 },
@@ -100,7 +101,84 @@ describe("GET /leaderboards?scope=group", () => {
       403,
     );
     expect((await call("intrus", "GET", "/leaderboards?scope=group&id=nope")).statusCode).toBe(404);
-    expect((await call("pacome", "GET", "/leaderboards?scope=global")).statusCode).toBe(400);
+    expect((await call(null, "GET", `/leaderboards?scope=group&id=${id}`)).statusCode).toBe(401);
+  });
+});
+
+describe("GET /leaderboards : général et par tournoi", () => {
+  it("classe tous les pronostiqueurs du général, sans session, et ajoute ma ligne si connecté", async () => {
+    const [pacome, mila] = t.users.users.map((u) => u.id);
+    t.groups.points.set(pacome!, 40).set(mila!, 75);
+
+    const anonymous = await call(null, "GET", "/leaderboards?scope=global");
+    expect(anonymous.statusCode).toBe(200);
+    expect(anonymous.json()).toMatchObject({
+      scope: "global",
+      title: "Classement général",
+      participantCount: 2,
+      me: null,
+      entries: [
+        { rank: 1, displayName: "mila", points: 75 },
+        { rank: 2, displayName: "pacome", points: 40 },
+      ],
+    });
+    const connected = await call("pacome", "GET", "/leaderboards?scope=global");
+    expect(connected.json()).toMatchObject({ me: { rank: 2, points: 40 } });
+  });
+
+  it("classe un tournoi public ; 404 s'il est inconnu, 400 sans identifiant", async () => {
+    const [pacome] = t.users.users.map((u) => u.id);
+    t.groups.tournaments.set("t1", { name: "Open d'échecs", points: new Map([[pacome!, 30]]) });
+
+    const res = await call(null, "GET", "/leaderboards?scope=tournament&id=t1");
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      scope: "tournament",
+      title: "Open d'échecs",
+      entries: [{ rank: 1, displayName: "pacome", points: 30 }],
+    });
+    expect((await call(null, "GET", "/leaderboards?scope=tournament&id=nope")).statusCode).toBe(
+      404,
+    );
+    expect((await call(null, "GET", "/leaderboards?scope=tournament")).statusCode).toBe(400);
+    expect((await call(null, "GET", "/leaderboards?scope=saison")).statusCode).toBe(400);
+  });
+
+  it("classe une saison, par année (défaut : l'année en cours)", async () => {
+    const [pacome, mila] = t.users.users.map((u) => u.id);
+    t.groups.seasons.set(
+      2027,
+      new Map([
+        [mila!, 80],
+        [pacome!, 20],
+      ]),
+    );
+    const res = await call(null, "GET", "/leaderboards?scope=season&id=2027");
+    expect(res.json()).toMatchObject({
+      scope: "season",
+      title: "Saison 2027",
+      entries: [
+        { displayName: "mila", points: 80 },
+        { displayName: "pacome", points: 20 },
+      ],
+    });
+    expect((await call(null, "GET", "/leaderboards?scope=season&id=abc")).statusCode).toBe(400);
+    expect((await call(null, "GET", "/leaderboards?scope=season")).json()).toMatchObject({
+      entries: [],
+    });
+  });
+
+  it("pagine : limit, offset et nextOffset", async () => {
+    const ids = t.users.users.map((u) => u.id);
+    ids.forEach((id, i) => t.groups.points.set(id, 100 - i * 10));
+    const first = (await call(null, "GET", "/leaderboards?scope=global&limit=3")).json();
+    expect(first.entries.map((e: { rank: number }) => e.rank)).toEqual([1, 2, 3]);
+    expect(first.nextOffset).toBe(3);
+    const last = (await call(null, "GET", "/leaderboards?scope=global&limit=3&offset=3")).json();
+    expect(last.entries).toHaveLength(1);
+    expect(last).toMatchObject({ nextOffset: null, participantCount: 4 });
+    expect((await call(null, "GET", "/leaderboards?scope=global&limit=0")).statusCode).toBe(400);
+    expect((await call(null, "GET", "/leaderboards?scope=global&offset=-1")).statusCode).toBe(400);
   });
 });
 

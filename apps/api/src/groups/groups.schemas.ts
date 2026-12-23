@@ -16,7 +16,7 @@ export function newInviteCode(): string {
  * « / » ou « = » (lien `…/groupes?code=K7PM-Q2XD`), sans casse ni tiret ni espace.
  */
 export function normalizeInviteCode(input: string): string | null {
-  const raw = input.trim().split(/[/=]/).pop() ?? "";
+  const raw = input.trim().split(/[/=]/).pop()!;
   const chars = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (chars.length !== CODE_LENGTH || [...chars].some((c) => !ALPHABET.includes(c))) return null;
   return `${chars.slice(0, 4)}-${chars.slice(4)}`;

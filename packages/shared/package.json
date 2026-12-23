@@ -15,7 +15,8 @@
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsc -p tsconfig.build.json --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "coverage": "vitest run --coverage --coverage.include=src/** --coverage.exclude=**/*.test.*"
   },
   "devDependencies": {
     "typescript": "^5.8.3",

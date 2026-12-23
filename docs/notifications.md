@@ -80,3 +80,18 @@ Chaque socket authentifiée rejoint automatiquement la salle `user:<id>` ; elle 
 3. Après le COMMIT : `await notifications.kick()`.
 
 Suites prévues : notifications du check-in (#32) et des litiges (#44), préférences par type.
+
+## Pick'em : annulation et points gagnés
+
+Deux types s'ajoutent aux notifications d'appel, écrits dans l'outbox **dans la transaction** qui résout ou annule la question (donc jamais de notification sans changement, ni de changement sans notification) :
+
+| Type               | Quand                                                             | Destinataires             | Charge utile                                    |
+| ------------------ | ----------------------------------------------------------------- | ------------------------- | ----------------------------------------------- |
+| `PICKEM_CANCELLED` | donnée manquante au recalcul, ou annulation par un administrateur | tous ceux qui ont répondu | `questionId`, `tournamentId`, `title`, `reason` |
+| `PICKEM_RESOLVED`  | question résolue                                                  | bonnes réponses seulement | `questionId`, `tournamentId`, `title`, `points` |
+
+Clé de dédoublonnage `pickem:<question>:<type>` : un recalcul qui rend la même décision ne renotifie personne. Après une correction qui change la bonne réponse, les points sont recalculés mais le message déjà envoyé n'est pas répété.
+
+## Diffusion temps réel des résultats
+
+Chaque recalcul d'étape (saisie, correction, litige, import, synchro) diffuse, **après le COMMIT** (`MatchesTransaction.afterCommit`), un `match:updated` par match réécrit puis un `standings:updated` pour le tournoi. Une transaction annulée ne diffuse rien ; une diffusion qui échoue n'annule jamais un résultat.

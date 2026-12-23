@@ -216,6 +216,11 @@ export interface MatchesTransaction {
   /** Client de la transaction, à passer à `AuditService.record`. */
   readonly db: Prisma.TransactionClient;
   /**
+   * Action à exécuter APRÈS le COMMIT (diffusion temps réel) ; jamais lancée si la transaction
+   * est annulée. Facultatif : les doubles de test en mémoire l'ignorent.
+   */
+  afterCommit?(action: () => void): void;
+  /**
    * Verrou exclusif sur l'étape jusqu'à la fin de la transaction : les saisies d'une même étape
    * passent l'une après l'autre. Renvoie false si l'étape n'existe pas.
    */
@@ -447,6 +452,12 @@ const POINTS_BATCH = 5_000;
 
 /** Transaction Prisma interactive. Exportée pour les tests du dépôt. */
 export class PrismaMatchesTransaction implements MatchesTransaction {
+  readonly commitActions: (() => void)[] = [];
+
+  afterCommit(action: () => void): void {
+    this.commitActions.push(action);
+  }
+
   constructor(readonly db: Db) {}
 
   async lockStage(stageId: string): Promise<boolean> {
@@ -679,9 +690,24 @@ export class PrismaMatchesRepository extends MatchesRepository {
   transaction<T>(fn: (tx: MatchesTransaction) => Promise<T>): Promise<T> {
     // Délai large : un arbre de 128 places se recalcule en un seul passage, mais avec le verrou
     // les saisies simultanées d'une étape attendent leur tour.
-    return this.prisma.$transaction((db) => fn(new PrismaMatchesTransaction(db)), {
-      maxWait: 10_000,
-      timeout: 15_000,
-    });
+    let tx: PrismaMatchesTransaction | undefined;
+    return this.prisma
+      .$transaction(
+        (db) => {
+          tx = new PrismaMatchesTransaction(db);
+          return fn(tx);
+        },
+        { maxWait: 10_000, timeout: 15_000 },
+      )
+      .then((value) => {
+        for (const action of tx?.commitActions ?? []) {
+          try {
+            action();
+          } catch {
+            // Une diffusion ratée ne remet jamais en cause un résultat déjà enregistré
+          }
+        }
+        return value;
+      });
   }
 }

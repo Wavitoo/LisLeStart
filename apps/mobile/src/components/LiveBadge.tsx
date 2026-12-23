@@ -9,7 +9,7 @@ export function LiveBadge() {
       <MaterialCommunityIcons
         name="circle"
         size={8}
-        color={colors.lime}
+        color={colors.live}
         importantForAccessibility="no"
       />
       <Text style={styles.word}>En direct</Text>
@@ -24,9 +24,9 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     gap: space[2],
     paddingHorizontal: space[3],
-    paddingVertical: space[1],
+    paddingVertical: 6,
     borderRadius: radius.pill,
     backgroundColor: colors.limeSoft,
   },
-  word: { ...type.label, color: colors.craie },
+  word: { ...type.label, color: colors.limeText },
 });

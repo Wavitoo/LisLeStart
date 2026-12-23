@@ -8,6 +8,8 @@ import type {
   MatchRescheduledPayload,
   NotificationMatchRef,
   NotificationType,
+  PickemCancelledPayload,
+  PickemResolvedPayload,
 } from "@lislestart/shared";
 
 /** Fuseau par défaut d'un tournoi (colonne `Tournament.timezone`). */
@@ -52,7 +54,7 @@ export function localDay(date: Date, timezone: string): string {
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(date);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+  const get = (type: string) => parts.find((p) => p.type === type)!.value;
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
@@ -109,6 +111,20 @@ export function renderNotification(type: NotificationType, payload: unknown): Re
           p.total === 1 && first
             ? `Ton match ${against(first)} : nouvel horaire ${when(first.scheduledLabel)}.`
             : `${p.total} de tes matchs ont un nouvel horaire. Consulte ton planning.`,
+      };
+    }
+    case "PICKEM_CANCELLED": {
+      const p = payload as PickemCancelledPayload;
+      return {
+        title: "Question annulée",
+        body: `« ${p.title} » est annulée : ${p.reason} Ta réponse ne compte plus.`,
+      };
+    }
+    case "PICKEM_RESOLVED": {
+      const p = payload as PickemResolvedPayload;
+      return {
+        title: `+${p.points} points au Pick'em`,
+        body: `Bonne réponse à « ${p.title} » : tu gagnes ${p.points} points.`,
       };
     }
     default: {

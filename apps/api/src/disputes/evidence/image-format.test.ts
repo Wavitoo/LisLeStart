@@ -98,3 +98,37 @@ describe("sanitizeImage : métadonnées retirées, structure vérifiée", () => 
     ).toBe("dimensions");
   });
 });
+
+describe("sanitizeImage : images corrompues", () => {
+  const samples = { png: makePng(), jpeg: makeJpeg(), webp: makeWebp() };
+
+  it.each(Object.entries(samples))(
+    "%s tronqué à chaque longueur : accepté ou refusé proprement",
+    (_name, image) => {
+      for (let length = 0; length < image.length; length++) {
+        try {
+          sanitizeImage(image.subarray(0, length), limits);
+        } catch (error) {
+          expect(error).toBeInstanceOf(ImageRejectedError);
+        }
+      }
+    },
+  );
+
+  it.each(Object.entries(samples))(
+    "%s avec un octet altéré à chaque position : jamais de plantage",
+    (_name, image) => {
+      for (let i = 0; i < image.length; i++) {
+        for (const value of [0x00, 0xff, 0x41]) {
+          const copy = Buffer.from(image);
+          copy[i] = value;
+          try {
+            sanitizeImage(copy, limits);
+          } catch (error) {
+            expect(error).toBeInstanceOf(ImageRejectedError);
+          }
+        }
+      }
+    },
+  );
+});

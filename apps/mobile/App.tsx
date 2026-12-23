@@ -1,12 +1,11 @@
+import { BarlowCondensed_700Bold } from "@expo-google-fonts/barlow-condensed";
+import { JetBrainsMono_500Medium, JetBrainsMono_700Bold } from "@expo-google-fonts/jetbrains-mono";
 import {
-  BarlowCondensed_700Bold,
-  BarlowCondensed_800ExtraBold,
-} from "@expo-google-fonts/barlow-condensed";
-import {
-  JetBrainsMono_400Regular,
-  JetBrainsMono_600SemiBold,
-} from "@expo-google-fonts/jetbrains-mono";
-import { Manrope_400Regular, Manrope_600SemiBold } from "@expo-google-fonts/manrope";
+  Manrope_400Regular,
+  Manrope_500Medium,
+  Manrope_600SemiBold,
+  Manrope_700Bold,
+} from "@expo-google-fonts/manrope";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { DarkTheme, NavigationContainer, type Theme } from "@react-navigation/native";
@@ -91,11 +90,12 @@ function Tabs() {
 export default function App() {
   const [fontsLoaded] = useFonts({
     BarlowCondensed_700Bold,
-    BarlowCondensed_800ExtraBold,
     Manrope_400Regular,
+    Manrope_500Medium,
     Manrope_600SemiBold,
-    JetBrainsMono_400Regular,
-    JetBrainsMono_600SemiBold,
+    Manrope_700Bold,
+    JetBrainsMono_500Medium,
+    JetBrainsMono_700Bold,
   });
 
   if (!fontsLoaded) return null;

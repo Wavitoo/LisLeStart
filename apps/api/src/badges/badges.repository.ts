@@ -66,12 +66,12 @@ export class PrismaBadgesRepository extends BadgesRepository {
       predictions: predictions.map((p) => ({
         tournamentId: p.match.stage.tournamentId,
         at: p.match.startedAt ?? p.match.scheduledAt ?? p.updatedAt,
-        points: p.points ?? 0,
+        points: p.points!,
       })),
       pickems: answers.map((a) => ({
         tournamentId: a.question.tournamentId,
         at: a.question.closesAt,
-        points: a.points ?? 0,
+        points: a.points!,
       })),
       wins,
     };

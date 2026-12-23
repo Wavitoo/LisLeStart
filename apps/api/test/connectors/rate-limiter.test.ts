@@ -231,3 +231,54 @@ describe("limite de 1000 objets par requête", () => {
     expect(transport.perPages).toEqual([16, 8, 4, 2].slice(0, MAX_PAGE_SHRINKS + 1));
   });
 });
+
+describe("limiteurs : paramètres invalides, files et vraie attente", () => {
+  it("refuse une limite ou des parts invalides", async () => {
+    const { BudgetLimiter, systemSleeper } = await import("../../src/connectors/rate-limiter");
+    const clock = { now: () => 0 };
+    expect(() => new SlidingWindowLimiter({ limit: 0, windowMs: 1 }, clock, systemSleeper)).toThrow(
+      "Limite de requêtes invalide",
+    );
+    expect(
+      () => new BudgetLimiter({ total: 5, sync: 5, windowMs: 1000 }, clock, systemSleeper),
+    ).toThrow("Parts de la limite");
+    expect(
+      () => new BudgetLimiter({ total: 5, sync: 2, windowMs: 0 }, clock, systemSleeper),
+    ).toThrow();
+  });
+
+  it("compte la fenêtre et dort réellement quand elle est pleine", async () => {
+    const { BudgetLimiter, systemSleeper } = await import("../../src/connectors/rate-limiter");
+    let now = 0;
+    const clock = { now: () => now };
+    const sliding = new SlidingWindowLimiter({ limit: 1, windowMs: 5 }, clock, {
+      sleep: async (ms) => {
+        now += ms;
+      },
+    });
+    await sliding.acquire();
+    await sliding.acquire();
+    expect(sliding.inWindow()).toBe(1);
+
+    const budget = new BudgetLimiter({ total: 3, sync: 1, windowMs: 1000 }, clock, {
+      sleep: async (ms) => {
+        now += ms;
+      },
+    });
+    await budget.acquire("sync");
+    await budget.acquire("sync"); // part de la synchro épuisée : attend la sortie de la première
+    await budget.acquire("admin");
+    expect(budget.inWindow()).toBeGreaterThan(0);
+    expect(budget.inWindow("sync")).toBeGreaterThan(0);
+
+    const real = new SlidingWindowLimiter(
+      { limit: 1, windowMs: 20 },
+      { now: () => Date.now() },
+      systemSleeper,
+    );
+    await real.acquire();
+    const started = Date.now();
+    await real.acquire();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(10);
+  });
+});

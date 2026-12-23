@@ -416,6 +416,44 @@ La clé `predictionScoring` n'est pas encore acceptée par la validation des ré
 
 Le constructeur ne propose que les questions réellement résolubles avec les données du tournoi. Si une donnée manque à la fin, la question est annulée et les participants sont prévenus.
 
+### Questions, sujets et résolution (#62, #63, #64)
+
+Le moteur pur (`packages/engine/src/pickem.ts`) décide de tout ; l'API ne fait que lire et écrire. Une question stocke dans `PickemQuestion.config` son titre, ses options (figées à la création), son sujet et sa portée (`stageId`, null = tout le tournoi).
+
+| Modèle         | Sujets (`subject`)                       | Options                     | Bonne réponse                                                                        |
+| -------------- | ---------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------ |
+| `most_picked`  | clé d'une statistique à choix            | les choix de la statistique | valeur la plus fréquente sur les manches ; ex æquo : toutes sont justes              |
+| `best_on_stat` | clé d'une statistique joueur ou chiffrée | joueurs (joueur) ou équipes | joueur le plus souvent désigné ; chiffrée : total des manches **gagnées** par équipe |
+| `total`        | `decider_matches`                        | 4 tranches (`b0`…`b3`)      | nombre de matchs allés jusqu'à la manche décisive                                    |
+| `ranking`      | `winner`, `top4`, `upset`                | les équipes                 | vainqueur de la finale, demi-finalistes, vainqueur au plus grand écart de seed       |
+| `yes_no`       | `final_sweep`, `top_seed_wins`           | `yes`, `no`                 | finale sans manche perdue ; tête de série n°1 vainqueur                              |
+
+**Refus à la création** (400, message par champ `subject`) : statistique non relevée pour le jeu (ou tournoi importé, sans statistiques), phase sans finale pour `ranking` et `yes_no` (poules, suisse, FFA), tournoi sans match à plusieurs manches pour `total`, moins de deux choix.
+
+**Résolution automatique** : à chaque recalcul d'une étape (saisie, correction, litige, synchro, import), dans la **même transaction** (`resolveTournamentPickem`, ADR 0005), chaque question non brouillon est recalculée :
+
+- tous les matchs de la portée ne sont pas terminés → rien ne change (en attente) ;
+- portée jouée → `RESOLVED`, `answer.correctOptionIds`, points de chaque réponse (`points` de la question si juste, 0 sinon), clôture ramenée à cet instant, entrée d'audit `pickem.resolved` (acteur null) ;
+- donnée manquante (statistique jamais relevée, finale sans vainqueur, aucune surprise) → `CANCELLED` avec le motif dans `cancelReason`, points effacés, audit `pickem.cancelled` ;
+- une correction qui rouvre la portée → la question redevient ouverte (ou verrouillée si la clôture est passée), points effacés ; une correction qui change la bonne réponse recalcule les points.
+
+Une annulation par un administrateur (`POST /admin/pickem/:id/cancel { reason }`) est définitive : le recalcul n'y touche plus. Les participants voient le motif dans `GET /pickem/feed` (`cancelReason`).
+
+### Routes
+
+| Route                                | Accès        | Rôle                                                                                                                                 |
+| ------------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /pickem/feed`                   | public       | Questions publiées des tournois publics ; `myAnswer` avec session ; répartition après la clôture                                     |
+| `PUT /pickem/questions/:id/answer`   | connecté     | `{ optionId }` ; 400 option inconnue, 404 inconnue/brouillon, 409 « Pick'em fermé : les réponses sont closes. » (horloge du serveur) |
+| `GET /admin/tournaments/:id/pickem`  | admin        | Questions, statistiques relevées, pronostiqueurs                                                                                     |
+| `POST /admin/tournaments/:id/pickem` | admin, audit | Crée (publiée ou brouillon) ; `closesAt` null : premier match planifié de la portée                                                  |
+| `POST /admin/pickem/:id/publish`     | admin, audit | Publie un brouillon                                                                                                                  |
+| `POST /admin/pickem/:id/cancel`      | admin, audit | Annule avec un motif                                                                                                                 |
+
+## Classements (#66)
+
+`GET /leaderboards?scope=global|tournament|group&id=…` : les 10 premiers, `me` (ma ligne, même hors du top) et `participantCount`. Les points sont la somme des pronostics de match, des pronostics d'arbre et des Pick'em résolus ; ils sont recalculés par la cascade, donc une correction de résultat met le classement à jour. `global` et `tournament` sont publics (404 pour un tournoi inconnu ou sur invitation) ; `group` demande une session et l'appartenance au groupe (401/403). `season` classe une année civile (`id=2027`, défaut : l'année en cours) d'après la date de début des tournois : le modèle de données n'a pas d'entité saison. Pagination : `limit` (1 à 50, 10 par défaut) et `offset` ; `nextOffset` est null en fin de classement. Un résultat diffuse `standings:updated` (voir [notifications.md](notifications.md)).
+
 ## Badges et titres
 
 Les badges sont **calculés** à chaque lecture depuis les pronostics et Pick'em résolus (`points` renseignés) : rien n'est stocké, donc une correction de résultat (recalcul en cascade) les met à jour d'elle-même. Règles pures et testées dans `apps/api/src/badges/badges.rules.ts`.

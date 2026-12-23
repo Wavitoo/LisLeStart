@@ -2,6 +2,7 @@ import type { TournamentSummary } from "@lislestart/shared";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
+  formatDateRange,
   locationLabel,
   participantsLabel,
   sourceLabel,
@@ -10,7 +11,11 @@ import {
 import { colors, radius, space, type } from "../theme";
 import { LiveBadge } from "./LiveBadge";
 
-/** Carte d'un tournoi en cours ; la toucher ouvre son arbre. */
+/**
+ * Carte de tournoi de la maquette (comme sur le web) : pastille de jeu, statut écrit, nom, jeu et
+ * inscrits, puis source, dates et chevron. En direct, la bordure passe au lime. La toucher ouvre
+ * son arbre.
+ */
 export function TournamentCard({
   tournament,
   onPress,
@@ -27,26 +32,35 @@ export function TournamentCard({
       style={({ pressed }) => [styles.card, pressed && styles.pressed]}
     >
       <View style={styles.top}>
-        <LiveBadge />
-        <View style={styles.open}>
-          <Text style={styles.openText}>Voir l'arbre</Text>
+        <View style={styles.icon}>
           <MaterialCommunityIcons
-            name="chevron-right"
-            size={20}
-            color={colors.craie}
+            name="gamepad-variant-outline"
+            size={24}
+            color={colors.craieSecondary}
             importantForAccessibility="no"
           />
         </View>
+        <LiveBadge />
       </View>
-      <Text style={styles.name}>{tournament.name}</Text>
-      <Text style={styles.game}>{tournament.game}</Text>
-      <Text style={styles.meta}>
-        {[
-          locationLabel(tournament.location),
-          participantsLabel(tournament.participantCount),
-          sourceLabel(tournament.source),
-        ].join(" · ")}
-      </Text>
+      <View style={styles.titles}>
+        <Text style={styles.name}>{tournament.name}</Text>
+        <Text style={styles.game}>
+          {tournament.game} · {participantsLabel(tournament.participantCount)}
+        </Text>
+      </View>
+      <View style={styles.rule} />
+      <View style={styles.footer}>
+        <Text style={styles.source}>
+          {`${sourceLabel(tournament.source)} · ${locationLabel(tournament.location)}`}
+        </Text>
+        <Text style={styles.dates}>{formatDateRange(tournament.startsAt, tournament.endsAt)}</Text>
+        <MaterialCommunityIcons
+          name="chevron-right"
+          size={18}
+          color={colors.craieSecondary}
+          importantForAccessibility="no"
+        />
+      </View>
     </Pressable>
   );
 }
@@ -54,23 +68,33 @@ export function TournamentCard({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderColor: colors.line,
-    borderWidth: 1,
-    borderRadius: radius.lg,
-    padding: space[4],
-    gap: space[2],
+    borderColor: colors.lime,
+    borderWidth: 2,
+    borderRadius: radius.card,
+    paddingHorizontal: 20,
+    paddingVertical: 18,
+    gap: 14,
   },
-  pressed: { opacity: 0.85 },
+  pressed: { backgroundColor: colors.surfaceRaised },
   top: {
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: space[2],
+    gap: space[3],
   },
-  open: { flexDirection: "row", alignItems: "center" },
-  openText: { ...type.label, color: colors.craie },
-  name: { ...type.heading, color: colors.craie },
-  game: { ...type.bodyStrong, color: colors.craie },
-  meta: { ...type.caption, color: colors.muted },
+  icon: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.control,
+    backgroundColor: colors.surfaceRaised,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  titles: { gap: space[1] },
+  name: { ...type.headline, color: colors.craie },
+  game: { ...type.caption, color: colors.muted, fontSize: 13 },
+  rule: { height: 1, backgroundColor: colors.line },
+  footer: { flexDirection: "row", alignItems: "center", gap: space[2] },
+  source: { ...type.caption, color: colors.muted, flex: 1 },
+  dates: { ...type.caption, color: colors.craieSecondary },
 });

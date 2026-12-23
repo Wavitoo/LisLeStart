@@ -67,7 +67,7 @@ const styles = StyleSheet.create({
     paddingVertical: space[2],
     borderRadius: radius.md,
     borderWidth: 2,
-    borderColor: colors.line,
+    borderColor: colors.lineStrong,
     backgroundColor: colors.surfaceRaised,
   },
   selected: { borderColor: colors.lime, backgroundColor: colors.limeSoft },

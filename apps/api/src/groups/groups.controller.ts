@@ -1,4 +1,13 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Post, Query } from "@nestjs/common";
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Query,
+  UnauthorizedException,
+} from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -13,7 +22,7 @@ import {
 } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import type { AuthUser, FriendGroup, LeaderboardResponse } from "@lislestart/shared";
-import { CurrentUser, SESSION_COOKIE } from "../auth/access";
+import { CurrentUser, OptionalUser, PublicWithOptionalUser, SESSION_COOKIE } from "../auth/access";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { CreateGroupDto, FriendGroupDto, JoinGroupDto, LeaderboardDto } from "./groups.dto";
 import {
@@ -22,7 +31,7 @@ import {
   type CreateGroupInput,
   type JoinGroupInput,
 } from "./groups.schemas";
-import { GroupsService } from "./groups.service";
+import { GroupsService, LEADERBOARD_SIZE } from "./groups.service";
 
 /** Groupes d'amis : tout utilisateur connecté peut en créer, en rejoindre par code, voir leur classement. */
 @ApiTags("groupes")
@@ -65,28 +74,73 @@ export class GroupsController {
   }
 
   @Get("leaderboards")
+  @PublicWithOptionalUser()
   @ApiQuery({
     name: "scope",
-    enum: ["group"],
-    description: "Seul « group » est livré pour l'instant.",
+    enum: ["global", "season", "tournament", "group"],
+    description:
+      "Général, d'une saison (année), d'un tournoi ou d'un groupe d'amis (réservé à ses membres).",
   })
-  @ApiQuery({ name: "id", description: "Identifiant du groupe." })
-  @ApiOkResponse({ type: LeaderboardDto, description: "Les 10 premiers et ma ligne." })
-  @ApiBadRequestResponse({ description: "Portée non disponible ou identifiant manquant." })
+  @ApiQuery({
+    name: "id",
+    required: false,
+    description:
+      "Identifiant du tournoi ou du groupe, ou année de la saison (défaut : année en cours) ; sans objet pour le général.",
+  })
+  @ApiQuery({ name: "limit", required: false, description: "1 à 50 lignes, 10 par défaut." })
+  @ApiQuery({ name: "offset", required: false, description: "Lignes à sauter, 0 par défaut." })
+  @ApiOkResponse({
+    type: LeaderboardDto,
+    description: "Une page du classement et ma ligne ; `nextOffset` null en fin de classement.",
+  })
+  @ApiBadRequestResponse({ description: "Portée, identifiant ou pagination invalides." })
+  @ApiUnauthorizedResponse({ description: "Le classement d'un groupe demande une session." })
   @ApiForbiddenResponse({ description: "Je ne suis pas membre du groupe." })
-  @ApiNotFoundResponse({ description: "Groupe introuvable." })
+  @ApiNotFoundResponse({ description: "Tournoi ou groupe introuvable." })
   leaderboard(
-    @CurrentUser() user: AuthUser,
+    @OptionalUser() user: AuthUser | undefined,
     @Query("scope") scope: unknown,
     @Query("id") id: unknown,
+    @Query("limit") limit: unknown,
+    @Query("offset") offset: unknown,
   ): Promise<LeaderboardResponse> {
-    // shortcut: classements général et par tournoi livrés avec l'issue « Classements par tournoi, saison et général »
-    if (scope !== "group") {
-      throw new BadRequestException("Seul le classement d'un groupe est disponible : scope=group.");
+    const page = {
+      limit: intParam(limit, "limit", LEADERBOARD_SIZE, 1, 50),
+      offset: intParam(offset, "offset", 0, 0, 100_000),
+    };
+    const userId = user?.id ?? null;
+    if (scope === "global") return this.groups.ranking({ scope: "global" }, userId, page);
+    if (scope === "season") {
+      const year =
+        id === undefined ? new Date().getUTCFullYear() : intParam(id, "id", 0, 2000, 2100);
+      return this.groups.ranking({ scope: "season", year }, userId, page);
+    }
+    if (scope !== "tournament" && scope !== "group") {
+      throw new BadRequestException("Portée inconnue : scope=global, season, tournament ou group.");
     }
     if (typeof id !== "string" || id === "") {
-      throw new BadRequestException("Indique le groupe : id=<identifiant du groupe>.");
+      throw new BadRequestException("Indique l'identifiant : id=<tournoi ou groupe>.");
     }
-    return this.groups.leaderboard(id, user.id);
+    if (scope === "tournament") {
+      return this.groups.ranking({ scope: "tournament", id }, userId, page);
+    }
+    if (!user) throw new UnauthorizedException("Connecte-toi pour voir le classement d'un groupe.");
+    return this.groups.leaderboard(id, user.id, page);
   }
+}
+
+/** Entier de la query string, avec valeur par défaut et bornes ; 400 sinon. */
+function intParam(
+  value: unknown,
+  name: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined || value === "") return fallback;
+  const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new BadRequestException(`${name} est un entier entre ${min} et ${max}.`);
+  }
+  return n;
 }

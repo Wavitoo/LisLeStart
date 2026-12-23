@@ -18,6 +18,7 @@ import { ImportsModule } from "./imports/imports.module";
 import { MatchesModule } from "./matches/matches.module";
 import { NotificationsModule } from "./notifications/notifications.module";
 import { QualificationModule } from "./qualification/qualification.module";
+import { PickemModule } from "./pickem/pickem.module";
 import { PredictionsModule } from "./predictions/predictions.module";
 import { PrismaModule } from "./prisma/prisma.service";
 import { RealtimeModule } from "./realtime/realtime.module";
@@ -56,6 +57,7 @@ class ConfigModule {}
     GamesModule,
     BadgesModule,
     PredictionsModule,
+    PickemModule,
     GroupsModule,
     TournamentsModule,
     RegistrationsModule,

@@ -9,6 +9,8 @@ const TYPES = [
   "MATCH_CALL_CANCELLED",
   "MATCH_RESCHEDULED",
   "MATCH_RESCHEDULED_DIGEST",
+  "PICKEM_CANCELLED",
+  "PICKEM_RESOLVED",
 ] as const;
 
 export class NotificationDto {
