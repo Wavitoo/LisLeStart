@@ -721,3 +721,59 @@ describe("audit", () => {
     expect(created.after).toMatchObject({ teamId: team.id, tournamentId: T });
   });
 });
+
+describe("modification d'équipe et cas d'erreur", () => {
+  const withField = () =>
+    registrations.replaceFields(
+      T,
+      fieldsBodySchema.parse({
+        fields: [{ key: "niveau", label: "Niveau", type: "short_text", required: false }],
+      }),
+      admin,
+    );
+
+  it("renomme et change les réponses ; refusé inscription close ou plus active", async () => {
+    tournament();
+    await withField();
+    const { team } = await create(1);
+    const renamed = await teams.update(
+      team.id,
+      { name: "Nouveau Nom", answers: { niveau: "expert" } },
+      player(1),
+    );
+    expect(renamed).toMatchObject({ name: "Nouveau Nom", answers: { niveau: "expert" } });
+    expect((await teams.update(team.id, { name: "Nouveau Nom" }, player(1))).name).toBe(
+      "Nouveau Nom",
+    );
+
+    repo.addTeamTournament({ id: T, mode: "open", capacity: 4, startsAt: STARTS, closesAt: NOW });
+    expect(await conflictCode(teams.update(team.id, { answers: {} }, player(1)))).toBe("ended");
+    const registration = repo.state.registrations.find((r) => r.teamId === team.id)!;
+    registration.status = "cancelled";
+    expect(await conflictCode(teams.update(team.id, { answers: {} }, player(1)))).toBe(
+      "not_active",
+    );
+  });
+
+  it("rôle : membre inconnu 404, même rôle sans effet", async () => {
+    tournament();
+    const { team } = await create(1);
+    expect(await errorOf(teams.setRole(team.id, "user-9", "substitute", player(1)))).toBeInstanceOf(
+      NotFoundException,
+    );
+    const view = await teams.setRole(team.id, "user-1", "starter", player(1));
+    expect(view.members).toHaveLength(1);
+    expect(actions()).not.toContain("team.member.roleChanged");
+  });
+
+  it("tournoi inconnu, début passé, joueur déjà absent", async () => {
+    expect(await errorOf(teams.create("inconnu", { name: "X" }, player(1)))).toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(await errorOf(teams.mine("inconnu", player(1)))).toBeInstanceOf(NotFoundException);
+    expect(await errorOf(teams.list("inconnu", undefined))).toBeInstanceOf(NotFoundException);
+    expect(await errorOf(teams.get("inconnue", player(1)))).toBeInstanceOf(NotFoundException);
+    tournament({ startsAt: NOW });
+    expect(await conflictCode(create(1))).toBe("roster_locked");
+  });
+});

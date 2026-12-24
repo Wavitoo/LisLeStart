@@ -9,6 +9,8 @@ export interface ResolvedPick {
   tournamentId: string;
   at: Date;
   points: number;
+  /** Pronostic de match : score exact juste (manches de chaque camp). */
+  exact?: boolean;
 }
 
 /** Tournoi terminé que l'utilisateur finit premier des pronostiqueurs (ex æquo compris). */
@@ -22,6 +24,10 @@ export interface BadgeHistory {
   predictions: ResolvedPick[];
   pickems: ResolvedPick[];
   wins: TournamentWin[];
+  /** Pronostics d'arbre entièrement justes sur une phase finie, datés de leur dernier recalcul. */
+  perfectBrackets?: Date[];
+  /** Pour chaque groupe d'amis de l'utilisateur : dates d'arrivée de ses membres. */
+  groups?: Date[][];
 }
 
 export interface BadgeState {
@@ -34,10 +40,6 @@ export interface BadgeState {
   progress: number;
   target: number;
 }
-
-// TODO(backend): badges affichés par le web mais pas encore calculés ici : exact-5 (Œil de lynx,
-// 5 scores exacts), perfect-bracket (Arbre parfait), group-5 (Rassembleur, groupe de 5 membres).
-// Simulés dans apps/web/lib/api/profile-api.ts en attendant.
 
 export interface PredictorStats {
   points: number;
@@ -70,7 +72,31 @@ function threshold(
   };
 }
 
-export function computeBadges({ predictions, pickems, wins }: BadgeHistory): {
+/** Rassembleur : le premier groupe à atteindre 5 membres, progression = plus grand groupe. */
+function groupBadge(groups: Date[][]): BadgeState {
+  const target = 5;
+  const reached = groups
+    .map((dates) => [...dates].sort((a, b) => a.getTime() - b.getTime())[target - 1])
+    .filter((d): d is Date => d !== undefined)
+    .sort((a, b) => a.getTime() - b.getTime());
+  return {
+    id: "group-5",
+    name: "Rassembleur",
+    description: "Groupe de 5 membres",
+    tournamentName: null,
+    earnedAt: reached[0] ?? null,
+    progress: Math.min(target, Math.max(0, ...groups.map((g) => g.length))),
+    target,
+  };
+}
+
+export function computeBadges({
+  predictions,
+  pickems,
+  wins,
+  perfectBrackets = [],
+  groups = [],
+}: BadgeHistory): {
   badges: BadgeState[];
   stats: PredictorStats;
 } {
@@ -114,6 +140,9 @@ export function computeBadges({ predictions, pickems, wins }: BadgeHistory): {
           }))
       : [threshold("top-predictor", topName, topDescription, 1, [])];
 
+  const exactScores = sorted.filter((pick) => pick.exact).map((pick) => pick.at);
+  const byTime = (a: Date, b: Date) => a.getTime() - b.getTime();
+
   const badges = [
     ...topPredictor,
     threshold("streak-5", "En feu", "Série de 5", 5, streakReachedAt),
@@ -122,6 +151,15 @@ export function computeBadges({ predictions, pickems, wins }: BadgeHistory): {
     threshold("marathon-5", "Marathonien", "5 tournois pronostiqués", 5, [
       ...firstPickInTournament.values(),
     ]),
+    threshold("exact-5", "Œil de lynx", "5 scores exacts", 5, exactScores),
+    groupBadge(groups),
+    threshold(
+      "perfect-bracket",
+      "Arbre parfait",
+      "Tout l'arbre juste",
+      1,
+      [...perfectBrackets].sort(byTime),
+    ),
   ];
 
   const all = [...predictions, ...pickems];

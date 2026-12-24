@@ -8,7 +8,7 @@
     "android": "expo start --android",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "coverage": "vitest run --coverage --coverage.include=src/** --coverage.exclude=**/*.test.*"
+    "coverage": "vitest run --coverage --coverage.reporter=text-summary --coverage.reporter=json-summary --coverage.include=src/** --coverage.exclude=**/*.test.* --coverage.thresholds.lines=90 --coverage.thresholds.statements=90 --coverage.thresholds.functions=90 --coverage.thresholds.branches=90"
   },
   "dependencies": {
     "@expo-google-fonts/barlow-condensed": "^0.4.1",

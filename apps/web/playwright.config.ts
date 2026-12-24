@@ -27,6 +27,6 @@ export default defineConfig({
     url: `http://localhost:${PORT}/admin/tournois/nouveau`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
-    env: { API_MOCK: "true" },
+    env: { API_MOCK: "true", NEXT_DIST_DIR: ".next/e2e-mock" },
   },
 });

@@ -67,3 +67,28 @@ describe("computeBadges", () => {
     expect(result.stats.points).toBe(100);
   });
 });
+
+describe("badges calculés depuis #175", () => {
+  it("Œil de lynx : 5e score exact ; Arbre parfait ; Rassembleur au 5e membre du groupe", () => {
+    const predictions = [1, 2, 3, 4, 5, 6].map((n) => ({ ...pick(n, 5), exact: n !== 2 }));
+    const result = computeBadges({
+      ...empty,
+      predictions,
+      perfectBrackets: [day(9), day(7)],
+      groups: [
+        [day(1), day(2), day(3)],
+        [day(5), day(1), day(4), day(3), day(2), day(8)],
+      ],
+    });
+    expect(badge(result, "exact-5")?.earnedAt).toEqual(day(6));
+    expect(badge(result, "perfect-bracket")?.earnedAt).toEqual(day(7));
+    expect(badge(result, "group-5")).toMatchObject({ earnedAt: day(5), progress: 5 });
+  });
+
+  it("sans données : verrouillés, progression du plus grand groupe", () => {
+    const result = computeBadges({ ...empty, groups: [[day(1), day(2)]] });
+    expect(badge(result, "exact-5")?.earnedAt).toBeNull();
+    expect(badge(result, "perfect-bracket")?.progress).toBe(0);
+    expect(badge(result, "group-5")).toMatchObject({ earnedAt: null, progress: 2 });
+  });
+});

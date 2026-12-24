@@ -19,6 +19,7 @@ import { MESSAGES, MOCK_SPECTATOR_ID } from "./auth-api";
 import { mockTournamentData } from "./mock-tournaments";
 import { isEliminationFormat } from "@/lib/tournament/format";
 import { PublicApiError } from "./public-api";
+import { apiFetch } from "./forward";
 
 export interface PredictionsApi {
   crowd(tournamentId: string): Promise<MatchCrowd[]>;
@@ -89,7 +90,7 @@ export function createHttpPredictionsApi(
   async function get<T>(path: string): Promise<T> {
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}${path}`, { headers, cache: "no-store" });
+      response = await apiFetch(`${baseUrl}${path}`, { headers, cache: "no-store" });
     } catch {
       throw new PublicApiError(null);
     }
@@ -110,7 +111,7 @@ export function createHttpPredictionsApi(
   async function put<T>(path: string, payload: object): Promise<WriteResult<T>> {
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}${path}`, {
+      response = await apiFetch(`${baseUrl}${path}`, {
         method: "PUT",
         headers,
         body: JSON.stringify(payload),
@@ -127,12 +128,13 @@ export function createHttpPredictionsApi(
     const query = new URLSearchParams({ scope, ...(id ? { id } : {}) });
     return get<LeaderboardResponse>(`/leaderboards?${query.toString()}`);
   };
-  const base = (id: string) => `/tournaments/${encodeURIComponent(id)}/predictions`;
   return {
     async crowd(id) {
-      return (await get<TournamentCrowdResponse>(`${base(id)}/crowd`)).matches;
+      return (await get<TournamentCrowdResponse>(`/tournaments/${enc(id)}/predictions/crowd`))
+        .matches;
     },
-    friends: (id) => get<TournamentFriendPredictionsResponse>(`${base(id)}/friends`),
+    friends: (id) =>
+      get<TournamentFriendPredictionsResponse>(`/tournaments/${enc(id)}/predictions/friends`),
     async leaderboard(id) {
       return (await leaderboards("tournament", id)).entries;
     },

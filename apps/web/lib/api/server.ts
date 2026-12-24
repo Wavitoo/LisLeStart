@@ -1,5 +1,5 @@
 import type { AuthUser } from "@lislestart/shared";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 import { cache } from "react";
 import { createHttpAdminApi, createMockAdminApi, type AdminApi } from "./admin-api";
 import {
@@ -8,7 +8,6 @@ import {
   SESSION_COOKIE,
   sessionCookieHeader,
   type AuthApi,
-  type RequestContext,
 } from "./auth-api";
 import { createHttpGroupsApi, createMockGroupsApi, type GroupsApi } from "./groups-api";
 import { createHttpProfileApi, createMockProfileApi, type ProfileApi } from "./profile-api";
@@ -59,17 +58,11 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   return sessionId ? getAuthApi().me(sessionId) : null;
 });
 
-/** IP du visiteur telle que vue par le proxy devant Next (premier élément de X-Forwarded-For). */
-export async function getRequestContext(): Promise<RequestContext> {
-  const list = await headers();
-  const forwarded = list.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return { clientIp: forwarded || list.get("x-real-ip") || null };
-}
-
-let mockApi: AdminApi | null = null;
+// Sur globalThis, comme les autres API simulées : page et action serveur ne partagent pas le module
+const mockHolder = globalThis as typeof globalThis & { __seedlineMockAdmin?: AdminApi };
 
 export async function getAdminApi(): Promise<AdminApi> {
-  if (isMockApi()) return (mockApi ??= createMockAdminApi());
+  if (isMockApi()) return (mockHolder.__seedlineMockAdmin ??= createMockAdminApi());
   return createHttpAdminApi(apiUrl(), await sessionCookie());
 }
 

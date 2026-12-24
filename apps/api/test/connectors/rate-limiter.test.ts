@@ -282,3 +282,36 @@ describe("limiteurs : paramètres invalides, files et vraie attente", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(10);
   });
 });
+
+describe("quota restant (back-office)", () => {
+  const shares = { total: 3, sync: 1, windowMs: 1000 };
+  const noSleep = { sleep: async () => undefined };
+
+  it("compte les requêtes de la fenêtre et date la remise à zéro", async () => {
+    const { BudgetLimiter } = await import("../../src/connectors/rate-limiter");
+    const clock = new FakeClock(10_000);
+    const budget = new BudgetLimiter(shares, clock, noSleep);
+    expect(await budget.usage()).toEqual({ remaining: 3, limit: 3, resetsAt: 11_000 });
+    await budget.acquire("admin");
+    clock.advance(200);
+    await budget.acquire("sync");
+    expect(await budget.usage()).toEqual({ remaining: 1, limit: 3, resetsAt: 11_000 });
+    clock.advance(900); // la première sort de la fenêtre
+    expect(await budget.usage()).toEqual({ remaining: 2, limit: 3, resetsAt: 11_200 });
+  });
+
+  it("lit le quota dans Redis, et se replie en local si Redis échoue ou manque", async () => {
+    const { RedisBudgetLimiter } = await import("../../src/connectors/redis-budget-limiter");
+    const clock = new FakeClock(0);
+    const evalOk = { eval: async () => [2, 400] };
+    const ok = new RedisBudgetLimiter(() => evalOk as never, shares, clock, noSleep);
+    expect(await ok.usage()).toEqual({ remaining: 1, limit: 3, resetsAt: 1400 });
+
+    const failing = { eval: async () => Promise.reject(new Error("down")) };
+    const down = new RedisBudgetLimiter(() => failing as never, shares, clock, noSleep);
+    // repli : part de l'administrateur seule (total − sync)
+    expect(await down.usage()).toEqual({ remaining: 2, limit: 2, resetsAt: 1000 });
+    const none = new RedisBudgetLimiter(() => null, shares, clock, noSleep);
+    expect((await none.usage()).limit).toBe(2);
+  });
+});

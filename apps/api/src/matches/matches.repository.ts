@@ -1,8 +1,23 @@
+import type { BracketPointsUpdate } from "./bracket-structure";
 import { Injectable } from "@nestjs/common";
 import type { ResultEventType, StatDefinitionInput, TeamEventType } from "@lislestart/engine";
 import type { BracketPickInput, BracketPickPoints, PredictionMode } from "@lislestart/shared";
 import { Prisma, type MatchStatus as DbMatchStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+
+/**
+ * Équipes engagées par la génération d'une étape, et attendues par son seeding manuel : importées
+ * (sans inscription) ou acceptées, et présentes au check-in s'il a une fermeture. La vue du
+ * back-office (AdminService) s'en sert aussi pour proposer exactement la même liste.
+ */
+export const stageTeamsWhere = (
+  tournamentId: string,
+  checkInClosesAt: Date | null | undefined,
+): Prisma.TeamWhereInput => ({
+  tournamentId,
+  OR: [{ registrations: { none: {} } }, { registrations: { some: { status: "ACCEPTED" } } }],
+  ...(checkInClosesAt ? { checkedIn: true } : {}),
+});
 
 export const MATCH_STATUSES = [
   "scheduled",
@@ -257,12 +272,8 @@ export interface MatchesTransaction {
    * rien ne change.
    */
   applyRoundSchedules?(stageId: string): Promise<void>;
-  /** Fixe les points et leur détail d'un pronostic d'arbre (état dérivé du recalcul). */
-  setBracketPredictionPoints(
-    id: string,
-    points: number | null,
-    breakdown: BracketPickPoints[],
-  ): Promise<void>;
+  /** Fixe les points et leur détail de pronostics d'arbre (état dérivé du recalcul). */
+  setBracketPredictionPoints(updates: readonly BracketPointsUpdate[]): Promise<void>;
 }
 
 /** Accès aux matchs ; remplacé par un faux en mémoire dans les tests de bout en bout. */
@@ -449,6 +460,7 @@ const slotsJson = (slots: StoredSlot[]) => slots as unknown as Prisma.InputJsonV
 
 /** Pronostics mis à jour par requête lors de l'attribution des points. */
 const POINTS_BATCH = 5_000;
+const BRACKET_POINTS_BATCH = 1_000;
 
 /** Transaction Prisma interactive. Exportée pour les tests du dépôt. */
 export class PrismaMatchesTransaction implements MatchesTransaction {
@@ -493,11 +505,7 @@ export class PrismaMatchesTransaction implements MatchesTransaction {
       select: { checkInClosesAt: true },
     });
     return this.db.team.findMany({
-      where: {
-        tournamentId,
-        OR: [{ registrations: { none: {} } }, { registrations: { some: { status: "ACCEPTED" } } }],
-        ...(tournament?.checkInClosesAt ? { checkedIn: true } : {}),
-      },
+      where: stageTeamsWhere(tournamentId, tournament?.checkInClosesAt),
       select: { id: true, name: true, seed: true },
       orderBy: { id: "asc" },
     });
@@ -635,15 +643,21 @@ export class PrismaMatchesTransaction implements MatchesTransaction {
     }));
   }
 
-  async setBracketPredictionPoints(
-    id: string,
-    points: number | null,
-    breakdown: BracketPickPoints[],
-  ): Promise<void> {
-    await this.db.bracketPrediction.update({
-      where: { id },
-      data: { points, pointsBreakdown: breakdown as unknown as Prisma.InputJsonValue },
-    });
+  async setBracketPredictionPoints(updates: readonly BracketPointsUpdate[]): Promise<void> {
+    // Une requête par paquet, pas une par spectateur : le recalcul tient dans la transaction (15 s)
+    for (let i = 0; i < updates.length; i += BRACKET_POINTS_BATCH) {
+      const rows = updates.slice(i, i + BRACKET_POINTS_BATCH).map((u) => ({
+        id: u.id,
+        points: u.points,
+        breakdown: u.breakdown,
+      }));
+      await this.db.$executeRaw`
+        UPDATE "BracketPrediction" AS b
+        SET points = u.points, "pointsBreakdown" = u.breakdown, "updatedAt" = now()
+        FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+          AS u(id text, points int, breakdown jsonb)
+        WHERE b.id = u.id`;
+    }
   }
 }
 

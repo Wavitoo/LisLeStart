@@ -128,6 +128,7 @@ export function TournamentForm({ games, onSubmit, defaultValues }: TournamentFor
   const [summaryKey, setSummaryKey] = useState(0);
   const [serverError, setServerError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedTournament | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const statusRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusHeading = useRef(false);
@@ -161,8 +162,10 @@ export function TournamentForm({ games, onSubmit, defaultValues }: TournamentFor
       setServerError(null);
       setCreated(null);
       const result = await onSubmit(toCreateTournamentInput(values));
-      if (result.ok) setCreated(result.tournament);
-      else setServerError(result.message);
+      if (result.ok) {
+        setCreated(result.tournament);
+        setWarning(result.warning ?? null);
+      } else setServerError(result.message);
     },
     (errors) => {
       setCreated(null);
@@ -295,8 +298,8 @@ export function TournamentForm({ games, onSubmit, defaultValues }: TournamentFor
             ) : (
               <>
                 <span aria-hidden="true">✓ </span>
-                Tournoi « {created?.name} » publié. Les inscriptions s&apos;ouvrent selon les
-                réglages choisis.
+                Tournoi « {created?.name} » publié.{" "}
+                {warning ?? "Les inscriptions s'ouvrent selon les réglages choisis."}
               </>
             )}
           </div>

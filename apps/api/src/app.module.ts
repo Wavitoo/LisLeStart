@@ -1,7 +1,8 @@
-import { Global, Injectable, Module, type ExecutionContext } from "@nestjs/common";
+import { Global, Inject, Injectable, Module, type ExecutionContext } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { AccessGuard } from "./auth/access";
+import { AdminModule } from "./admin/admin.module";
 import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
 import { BadgesModule } from "./badges/badges.module";
@@ -9,7 +10,8 @@ import { CheckInModule } from "./check-in/check-in.module";
 import { ClockModule } from "./common/clock";
 import { ConnectorRegistryModule, ConnectorsModule } from "./connectors/connectors.module";
 import { DisputesInfraModule, DisputesModule } from "./disputes/disputes.module";
-import { APP_CONFIG, loadConfig } from "./config";
+import { webClientIp } from "./common/client-ip";
+import { APP_CONFIG, loadConfig, type AppConfig } from "./config";
 import { ForfeitsModule } from "./forfeits/forfeits.module";
 import { GamesModule } from "./games/games.module";
 import { GroupsModule } from "./groups/groups.module";
@@ -31,9 +33,20 @@ import { TournamentsModule } from "./tournaments/tournaments.module";
 
 /** Les gardes globales s'appliquent aussi à Socket.IO, où il n'y a ni IP ni en-têtes HTTP. */
 @Injectable()
-class HttpThrottlerGuard extends ThrottlerGuard {
+export class HttpThrottlerGuard extends ThrottlerGuard {
+  @Inject(APP_CONFIG) private readonly config!: AppConfig;
+
   protected override async shouldSkip(context: ExecutionContext): Promise<boolean> {
     return context.getType() !== "http";
+  }
+
+  /** Visiteur du web relayé par le serveur Next (secret partagé), sinon IP de la requête. */
+  protected override async getTracker(req: Record<string, unknown>): Promise<string> {
+    const relayed = webClientIp(
+      req.headers as Record<string, string | string[] | undefined>,
+      this.config.webProxySecret,
+    );
+    return super.getTracker(relayed ? { ...req, ip: relayed } : req);
   }
 }
 
@@ -60,6 +73,7 @@ class ConfigModule {}
     PickemModule,
     GroupsModule,
     TournamentsModule,
+    AdminModule,
     RegistrationsModule,
     TeamsModule,
     CheckInModule,

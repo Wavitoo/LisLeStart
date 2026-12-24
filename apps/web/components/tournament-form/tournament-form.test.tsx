@@ -3,8 +3,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { MOCK_GAMES } from "@/lib/api/mock-admin";
-import type { TournamentFormValues } from "@/lib/tournament-form/schema";
+import { LIMITS, type TournamentFormValues } from "@/lib/tournament-form/schema";
 import { defaultStage, defaultTournamentValues } from "@/lib/tournament-form/values";
+import { validateCustomFieldLabel } from "./custom-fields";
 import { TournamentForm } from "./tournament-form";
 
 /** Rend le formulaire et ouvre l'étape « Étapes » (dernière étape de l'assistant). */
@@ -263,5 +264,104 @@ describe("Assistant en étapes", () => {
     await user.click(screen.getByRole("button", { name: "Publier le tournoi" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ registrationMode: "approval" });
+  });
+});
+
+describe("Champs d'inscription personnalisés", () => {
+  it("validation du nom : vide, trop long, doublon (casse ignorée)", () => {
+    expect(validateCustomFieldLabel("  ", [])).toMatch(/Indique le nom/);
+    expect(validateCustomFieldLabel("x".repeat(500), [])).toMatch(/dépasse/);
+    expect(validateCustomFieldLabel("Pseudo", ["pseudo "])).toMatch(/existe déjà/);
+    expect(validateCustomFieldLabel("Rang", ["Pseudo"])).toBeNull();
+  });
+
+  it("ajoute un champ obligatoire depuis la boîte, refuse un nom vide, puis le retire", async () => {
+    const { user } = await setup({}, /^2 Participants/);
+    expect(screen.getByText("Aucun pour l'instant.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Ajouter un champ/ }));
+    const dialog = screen.getByRole("dialog", { name: "Ajouter un champ" });
+    await user.click(within(dialog).getByRole("button", { name: "Ajouter le champ" }));
+    expect(within(dialog).getByText(/Indique le nom/)).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText("Nom du champ"), "Pseudo en jeu");
+    expect(within(dialog).queryByText(/Indique le nom/)).toBeNull();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Réponse obligatoire" }));
+    await user.click(within(dialog).getByRole("button", { name: "Ajouter le champ" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/Pseudo en jeu · obligatoire/)).toBeInTheDocument();
+
+    // Annuler remet la boîte à zéro
+    await user.click(screen.getByRole("button", { name: /Ajouter un champ/ }));
+    await user.type(screen.getByLabelText("Nom du champ"), "Brouillon");
+    await user.click(screen.getByRole("button", { name: "Annuler" }));
+    await user.click(screen.getByRole("button", { name: /Ajouter un champ/ }));
+    expect(screen.getByLabelText("Nom du champ")).toHaveValue("");
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Retirer le champ « Pseudo en jeu »" }));
+    expect(screen.getByText("Aucun pour l'instant.")).toBeInTheDocument();
+  });
+
+  it("au maximum de champs : bouton désactivé et explication", async () => {
+    const customFields = Array.from({ length: LIMITS.customFieldsMax }, (_, i) => ({
+      label: `Champ ${i}`,
+      required: false,
+    }));
+    await setup({ customFields }, /^2 Participants/);
+    expect(screen.getByRole("button", { name: /Ajouter un champ/ })).toBeDisabled();
+    expect(screen.getByText(/champs au maximum/)).toBeInTheDocument();
+  });
+});
+
+describe("Étapes : texte de qualification et jour", () => {
+  it("poules (1 ou 3 qualifiés), suisse, FFA ; aucune ligne pour la dernière étape", async () => {
+    const stage = (
+      format: Parameters<typeof defaultStage>[0],
+      qualifiers: number,
+      startsOn = "",
+    ) => ({
+      ...defaultStage(format),
+      qualifiers,
+      startsOn,
+    });
+    await setup({
+      stages: [
+        stage("round_robin", 1, "2026-12-13"),
+        stage("round_robin", 3),
+        stage("swiss", 1),
+        stage("free_for_all", 4),
+        stage("single_elimination", 8),
+      ],
+    });
+    expect(screen.getByText(/le premier de chaque poule rejoint l'étape 2/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/les 3 premiers de chaque poule rejoignent l'étape 3/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/le premier rejoint l'étape 4/)).toBeInTheDocument();
+    expect(screen.getByText(/les 4 premiers rejoignent l'étape 5/)).toBeInTheDocument();
+  });
+});
+
+describe("Refus du serveur, jeux indisponibles, équipes", () => {
+  it("le refus de l'API s'affiche en alerte", async () => {
+    const { user, onSubmit } = await setup(validValues);
+    onSubmit.mockResolvedValueOnce({ ok: false, message: "Nom déjà utilisé." });
+    await user.click(screen.getByRole("button", { name: "Publier le tournoi" }));
+    const alert = await screen.findByText("Nom déjà utilisé.");
+    expect(alert.closest('[role="alert"]')).not.toBeNull();
+  });
+
+  it("liste des jeux en panne : explication sous le champ ; tournoi en équipe : titulaires", async () => {
+    const user = userEvent.setup();
+    render(
+      <TournamentForm
+        games={null}
+        onSubmit={vi.fn()}
+        defaultValues={{ ...defaultTournamentValues(), participantMode: "team" }}
+      />,
+    );
+    expect(screen.getByText(/La liste des jeux n'a pas pu être chargée/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^2 Participants/ }));
+    expect(screen.getByLabelText("Titulaires")).toBeInTheDocument();
+    expect(screen.getByText("Nombre d'équipes.")).toBeInTheDocument();
   });
 });

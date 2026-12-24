@@ -1,6 +1,6 @@
 "use client";
 
-import type { AdminMatch } from "@lislestart/shared";
+import type { AdminMatch, AdminTournamentDetail } from "@lislestart/shared";
 import { useState } from "react";
 import { recordResult, scheduleMatch } from "@/app/admin/actions";
 import { Field, controlClass } from "@/components/ui/field";
@@ -19,7 +19,15 @@ const OUTCOMES: Record<Outcome, string> = {
 };
 
 /** Carte d'un match : planification (heure, durée, poste) et saisie ou correction du résultat. */
-export function MatchAdmin({ match }: { match: AdminMatch }) {
+export function MatchAdmin({
+  match,
+  tournamentId,
+  stations,
+}: {
+  match: AdminMatch;
+  tournamentId: string;
+  stations: AdminTournamentDetail["stations"];
+}) {
   const [outcome, setOutcome] = useState<Outcome>("score");
   const id = `match-${match.id}`;
   const players = match.slots.filter((slot) => slot.participantId !== null);
@@ -88,13 +96,21 @@ export function MatchAdmin({ match }: { match: AdminMatch }) {
             </Field>
             <Field id={`${id}-station`} label="Poste">
               {(a11y) => (
-                <input
+                <select
                   {...a11y}
-                  name="station"
-                  defaultValue={match.station ?? ""}
-                  placeholder="Table 3"
-                  className={controlClass}
-                />
+                  // Nouvelle clé = nouveau défaut : le reset du formulaire après l'action garde le poste enregistré
+                  key={match.stationId ?? ""}
+                  name="stationId"
+                  defaultValue={match.stationId ?? ""}
+                  className={cx(controlClass, "type-body-m")}
+                >
+                  <option value="">Aucun</option>
+                  {stations.map((station) => (
+                    <option key={station.id} value={station.id}>
+                      {station.name}
+                    </option>
+                  ))}
+                </select>
               )}
             </Field>
           </div>
@@ -107,6 +123,7 @@ export function MatchAdmin({ match }: { match: AdminMatch }) {
             action={recordResult}
             hidden={{
               matchId: match.id,
+              tournamentId,
               outcome,
               bestOf: String(match.bestOf),
               played: String(played),
@@ -176,6 +193,39 @@ export function MatchAdmin({ match }: { match: AdminMatch }) {
                 </Field>
               )}
             </div>
+            {outcome === "disqualification" && (
+              <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+                <Field
+                  id={`${id}-dq-reason`}
+                  label="Motif de la disqualification"
+                  hint="Inscrit au journal d'audit, par exemple « triche constatée par l'arbitre »."
+                >
+                  {(a11y) => (
+                    <input
+                      {...a11y}
+                      name="dqReason"
+                      required
+                      minLength={3}
+                      maxLength={500}
+                      className={controlClass}
+                    />
+                  )}
+                </Field>
+                <Field id={`${id}-dq-policy`} label="Matchs déjà joués">
+                  {(a11y) => (
+                    <select
+                      {...a11y}
+                      name="policy"
+                      defaultValue="keep"
+                      className={cx(controlClass, "type-body-m")}
+                    >
+                      <option value="keep">Conservés</option>
+                      <option value="void">Annulés (forfaits)</option>
+                    </select>
+                  )}
+                </Field>
+              </div>
+            )}
             {played && (
               <>
                 <Field

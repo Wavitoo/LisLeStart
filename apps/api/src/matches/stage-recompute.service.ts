@@ -275,9 +275,7 @@ export class StageRecomputeService {
             stageScoring(saved.settings),
           ),
         );
-        for (const u of updates) {
-          await tx.setBracketPredictionPoints(u.id, u.points, u.breakdown);
-        }
+        await tx.setBracketPredictionPoints(updates);
         rescoredBracketPredictions = updates.length;
       }
     }

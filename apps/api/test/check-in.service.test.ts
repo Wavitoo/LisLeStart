@@ -736,3 +736,89 @@ describe("vie privée et audit", () => {
     ]);
   });
 });
+
+describe("cas d'erreur et reprise", () => {
+  it("tournoi inconnu : 404 sur les lectures ; le job retire sa tâche", async () => {
+    for (const p of [service.publicState("x"), service.mine("x", player(1)), service.report("x")]) {
+      expect(await errorOf(p)).toBeInstanceOf(NotFoundException);
+    }
+    await service.runJob("x");
+    expect(repo.state.audit).toHaveLength(0);
+  });
+
+  it("supprimer une plage absente ne change rien", async () => {
+    solo(4, { checkIn: null });
+    expect(await service.updateSettings(S, null, admin)).toMatchObject({ window: null });
+    expect(actions()).not.toContain("tournament.checkin.settings.changed");
+  });
+
+  it("annulation refusée sans inscription acceptée ; rien à annuler sans check-in ; figée après génération", async () => {
+    solo(1);
+    await register(1, 2);
+    clock.set(at("07:30:00.000"));
+    expect(await conflictCode(service.cancel(S, player(2)))).toBe("not_accepted");
+    await service.cancel(S, player(1));
+    await service.checkIn(S, player(1));
+    repo.state.generated.push(S);
+    expect(await conflictCode(service.cancel(S, player(1)))).toBeDefined();
+  });
+
+  it("administrateur : plage absente, équipe inconnue, statut refusé", async () => {
+    solo(1, { checkIn: null });
+    await register(1);
+    expect(await conflictCode(service.adminCheckIn(S, "inconnue", admin))).toBe(
+      "check_in_not_configured",
+    );
+    expect(await conflictCode(service.adminCancelImportedCheckIn(S, "inconnue", admin))).toBe(
+      "check_in_not_configured",
+    );
+    await service.updateSettings(S, { ...CHECK_IN }, admin);
+    expect(await errorOf(service.adminCheckIn(S, "inconnue", admin))).toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(await errorOf(service.adminCancelImportedCheckIn(S, "inconnue", admin))).toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it("reprise : base indisponible ou planificateur absent, aucune tâche", async () => {
+    const original = repo.checkIn.resumable.bind(repo.checkIn);
+    repo.checkIn.resumable = () => Promise.reject(new Error("base"));
+    expect(await service.resumeAll()).toBe(0);
+    repo.checkIn.resumable = original;
+    solo(4);
+    scheduler.available = () => false;
+    expect(await service.resumeAll()).toBe(0);
+  });
+});
+
+describe("vue « moi » : blocages et génération", () => {
+  const codes = async (n: number) =>
+    (await service.mine(S, player(n))).blockers.map((b: { code: string }) => b.code);
+
+  it("sans plage, absent, échéance passée, phase générée", async () => {
+    solo(2, { checkIn: null });
+    await register(1, 2, 3);
+    expect(await codes(1)).toEqual(["not_configured"]);
+    await service.updateSettings(S, { ...CHECK_IN }, admin);
+    clock.set(at("09:00:00.000"));
+    expect(await codes(1)).toContain("deadline_passed");
+    expect(await codes(3)).toContain("not_accepted");
+    reg(2).status = "no_show";
+    expect(await codes(2)).toContain("no_show");
+    repo.state.generated.push(S);
+    expect(await codes(1)).toContain("frozen");
+    expect(await conflictCode(service.checkIn(S, player(1)))).toBeDefined();
+  });
+
+  it("administrateur : refus après génération", async () => {
+    solo(1);
+    await register(1, 2);
+    clock.set(at("07:30:00.000"));
+    repo.state.generated.push(S);
+    expect(await conflictCode(service.adminCheckIn(S, reg(1).teamId!, admin))).toBeDefined();
+    expect(
+      await conflictCode(service.adminCancelImportedCheckIn(S, reg(1).teamId!, admin)),
+    ).toBeDefined();
+  });
+});

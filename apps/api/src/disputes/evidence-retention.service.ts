@@ -54,7 +54,7 @@ export class EvidenceRetentionService implements OnApplicationBootstrap, OnAppli
   async onApplicationBootstrap(): Promise<void> {
     this.purge.listeners.push(() => this.sweepOrphans().then(() => undefined));
     await this.scheduler.start(() => this.sweep());
-    await this.plan();
+    this.scheduler.whenAvailable(() => void this.plan());
   }
 
   async onApplicationShutdown(): Promise<void> {

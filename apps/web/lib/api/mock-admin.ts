@@ -1,16 +1,25 @@
 import type {
   AdminMatch,
+  ImportBatchView,
   AdminPickemQuestion,
   AdminTournamentDetail,
   Dispute,
   Game,
   PredictionSettings,
   Registration,
+  SeedingMode,
+  StageSeeding,
   StartggImport,
   StartggSearchResult,
   StartggStatusResponse,
 } from "@lislestart/shared";
-import { AUDIT_PAGE_SIZE, type AdminApi, type AuditEntry, type WriteResult } from "./admin-api";
+import {
+  AUDIT_PAGE_SIZE,
+  type AdminApi,
+  type AuditEntry,
+  type ImportFileInput,
+  type WriteResult,
+} from "./admin-api";
 import { mockTournamentData } from "./mock-tournaments";
 
 /*
@@ -71,11 +80,85 @@ const READ_ONLY: WriteResult = {
   message: "Tournoi importé en lecture seule : les modifications se font sur la source.",
 };
 
+const stationId = (name: string) => `station-${name.toLowerCase().replace(/\W+/g, "-")}`;
+
+/**
+ * Aperçu simulé d'un import CSV (format de docs/import.md) : en-tête puis une ligne par entrée.
+ * Participants : colonne `name` obligatoire, `seed` facultative. Le vrai contrôle est celui de l'API.
+ */
+function mockPreview(id: string, tournamentId: string, input: ImportFileInput): ImportBatchView {
+  const [header = "", ...lines] = input.content.split(/\r?\n/).filter((line) => line.trim());
+  const columns = header.split(/[,;]/).map((c) => c.trim());
+  const required =
+    input.kind === "participants" ? "name" : input.kind === "seeding" ? "team" : "match";
+  const rows = lines.map((line, index) => {
+    const cells = line.split(/[,;]/).map((c) => c.trim());
+    const data = Object.fromEntries(columns.map((c, i) => [c, cells[i] ?? ""]));
+    const missing = !data[required];
+    const issue = {
+      severity: "error" as const,
+      line: index + 2,
+      path: null,
+      column: required,
+      code: "required" as const,
+      message: `Colonne « ${required} » vide.`,
+    };
+    return {
+      line: index + 2,
+      path: null,
+      valid: !missing,
+      data,
+      errors: missing ? [issue] : [],
+      warnings: [],
+    };
+  });
+  const fatal = !columns.includes(required);
+  const errorCount = fatal ? 1 : rows.filter((r) => !r.valid).length;
+  const now = new Date().toISOString();
+  return {
+    id,
+    tournamentId,
+    kind: input.kind,
+    format: "csv",
+    stageId: input.stageId,
+    allowCorrections: input.allowCorrections,
+    status: "preview",
+    createdAt: now,
+    expiresAt: now,
+    committedAt: null,
+    cancelledAt: null,
+    revertedAt: null,
+    fileSha256: "0".repeat(64),
+    fileSize: input.content.length,
+    rowCount: rows.length,
+    errorCount,
+    warningCount: 0,
+    issues: fatal
+      ? [
+          {
+            severity: "error",
+            line: 1,
+            path: null,
+            column: required,
+            code: "missing_column",
+            message: `Colonne « ${required} » absente de l'en-tête.`,
+          },
+        ]
+      : rows.flatMap((r) => r.errors),
+    issuesTruncated: false,
+    rows: fatal ? [] : rows,
+    summary: { validRows: rows.filter((r) => r.valid).length, errorRows: errorCount, warnings: 0 },
+    requiresConfirmation: false,
+    canCommit: !fatal && errorCount === 0 && rows.length > 0,
+  };
+}
+
 function internalTournaments(): Map<string, AdminTournamentDetail> {
   const tournaments = new Map<string, AdminTournamentDetail>();
   for (const { detail, participants, schedule } of Object.values(mockTournamentData())) {
     const registrations: Registration[] = participants.participants.map((participant, index) => ({
       id: `reg-${participant.id}`,
+      teamId: participant.id,
       name: participant.name,
       status: "approved",
       checkIn: participant.checkIn,
@@ -92,6 +175,7 @@ function internalTournaments(): Map<string, AdminTournamentDetail> {
       registrations.push(
         {
           id: "reg-pending-1",
+          teamId: null,
           name: "Les Marmottes",
           status: "pending",
           checkIn: "pending",
@@ -101,6 +185,7 @@ function internalTournaments(): Map<string, AdminTournamentDetail> {
         },
         {
           id: "reg-wait-1",
+          teamId: null,
           name: "Vent du Nord",
           status: "waitlisted",
           checkIn: "pending",
@@ -110,6 +195,9 @@ function internalTournaments(): Map<string, AdminTournamentDetail> {
         },
       );
     }
+    const stations = [...new Set(schedule.flatMap((m) => (m.station ? [m.station] : [])))].map(
+      (name) => ({ id: stationId(name), name }),
+    );
     const matches: AdminMatch[] = schedule.map((match) => ({
       id: match.id,
       stageName: match.stageName,
@@ -118,6 +206,7 @@ function internalTournaments(): Map<string, AdminTournamentDetail> {
       scheduledAt: match.scheduledAt,
       durationMinutes: 45,
       station: match.station,
+      stationId: match.station ? stationId(match.station) : null,
       status: match.status,
       slots: match.slots.map(({ participantId, name, score }) => ({ participantId, name, score })),
       winnerId: match.winnerId,
@@ -135,12 +224,34 @@ function internalTournaments(): Map<string, AdminTournamentDetail> {
         opensAt: new Date(Date.parse(detail.startsAt) - 3_600_000).toISOString(),
         closesAt: detail.startsAt,
       },
-      seeding: "manual",
+      seeding: detail.stages.map((stage) => seedingOf(stage.id, "manual")),
       matches,
       imports: [],
+      stations,
     });
   }
   return tournaments;
+}
+
+const seedingOf = (stageId: string, mode: SeedingMode): StageSeeding => ({
+  stageId,
+  mode,
+  entrants: [],
+  note: null,
+});
+
+/** Comme l'API : la 1re phase classe les acceptés (par seed), les suivantes attendent leurs qualifiés. */
+function withEntrants(detail: AdminTournamentDetail): AdminTournamentDetail {
+  const accepted = detail.registrations
+    .filter((r) => r.status === "approved" && r.teamId)
+    .sort((a, b) => (a.seed ?? Infinity) - (b.seed ?? Infinity))
+    .map((r) => ({ id: r.teamId!, name: r.name }));
+  detail.seeding = detail.seeding.map((stage, index) =>
+    index === 0
+      ? { ...stage, entrants: accepted, note: null }
+      : { ...stage, entrants: [], note: "Les qualifiés de cette phase ne sont pas encore connus." },
+  );
+  return detail;
 }
 
 function importedTournament(slug: string, name: string, now: number): AdminTournamentDetail {
@@ -165,9 +276,10 @@ function importedTournament(slug: string, name: string, now: number): AdminTourn
     },
     registrations: [],
     checkIn: null,
-    seeding: "auto",
+    seeding: [seedingOf(`sgg-${slug}-pools`, "auto")],
     matches: [],
     imports: [],
+    stations: [],
   };
 }
 
@@ -260,6 +372,24 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
   const remparts = importedTournament("open-des-remparts", "Open des Remparts", now);
   tournaments.set(remparts.tournament.id, remparts);
   const snapshots = new Map<string, { tournamentId: string; before: AdminTournamentDetail }>();
+  const previews = new Map<string, ImportBatchView>();
+  /** Réglages par défaut d'un tournoi, créés à la première lecture ou écriture. */
+  const settingsOf = (id: string): PredictionSettings[] => {
+    const known = settings.get(id);
+    if (known) return known;
+    const list = (tournaments.get(id)?.tournament.stages ?? []).map((stage) => ({
+      stageId: stage.id,
+      stageName: stage.name,
+      format: stage.format,
+      matchMode: true,
+      bracketMode: stage.format.endsWith("elimination"),
+      points: 10,
+      exactScoreBonus: 5,
+      risingPoints: true,
+    }));
+    settings.set(id, list);
+    return list;
+  };
   const settings = new Map<string, PredictionSettings[]>();
   const questions = new Map<string, AdminPickemQuestion[]>([
     [
@@ -319,8 +449,13 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       tournamentName: "Coupe d'hiver",
       matchId: tournaments.get("coupe-hiver")?.matches[0]?.id ?? "m1",
       matchLabel: "Quart de finale 1",
+      bestOf: 3,
       status: "open",
       openedAt: new Date(now - 20 * 60_000).toISOString(),
+      participants: [
+        { id: "p1", name: "Les Hiboux" },
+        { id: "p2", name: "Brise-Glace" },
+      ],
       declarations: [
         {
           participantId: "p1",
@@ -379,8 +514,6 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
     }
     return null;
   };
-  const slotName = (match: AdminMatch, id: string) =>
-    match.slots.find((slot) => slot.participantId === id)?.name ?? "Participant";
   const applyScores = (match: AdminMatch, scores: number[]) => {
     match.slots.forEach((slot, index) => (slot.score = scores[index] ?? 0));
     const best = Math.max(...scores);
@@ -434,7 +567,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
     },
     async tournament(id) {
       const detail = tournaments.get(id);
-      return detail ? structuredClone(detail) : null;
+      return detail ? withEntrants(structuredClone(detail)) : null;
     },
     async duplicateTournament(id) {
       const detail = tournaments.get(id);
@@ -450,32 +583,54 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       };
       Object.assign(copy, { registrations: [], matches: [], imports: [] });
       tournaments.set(copyId, copy);
-      return { ok: true, message: "Tournoi dupliqué, sans inscrits ni matchs.", id: copyId };
+      return { ok: true, message: "Tournoi dupliqué.", id: copyId };
     },
     async saveTemplate(id, name) {
       if (!tournaments.has(id)) return notFound;
       templates.push(name);
-      return ok(`Modèle « ${name} » enregistré : il sera proposé à la création d'un tournoi.`);
+      return ok(`Modèle « ${name} » enregistré.`);
     },
     async setRegistrationStatus(tournamentId, registrationId, status) {
-      const registration = tournaments
-        .get(tournamentId)
-        ?.registrations.find((r) => r.id === registrationId);
-      if (!registration) return notFound;
+      const detail = tournaments.get(tournamentId);
+      const registration = detail?.registrations.find((r) => r.id === registrationId);
+      if (!detail || !registration) return notFound;
+      // Mêmes règles que l'API (registrations.service, promotionRule) ; shortcut: sans promotion par remplacement
+      const count = (s: Registration["status"]) =>
+        detail.registrations.filter((r) => r.status === s).length;
+      const free = detail.tournament.capacity - count("approved");
+      const standard = !detail.checkIn || Date.now() < Date.parse(detail.checkIn.closesAt);
+      if (status === "waitlisted" && standard && free > count("waitlisted"))
+        return {
+          ok: false,
+          message:
+            "Il reste des places libres : accepte la demande plutôt que de la mettre en liste d'attente.",
+        };
+      if (status === "approved" && registration.status === "waitlisted" && (!standard || free <= 0))
+        return {
+          ok: false,
+          message:
+            "Aucune place libre (ou check-in déjà fermé) : l'inscription reste en liste d'attente.",
+        };
+      if (status === "pending" && !["refused", "waitlisted"].includes(registration.status))
+        return {
+          ok: false,
+          message:
+            "Seule une inscription refusée ou en liste d'attente peut être remise à valider.",
+        };
       registration.status = status;
-      const labels = {
-        approved: "acceptée",
-        refused: "refusée",
-        waitlisted: "mise en liste d'attente",
-        pending: "remise en attente",
+      const messages = {
+        approved: "Inscription acceptée.",
+        refused: "Inscription refusée.",
+        waitlisted: "Inscription mise en liste d'attente.",
+        pending: "Inscription remise à valider.",
       };
-      return ok(`Inscription de « ${registration.name} » ${labels[status]}.`);
+      return ok(messages[status]);
     },
     async setCheckIn(id, window) {
       const detail = tournaments.get(id);
       if (!detail) return notFound;
       detail.checkIn = window;
-      return ok(window ? "Plage de check-in enregistrée." : "Check-in désactivé.");
+      return ok(window ? "Check-in enregistré." : "Check-in désactivé.");
     },
     async replaceAbsent(id) {
       const detail = tournaments.get(id);
@@ -495,21 +650,29 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         });
         Object.assign(registration, { status: "refused", seed: null });
       });
-      if (absent.length === 0) return ok("Aucun absent à remplacer.");
+      return ok("Absents remplacés.");
       return ok(
         `${count} absent${count > 1 ? "s" : ""} remplacé${count > 1 ? "s" : ""} par la liste d'attente` +
           (absent.length > count ? ` ; ${absent.length - count} sans remplaçant.` : "."),
       );
     },
-    async setSeeding(id, mode, order) {
-      const detail = tournaments.get(id);
+    async setSeeding(stageId, mode, order) {
+      const detail = [...tournaments.values()].find((d) =>
+        d.tournament.stages.some((stage) => stage.id === stageId),
+      );
       if (!detail) return notFound;
+      if (detail.tournament.stages[0]?.id !== stageId) {
+        if (mode === "manual")
+          return { ok: false, message: "Les qualifiés de cette phase ne sont pas encore connus." };
+        detail.seeding = detail.seeding.map((s) => (s.stageId === stageId ? { ...s, mode } : s));
+        return ok("Seeding enregistré.");
+      }
       const approved = detail.registrations.filter((r) => r.status === "approved");
       const sorted =
         mode === "auto"
           ? [...approved].sort((a, b) => a.registeredAt.localeCompare(b.registeredAt))
           : order
-              .map((regId) => approved.find((r) => r.id === regId))
+              .map((teamId) => approved.find((r) => r.teamId === teamId))
               .filter((r) => r !== undefined);
       if (sorted.length !== approved.length)
         return {
@@ -517,17 +680,32 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
           message: "La liste ne correspond plus aux inscrits : recharge la page.",
         };
       sorted.forEach((registration, index) => (registration.seed = index + 1));
-      detail.seeding = mode;
-      return ok(mode === "auto" ? "Seeding automatique appliqué." : "Seeding manuel enregistré.");
+      detail.seeding = detail.seeding.map((stage) =>
+        stage.stageId === stageId ? { ...stage, mode } : stage,
+      );
+      return ok("Seeding enregistré.");
     },
     async scheduleMatch(matchId, input) {
       const found = findMatch(matchId);
       if (!found) return notFound;
       if (found.detail.tournament.readOnly) return READ_ONLY;
-      Object.assign(found.match, input);
-      return ok(`${found.match.roundLabel} : planning enregistré.`);
+      found.match.scheduledAt = input.scheduledAt;
+      found.match.durationMinutes = input.estimatedDurationMinutes;
+      found.match.stationId = input.stationId;
+      found.match.station =
+        found.detail.stations.find((station) => station.id === input.stationId)?.name ?? null;
+      return ok("Match planifié.");
     },
-    async recordResult(matchId, input) {
+    async createStation(tournamentId, name) {
+      const detail = tournaments.get(tournamentId);
+      if (!detail) return notFound;
+      if (detail.stations.some((station) => station.name === name)) {
+        return { ok: false, message: `Le poste « ${name} » existe déjà.` };
+      }
+      detail.stations.push({ id: stationId(name), name });
+      return ok(`Poste « ${name} » créé.`);
+    },
+    async recordResult(matchId, input, context) {
       const found = findMatch(matchId);
       if (!found) return notFound;
       const { match, detail } = found;
@@ -540,55 +718,73 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
           };
         }
         applyScores(match, input.scores);
-        return ok(`${match.roundLabel} : résultat enregistré au journal d'audit.`);
+        return ok(
+          context?.correction
+            ? "Résultat corrigé : arbre et points recalculés."
+            : "Résultat enregistré au journal d'audit.",
+        );
       }
-      const name = slotName(match, input.participantId);
       if (input.outcome === "late") {
         match.lateParticipantIds.push(input.participantId);
-        return ok(`Retard de « ${name} » noté au journal d'audit.`);
+        return ok("Retard signalé.");
       }
       match.winnerId =
         match.slots.find((slot) => slot.participantId !== input.participantId)?.participantId ??
         null;
       match.status = input.outcome === "forfeit" ? "forfeit" : "done";
       return ok(
-        `${input.outcome === "forfeit" ? "Forfait" : "Disqualification"} de « ${name} » enregistré au journal d'audit.`,
+        input.outcome === "forfeit"
+          ? "Forfait enregistré : arbre et points recalculés."
+          : "Disqualification enregistrée : arbre et points recalculés.",
       );
     },
-    async importRows(id, kind, rows) {
+    async previewImport(id, input) {
       const detail = tournaments.get(id);
       if (!detail) return notFound;
       if (detail.tournament.readOnly) return READ_ONLY;
+      const batch = mockPreview(`import-${Date.now()}`, id, input);
+      previews.set(batch.id, batch);
+      return {
+        ok: batch.canCommit,
+        message: batch.canCommit
+          ? `${batch.summary.validRows} ligne(s) prête(s) : vérifie l'aperçu puis valide.`
+          : `${batch.errorCount} erreur(s) dans le fichier : corrige-le puis vérifie à nouveau.`,
+        batch,
+      };
+    },
+    async commitImport(batchId) {
+      const batch = previews.get(batchId);
+      const detail = batch?.tournamentId ? tournaments.get(batch.tournamentId) : undefined;
+      if (!batch || !detail || !batch.canCommit) return notFound;
       const before = structuredClone(detail);
-      for (const row of rows) {
-        if (row.kind === "participants") {
-          detail.registrations.push({
-            id: `reg-import-${detail.registrations.length + 1}`,
-            name: row.name,
-            status: "approved",
-            checkIn: "pending",
-            seed: row.seed,
-            answers: [],
-            registeredAt: new Date().toISOString(),
-          });
-        } else {
-          const match = detail.matches.find((candidate) => candidate.id === row.matchId);
-          if (match) applyScores(match, row.scores);
-        }
+      for (const row of batch.rows ?? []) {
+        if (batch.kind !== "participants") continue;
+        const name = String(row.data.name);
+        detail.registrations.push({
+          id: `reg-import-${detail.registrations.length + 1}`,
+          teamId: `team-import-${detail.registrations.length + 1}`,
+          name,
+          status: "approved",
+          checkIn: "pending",
+          seed: Number(row.data.seed) || null,
+          answers: [],
+          registeredAt: new Date().toISOString(),
+        });
       }
-      const importId = `import-${Date.now()}`;
-      snapshots.set(importId, { tournamentId: id, before });
+      previews.delete(batchId);
+      snapshots.set(batchId, { tournamentId: detail.tournament.id, before });
       detail.imports.forEach((entry) => (entry.undoable = false));
       detail.imports.unshift({
-        id: importId,
-        kind,
-        rowCount: rows.length,
+        id: batchId,
+        kind: batch.kind,
+        rowCount: batch.rowCount,
         importedAt: new Date().toISOString(),
         undoable: true,
       });
-      return ok(
-        `${rows.length} ligne${rows.length > 1 ? "s" : ""} importée${rows.length > 1 ? "s" : ""}.`,
-      );
+      return ok("Import validé : même recalcul qu'une saisie.");
+    },
+    async cancelImport(batchId) {
+      return previews.delete(batchId) ? ok("Aperçu abandonné.") : notFound;
     },
     async undoImport(importId) {
       const snapshot = snapshots.get(importId);
@@ -599,35 +795,20 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       // Annulation du dernier import seulement : l'état d'avant contient déjà la bonne liste.
       tournaments.set(tournamentId, before);
       snapshots.delete(importId);
-      return ok("Import annulé : le tournoi est revenu à son état précédent.");
+      return ok("Import annulé.");
     },
 
     async predictionSettings(id) {
-      const detail = tournaments.get(id);
-      if (!detail) return null;
-      if (!settings.has(id)) {
-        settings.set(
-          id,
-          detail.tournament.stages.map((stage) => ({
-            stageId: stage.id,
-            stageName: stage.name,
-            format: stage.format,
-            matchMode: true,
-            bracketMode: stage.format.endsWith("elimination"),
-            points: 10,
-            exactScoreBonus: 5,
-            risingPoints: true,
-          })),
-        );
-      }
-      return structuredClone(settings.get(id) ?? []);
+      if (!tournaments.has(id)) return null;
+      return structuredClone(settingsOf(id));
     },
     async savePredictionSettings(input) {
-      for (const list of settings.values()) {
+      for (const id of tournaments.keys()) {
+        const list = settingsOf(id);
         const index = list.findIndex((entry) => entry.stageId === input.stageId);
         if (index >= 0) {
           list[index] = input;
-          return ok(`Réglages de « ${input.stageName} » enregistrés.`);
+          return ok("Mode et barème des pronostics enregistrés.");
         }
       }
       return notFound;
@@ -660,20 +841,14 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         cancelReason: null,
       });
       questions.set(id, list);
-      return ok(
-        input.publish
-          ? "Question publiée, inscrite au journal d'audit."
-          : "Question enregistrée en brouillon.",
-      );
+      return ok(input.publish ? "Question publiée." : "Question enregistrée en brouillon.");
     },
     async cancelPickem(questionId, reason) {
       for (const list of questions.values()) {
         const question = list.find((candidate) => candidate.id === questionId);
         if (question) {
           Object.assign(question, { status: "cancelled", cancelReason: reason });
-          return ok(
-            `« ${question.title} » annulée : les ${question.answerCount} participants sont prévenus.`,
-          );
+          return ok("Question annulée, participants prévenus.");
         }
       }
       return notFound;
@@ -700,14 +875,13 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
       dispute.decision = { ...input, decidedAt: new Date().toISOString() };
       const found = findMatch(dispute.matchId);
       if (found) applyScores(found.match, input.scores);
-      return ok(
-        "Décision enregistrée au journal d'audit ; arbre, pronostics et classements recalculés.",
-      );
+      return ok("Décision enregistrée, recalcul lancé.");
     },
 
     async startgg(): Promise<StartggStatusResponse> {
       return {
         available: true,
+        configured: true,
         checkedAt: new Date().toISOString(),
         rateLimit: {
           remaining: 68,
@@ -747,7 +921,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         nextSyncAt: new Date(Date.now() + 60_000).toISOString(),
         error: null,
       });
-      return ok(`« ${result.name} » importé en lecture seule ; première synchronisation en cours.`);
+      return ok("Import terminé.");
     },
     async syncStartgg(tournamentId) {
       const entry = imports.find((candidate) => candidate.tournamentId === tournamentId);
@@ -758,7 +932,7 @@ export function createMockAdminStore(): Omit<AdminApi, "createTournament"> {
         lastSyncAt: new Date().toISOString(),
         nextSyncAt: new Date(Date.now() + 5 * 60_000).toISOString(),
       });
-      return ok(`« ${entry.name} » synchronisé.`);
+      return ok("Synchronisation lancée.");
     },
   };
 }

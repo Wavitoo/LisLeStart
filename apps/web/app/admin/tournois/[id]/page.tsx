@@ -2,6 +2,7 @@ import type { Registration, RegistrationStatus } from "@lislestart/shared";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import {
+  createStation,
   duplicateTournament,
   replaceAbsent,
   saveTemplate,
@@ -63,6 +64,7 @@ const NEXT_STATUSES: Record<RegistrationStatus, [RegistrationStatus, string][]> 
   approved: [["refused", "Retirer"]],
   waitlisted: [
     ["approved", "Accepter"],
+    ["pending", "Rouvrir"],
     ["refused", "Refuser"],
   ],
   refused: [["pending", "Rouvrir"]],
@@ -236,13 +238,38 @@ export default async function ManageTournamentPage({ params }: Props) {
       <AdminPanel
         id="seeding"
         title="Seeding"
-        description="Têtes de série des inscrits acceptés : 1 = la meilleure."
+        description="Têtes de série de chaque phase (1 = la meilleure) : inscrits acceptés pour la première, qualifiés pour les suivantes."
       >
-        <SeedingEditor
-          tournamentId={tournament.id}
-          mode={detail.seeding}
-          entries={approved.map(({ id: regId, name }) => ({ id: regId, name }))}
-        />
+        {detail.seeding.length === 0 ? (
+          <Empty>Ajoute une phase au tournoi pour en régler le seeding.</Empty>
+        ) : (
+          detail.seeding.map((stage) => {
+            const name = tournament.stages.find((s) => s.id === stage.stageId)?.name ?? "Phase";
+            return (
+              <section
+                key={stage.stageId}
+                aria-labelledby={`seeding-${stage.stageId}`}
+                className="space-y-3 border-t border-line pt-4 first:border-t-0 first:pt-0"
+              >
+                <h3 id={`seeding-${stage.stageId}`} className="type-body-m-strong text-fg">
+                  {name}
+                </h3>
+                {stage.note && <p className="type-body-s text-fg-muted">{stage.note}</p>}
+                <SeedingEditor
+                  // Remonté quand l'ensemble des qualifiés change, pas l'ordre ni le mode qu'on vient
+                  // d'enregistrer : le message « Seeding enregistré. » reste affiché
+                  key={`${stage.entrants
+                    .map((e) => e.id)
+                    .sort()
+                    .join()}`}
+                  stageId={stage.stageId}
+                  mode={stage.mode}
+                  entries={stage.entrants}
+                />
+              </section>
+            );
+          })
+        )}
       </AdminPanel>
 
       <AdminPanel
@@ -250,12 +277,45 @@ export default async function ManageTournamentPage({ params }: Props) {
         title="Planning et résultats"
         description="Heure, durée et poste de chaque match ; saisie ou correction du résultat, forfaits, disqualifications et retards. Chaque saisie est inscrite au journal d'audit."
       >
+        <ActionForm
+          action={createStation}
+          hidden={{ tournamentId: tournament.id }}
+          submitLabel="Ajouter le poste"
+          variant="small"
+          className="mb-5"
+        >
+          <Field
+            id="station-name"
+            label="Nouveau poste, table ou terrain"
+            hint={
+              detail.stations.length > 0
+                ? `Postes existants : ${detail.stations.map((station) => station.name).join(", ")}.`
+                : "Aucun poste pour l'instant."
+            }
+          >
+            {(a11y) => (
+              <input
+                {...a11y}
+                name="name"
+                required
+                maxLength={80}
+                placeholder="Table 3"
+                className={controlClass}
+              />
+            )}
+          </Field>
+        </ActionForm>
         {matches.length === 0 ? (
           <Empty>Aucun match généré : les matchs apparaissent une fois les étapes lancées.</Empty>
         ) : (
           <div className="flex flex-col gap-4">
             {matches.map((match) => (
-              <MatchAdmin key={match.id} match={match} />
+              <MatchAdmin
+                key={match.id}
+                match={match}
+                tournamentId={tournament.id}
+                stations={detail.stations}
+              />
             ))}
           </div>
         )}
@@ -264,11 +324,11 @@ export default async function ManageTournamentPage({ params }: Props) {
       <AdminPanel
         id="import"
         title="Import CSV ou JSON"
-        description="Participants, seeding ou résultats. Chaque ligne est contrôlée avant l'envoi ; un import déclenche le même recalcul qu'une saisie."
+        description="Participants, seeding ou résultats. La plateforme contrôle chaque ligne et montre un aperçu avant de l'appliquer ; un import déclenche le même recalcul qu'une saisie."
       >
         <ImportPanel
           tournamentId={tournament.id}
-          matchIds={matches.map((match) => match.id)}
+          stages={tournament.stages}
           imports={detail.imports}
         />
       </AdminPanel>

@@ -744,3 +744,172 @@ describe("secrets et données personnelles", () => {
     expect(network.attempts).toEqual([]);
   });
 });
+
+describe("pannes du planificateur et de la base", () => {
+  it("reprise : base indisponible, planificateur absent, tâche refusée", async () => {
+    syncRepo.records.set("a", {
+      tournamentId: "a",
+      ...newSyncRecord(300),
+      enabled: true,
+      status: "running",
+    });
+    const listActive = vi.spyOn(syncRepo, "listActive").mockRejectedValueOnce(new Error("base"));
+    expect(await service.resumeAll()).toBe(0);
+    listActive.mockRestore();
+    vi.spyOn(scheduler, "schedule").mockRejectedValueOnce(new Error("redis"));
+    expect(await service.resumeAll()).toBe(0);
+    vi.spyOn(scheduler, "available").mockReturnValue(false);
+    expect(await service.resumeAll()).toBe(0);
+  });
+
+  it("arrêt, verrou, fin et purge malgré un planificateur et un cache qui échouent", async () => {
+    const { tournamentId: id } = await importLive();
+    await enable(id);
+    vi.spyOn(scheduler, "unschedule").mockRejectedValue(new Error("redis"));
+    vi.spyOn(cache, "invalidate").mockRejectedValue(new Error("redis"));
+    const off = await request("PUT", `/tournaments/${id}/sync`, { enabled: false });
+    expect(off.json()).toMatchObject({ enabled: false });
+    expect(await service.runPass(id)).toBe("disabled");
+    expect(await service.runPass("inconnu")).toBe("gone");
+    const lock = t.app.get(SyncLock);
+    vi.spyOn(lock, "acquire").mockRejectedValueOnce(new Error("redis"));
+    expect(await service.runPass(id)).toBe("skipped");
+  });
+});
+
+describe("passe complète : changements à la source appliqués directement", () => {
+  async function snapshot(id: string) {
+    const { StartggConnector } = await import("../../src/connectors/startgg/startgg.connector");
+    const { SyncApplier } = await import("../../src/sync/sync.apply");
+    const info = await syncRepo.tournament(id);
+    const data = await t.app.get(StartggConnector).fetchEvent(info!.sourceSlug!);
+    return { data, applier: t.app.get(SyncApplier) };
+  }
+
+  it("nom, dates et lien du tournoi ; seed et retour d'un participant ; nouveau participant", async () => {
+    const { tournamentId: id } = await importLive();
+    const { data, applier } = await snapshot(id);
+    const first = data.participants[0]!;
+    first.seed = 99;
+    data.tournamentName = "Tournoi renommé";
+    data.sourceSlug = "tournament/renomme/event/principal";
+    data.startsAt = new Date(START - 60 * MIN);
+    data.endsAt = new Date(START - 120 * MIN); // fin avant le début : ignorée
+    data.participants.push({ externalId: "nouveau-1", name: "Nouvelle Équipe", seed: null });
+    const out = await applier.applySnapshot(id, data);
+    expect(out.counts).toMatchObject({ teamsUpdated: 1, teamsCreated: 1 });
+    expect(repo.teams.some((x) => x.seed === 99)).toBe(true);
+
+    // Un participant retiré revient à la source : sa marque de retrait disparaît
+    data.participants = data.participants.filter((p) => p.externalId !== first.externalId);
+    const removed = await applier.applySnapshot(id, data);
+    expect(removed.counts.teamsRemoved).toBe(1);
+    data.participants.push(first);
+    const back = await applier.applySnapshot(id, data);
+    expect(back.counts.teamsUpdated).toBeGreaterThanOrEqual(1);
+  });
+
+  it("matchs : BO changé, set supprimé, format de phase changé, nouvelle phase", async () => {
+    const { tournamentId: id } = await importLive();
+    const { data, applier } = await snapshot(id);
+    const stage = data.stages[0]!;
+    const pending = stage.matches.find((m) => m.status === "scheduled")!;
+    pending.bestOf = 5;
+    await applier.applySnapshot(id, data);
+    expect(repo.state.matches.some((m) => m.bestOf === 5)).toBe(true);
+
+    stage.matches = stage.matches.filter((m) => m !== pending);
+    const removed = await applier.applySnapshot(id, data);
+    expect(removed.counts.matchesDeleted + removed.counts.matchesKept).toBe(1);
+
+    stage.format =
+      stage.format === "double_elimination" ? "single_elimination" : "double_elimination";
+    data.stages.push({
+      ...structuredClone(stage),
+      externalId: "phase-2",
+      order: 2,
+      matches: [],
+      groups: [],
+    });
+    const changed = await applier.applySnapshot(id, data);
+    expect(changed.warnings.map((w) => w.code)).toContain("phase_format_changed");
+    expect(changed.counts.stagesCreated).toBe(1);
+  });
+
+  it("passe légère : set inconnu ou inscrit inconnu, terminé sans résultat, résultat retiré", async () => {
+    const { tournamentId: id } = await importLive();
+    const { data, applier } = await snapshot(id);
+    const done = data.stages[0]!.matches.find((m) => m.status === "done")!;
+    const update = (over: object) => ({
+      matches: [
+        {
+          externalId: done.externalId,
+          groupRef: done.groupRef,
+          bestOf: done.bestOf,
+          status: done.status,
+          scheduledAt: done.scheduledAt,
+          startedAt: done.startedAt,
+          participantRefs: done.slots.map((s) => s.participantRef) as [
+            string | null,
+            string | null,
+          ],
+          unknownEntrant: false,
+          winnerRef: done.winnerRef,
+          gamesWon: done.gamesWon,
+          games: done.games,
+          ...over,
+        },
+      ],
+      characters: [],
+      maps: [],
+      warnings: [],
+    });
+    await expect(applier.applyUpdates(id, update({ externalId: "absent" }))).rejects.toThrow(
+      /Passe complète/,
+    );
+    await expect(applier.applyUpdates(id, update({ unknownEntrant: true }))).rejects.toThrow(
+      /Passe complète/,
+    );
+    const unreadable = await applier.applyUpdates(
+      id,
+      update({ winnerRef: null, gamesWon: null, games: [] }),
+    );
+    expect(unreadable.warnings.map((w) => w.code)).toEqual(
+      expect.arrayContaining(["result_missing"]),
+    );
+    const voided = await applier.applyUpdates(
+      id,
+      update({ status: "live", winnerRef: null, gamesWon: null, games: [] }),
+    );
+    expect(voided.counts.voided).toBe(1);
+  });
+
+  it("passe sans retrait autorisé ; tournoi qui n'est plus importé : refus", async () => {
+    const { tournamentId: id } = await importLive();
+    const { data, applier } = await snapshot(id);
+    data.participants = data.participants.slice(1);
+    const out = await applier.applySnapshot(id, data, { allowRemovals: false });
+    expect(out.counts.teamsRemoved).toBe(0);
+    await expect(applier.applySnapshot("inconnu", data)).rejects.toBeDefined();
+  });
+});
+
+describe("tournois importés : lecture et anonymisation refusées", () => {
+  it("tournoi inconnu (404), interne (409), participant inconnu (404)", async () => {
+    const anonymize = (id: string, teamId: string) =>
+      request("POST", `/imported-tournaments/${id}/teams/${teamId}/anonymize`);
+    expect((await anonymize("inconnu", "x")).statusCode).toBe(404);
+    expect((await request("GET", "/imported-tournaments/inconnu")).statusCode).toBe(404);
+    repo.tournaments.set("interne", {
+      id: "interne",
+      gameId: "jeu",
+      source: "internal",
+      readOnly: false,
+    });
+    expect((await anonymize("interne", "x")).statusCode).toBe(409);
+    const { tournamentId: id } = await importLive();
+    expect((await anonymize(id, "inconnu")).statusCode).toBe(404);
+    const view = await request("GET", `/imported-tournaments/${id}`);
+    expect(view.statusCode, view.body).toBe(200);
+  });
+});

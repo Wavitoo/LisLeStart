@@ -152,6 +152,15 @@ export class MemoryTeamsTransaction extends MemoryTransaction implements TeamsTr
     }));
   }
 
+  async teamsWithMembers(teamIds: readonly string[]) {
+    const out = new Map<string, { team: StoredTeam; members: StoredMember[] }>();
+    for (const id of teamIds) {
+      const team = await this.stored(id);
+      if (team) out.set(id, { team, members: await this.members(id) });
+    }
+    return out;
+  }
+
   async createTeam(input: {
     tournamentId: string;
     name: string;

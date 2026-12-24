@@ -122,7 +122,7 @@ export default async function PredictionsAdminPage({ searchParams }: Props) {
                           <Toggle
                             name="risingPoints"
                             checked={stage.risingPoints}
-                            label="Points doublés à chaque tour de l'arbre"
+                            label="Points croissants dans l'arbre (+5 par tour)"
                           />
                         </fieldset>
                         <div className="grid gap-3 sm:grid-cols-2">

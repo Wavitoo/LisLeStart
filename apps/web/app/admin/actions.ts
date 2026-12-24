@@ -1,8 +1,7 @@
 "use server";
 
 import type {
-  FileImportKind,
-  FileImportRow,
+  ImportKind,
   MatchResultInput,
   PickemTemplate,
   PredictionSettings,
@@ -11,9 +10,13 @@ import type {
 } from "@lislestart/shared";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { parseImport } from "@/lib/admin/import-rows";
 import { fromParisInput } from "@/lib/admin/paris-time";
-import { ADMIN_ONLY_WRITE, type AdminApi, type WriteResult } from "@/lib/api/admin-api";
+import {
+  ADMIN_ONLY_WRITE,
+  type AdminApi,
+  type ImportPreviewResult,
+  type WriteResult,
+} from "@/lib/api/admin-api";
 import { getAdminApi, getCurrentUser } from "@/lib/api/server";
 
 /*
@@ -118,7 +121,7 @@ export async function replaceAbsent(_: State, form: FormData) {
 export async function setSeeding(_: State, form: FormData) {
   const mode = text(form, "mode") === "auto" ? "auto" : "manual";
   const order = form.getAll("order").map(String);
-  return asAdmin((api) => api.setSeeding(text(form, "tournamentId"), mode, order));
+  return asAdmin((api) => api.setSeeding(text(form, "stageId"), mode, order));
 }
 
 export async function scheduleMatch(_: State, form: FormData) {
@@ -135,10 +138,17 @@ export async function scheduleMatch(_: State, form: FormData) {
   return asAdmin((api) =>
     api.scheduleMatch(text(form, "matchId"), {
       scheduledAt,
-      durationMinutes: duration,
-      station: text(form, "station") || null,
+      estimatedDurationMinutes: duration,
+      stationId: text(form, "stationId") || null,
     }),
   );
+}
+
+export async function createStation(_: State, form: FormData) {
+  const name = text(form, "name");
+  if (!name || name.length > 80)
+    return fail("Donne un nom de poste (80 caractères au plus), par exemple « Table 3 ».");
+  return asAdmin((api) => api.createStation(text(form, "tournamentId"), name));
 }
 
 export async function recordResult(_: State, form: FormData) {
@@ -153,7 +163,15 @@ export async function recordResult(_: State, form: FormData) {
   } else if (outcome === "forfeit" || outcome === "disqualification" || outcome === "late") {
     const participantId = text(form, "participantId");
     if (!participantId) return fail("Choisis le participant concerné.");
-    input = { outcome, participantId };
+    if (outcome === "disqualification") {
+      const reason = text(form, "dqReason");
+      if (reason.length < 3)
+        return fail("Indique le motif de la disqualification : il est inscrit au journal d'audit.");
+      const policy = text(form, "policy") === "void" ? "void" : "keep";
+      input = { outcome, participantId, reason, policy };
+    } else {
+      input = { outcome, participantId };
+    }
   } else {
     return fail("Choisis le type de saisie.");
   }
@@ -161,23 +179,46 @@ export async function recordResult(_: State, form: FormData) {
   if (correction === "")
     return fail("Indique le motif de la correction : il est inscrit au journal d'audit.");
   const bestOf = Number(text(form, "bestOf")) || 1;
-  return asAdmin((api) => api.recordResult(text(form, "matchId"), input, { bestOf, correction }));
+  const tournamentId = text(form, "tournamentId");
+  return asAdmin((api) =>
+    api.recordResult(text(form, "matchId"), input, { tournamentId, bestOf, correction }),
+  );
 }
 
-/** Le fichier est relu ici avec le même contrôle que l'aperçu : rien n'est envoyé s'il reste une erreur. */
-export async function importFile(_: State, form: FormData) {
-  const kind = (text(form, "kind") === "results" ? "results" : "participants") as FileImportKind;
-  const format = text(form, "format") === "json" ? "json" : "csv";
-  const matchIds = new Set(form.getAll("matchId").map(String));
-  const parsed = parseImport(String(form.get("content") ?? ""), format, kind, matchIds);
-  if (parsed.fatal) return fail(parsed.fatal);
-  const invalid = parsed.lines.filter((line) => line.errors.length > 0).length;
-  if (invalid > 0)
-    return fail(`${invalid} ligne(s) en erreur : corrige le fichier puis recommence.`);
-  const rows = parsed.lines
-    .map((line) => line.row)
-    .filter((row): row is FileImportRow => row !== null);
-  return asAdmin((api) => api.importRows(text(form, "tournamentId"), kind, rows));
+const IMPORT_KINDS: ImportKind[] = ["participants", "seeding", "results"];
+
+/** Envoie le fichier à l'API, qui le contrôle ligne par ligne et renvoie l'aperçu (rien n'est appliqué). */
+export async function previewImport(
+  _: ImportPreviewResult | null,
+  form: FormData,
+): Promise<ImportPreviewResult> {
+  const kind = text(form, "kind") as ImportKind;
+  if (!IMPORT_KINDS.includes(kind)) return fail("Choisis le contenu du fichier.");
+  const content = String(form.get("content") ?? "");
+  if (!content.trim()) return fail("Choisis un fichier ou colle son contenu.");
+  const stageId = text(form, "stageId") || null;
+  if (kind !== "participants" && !stageId) return fail("Choisis la phase concernée.");
+  const user = await getCurrentUser();
+  if (!user || user.role !== "admin") return ADMIN_ONLY_WRITE;
+  return (await getAdminApi()).previewImport(text(form, "tournamentId"), {
+    kind,
+    stageId,
+    allowCorrections: form.get("allowCorrections") === "on",
+    fileName:
+      text(form, "fileName") ||
+      (content.trimStart().startsWith("{") ? "import.json" : "import.csv"),
+    content,
+  });
+}
+
+export async function commitImport(_: State, form: FormData) {
+  return asAdmin((api) =>
+    api.commitImport(text(form, "batchId"), form.get("confirmInvalidation") === "on"),
+  );
+}
+
+export async function cancelImport(_: State, form: FormData) {
+  return asAdmin((api) => api.cancelImport(text(form, "batchId")));
 }
 
 export async function undoImport(_: State, form: FormData) {
@@ -246,7 +287,8 @@ export async function decideDispute(_: State, form: FormData) {
   const comment = text(form, "comment");
   if (comment.length < 10)
     return fail("Motive la décision en une phrase : elle est inscrite au journal d'audit.");
-  return asAdmin((api) => api.decideDispute(text(form, "disputeId"), { scores, comment }));
+  const bestOf = Number(text(form, "bestOf")) || 1;
+  return asAdmin((api) => api.decideDispute(text(form, "disputeId"), { scores, comment }, bestOf));
 }
 
 export async function importStartgg(_: State, form: FormData) {

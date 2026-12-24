@@ -16,6 +16,7 @@ import {
   BudgetLimiter,
   type BudgetShares,
   type MsClock,
+  type QuotaUsage,
   type RequestKind,
   type RequestLimiter,
   type Sleeper,
@@ -47,6 +48,20 @@ redis.call('PEXPIRE', key, window)
 return 0
 `;
 
+/** Lecture seule : requêtes des deux parts dans la fenêtre et la plus ancienne. */
+const USAGE_SCRIPT = `
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local from = now - tonumber(ARGV[1])
+local count = redis.call('ZCOUNT', KEYS[1], '(' .. from, '+inf') + redis.call('ZCOUNT', KEYS[2], '(' .. from, '+inf')
+local oldest = now
+for _, key in ipairs(KEYS) do
+  local r = redis.call('ZRANGEBYSCORE', key, '(' .. from, '+inf', 'WITHSCORES', 'LIMIT', 0, 1)
+  if r[2] and tonumber(r[2]) < oldest then oldest = tonumber(r[2]) end
+end
+return {count, oldest}
+`;
+
 const KEYS = ["seedline:startgg:limiter:admin", "seedline:startgg:limiter:sync"] as const;
 
 export class RedisBudgetLimiter implements RequestLimiter {
@@ -65,6 +80,26 @@ export class RedisBudgetLimiter implements RequestLimiter {
       clock,
       sleeper,
     );
+  }
+
+  async usage(): Promise<QuotaUsage> {
+    const client = this.redis();
+    if (!client) return this.fallback.usage();
+    try {
+      const [count, oldest] = (await client.eval(
+        USAGE_SCRIPT,
+        2,
+        ...KEYS,
+        String(this.shares.windowMs),
+      )) as [number, number];
+      return {
+        remaining: Math.max(0, this.shares.total - Number(count)),
+        limit: this.shares.total,
+        resetsAt: Number(oldest) + this.shares.windowMs,
+      };
+    } catch {
+      return this.fallback.usage();
+    }
   }
 
   async acquire(kind: RequestKind = "admin"): Promise<void> {

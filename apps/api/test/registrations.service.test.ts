@@ -316,8 +316,8 @@ describe("mode validation : décisions de l'administrateur", () => {
     const [r1, r2] = repo.state.registrations;
     expect((await service.accept(T, r1!.id, admin)).status).toBe("accepted");
     expect((await service.accept(T, r2!.id, admin)).status).toBe("waitlisted");
-    // Idempotent
-    expect((await service.accept(T, r2!.id, admin)).status).toBe("waitlisted");
+    // Déjà en liste d'attente et toujours complet : refus explicite, plus de faux succès
+    expect(await conflictCode(service.accept(T, r2!.id, admin))).toBe("full");
     await service.cancelMine(T, player(1));
     expect(statusOf(2)).toBe("accepted");
     expect(repo.state.registrations[1]).toMatchObject({ decidedById: admin.id });
@@ -573,5 +573,68 @@ describe("audit", () => {
       archived: [],
       removed: [],
     });
+  });
+});
+
+describe("cas d'erreur des décisions et lectures", () => {
+  const idOf = (n: number) => repo.state.registrations.find((r) => r.userId === `user-${n}`)!.id;
+  const setStatus = (n: number, status: string) => {
+    repo.state.registrations.find((r) => r.userId === `user-${n}`)!.status = status as never;
+  };
+
+  it("tournoi inconnu : 404 sur les lectures et les écritures", async () => {
+    for (const p of [
+      service.fields("x"),
+      service.mine("x", player(1)),
+      service.list("x", { limit: 10 } as never),
+      service.register("x", { answers: {} }, player(1)),
+      service.updateMine("x", { answers: {} }, player(1)),
+      service.cancelMine("x", player(1)),
+    ]) {
+      expect(await p.catch((e: unknown) => e)).toBeInstanceOf(NotFoundException);
+    }
+  });
+
+  it("liste paginée : curseur quand la page est pleine", async () => {
+    tournament({ capacity: 5 });
+    await register(1);
+    await register(2);
+    expect((await service.list(T, { limit: 1 } as never)).nextCursor).toBe(idOf(1));
+    expect((await service.list(T, { limit: 5 } as never)).nextCursor).toBeNull();
+  });
+
+  it("accepter : refusée, annulée ou absente ; phase générée", async () => {
+    tournament({ mode: "validation", capacity: 5 });
+    for (const n of [1, 2, 3, 4]) await register(n);
+    setStatus(1, "rejected");
+    setStatus(2, "cancelled");
+    setStatus(3, "no_show");
+    expect(await conflictCode(service.accept(T, idOf(1), admin))).toBe("rejected");
+    expect(await conflictCode(service.accept(T, idOf(2), admin))).toBe("cancelled");
+    expect(await conflictCode(service.accept(T, idOf(3), admin))).toBe("no_show");
+    expect((await service.reject(T, idOf(1), null, admin)).status).toBe("rejected");
+    expect(await conflictCode(service.reject(T, idOf(2), null, admin))).toBe("cancelled");
+    expect(await service.accept(T, "inconnue", admin).catch((e: unknown) => e)).toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(
+      await service.reject(T, "inconnue", null, admin).catch((e: unknown) => e),
+    ).toBeInstanceOf(NotFoundException);
+    repo.state.generated.push(T);
+    expect(await conflictCode(service.accept(T, idOf(4), admin))).toBeDefined();
+    expect(await conflictCode(service.waitlist(T, idOf(4), admin))).toBeDefined();
+  });
+
+  it("mes réponses : inscription inactive ; annulation d'une inscription refusée", async () => {
+    tournament({ capacity: 5 });
+    await register(1);
+    setStatus(1, "rejected");
+    expect(await conflictCode(service.updateMine(T, { answers: {} }, player(1)))).toBe(
+      "not_active",
+    );
+    expect(await conflictCode(service.cancelMine(T, player(1)))).toBe("rejected");
+    setStatus(1, "no_show");
+    await service.cancelMine(T, player(1));
+    expect(statusOf(1)).toBe("no_show");
   });
 });

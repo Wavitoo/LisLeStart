@@ -187,6 +187,29 @@ describe("resolvePickem", () => {
     });
   });
 
+  it("total : le score en manches suffit quand le détail manque (start.gg), sinon annulée", () => {
+    // Scores seuls, comme un set start.gg sans détail : B-C 1-2 est allé en 3 manches
+    const scoresOnly = bracket().map((m) => ({ ...m, games: [] }));
+    expect(
+      resolvePickem(
+        spec("total", "decider_matches", { bucketWidth: 1 }),
+        ctx({ matches: scoresOnly }),
+      ),
+    ).toEqual({ status: "resolved", correctOptionIds: ["b1"] });
+    // Ni score ni manches : donnée jamais relevée, la question est annulée (pas « 0 »)
+    const nothing = bracket().map((m) => ({
+      ...m,
+      games: [],
+      slots: m.slots.map((x) => ({ ...x, score: null })),
+    }));
+    expect(
+      resolvePickem(
+        spec("total", "decider_matches", { bucketWidth: 1 }),
+        ctx({ matches: nothing }),
+      ),
+    ).toMatchObject({ status: "cancelled" });
+  });
+
   it("résout les questions oui/non", () => {
     expect(resolvePickem(spec("yes_no", "final_sweep"), ctx())).toEqual({
       status: "resolved",

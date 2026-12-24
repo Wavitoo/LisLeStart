@@ -25,14 +25,17 @@ Synthèse dans [SECURITY.md](../SECURITY.md). Ce document détaille les choix et
 - **Sessions** : identifiant aléatoire de 256 bits dans le cookie `sid`. Redis ne stocke qu'un HMAC de cet identifiant (clé `SESSION_SECRET`) : une copie de Redis ne donne aucun cookie valide. Durée de vie glissante de 7 jours, nouvelle session à chaque connexion, suppression à la déconnexion.
 - **Cookie** : `HttpOnly`, `SameSite=Lax` par défaut (`COOKIE_SAME_SITE`), `Secure` en production ou avec `SameSite=None`.
 - **CSRF** : `SameSite` et corps JSON obligatoire ; un formulaire HTML venu d'un autre site est refusé.
-- **Limitation de débit** : 120 requêtes par minute et par IP, 5 sur l'inscription et la connexion. Derrière le proxy de l'hébergeur, `TRUST_PROXY=true` pour lire la vraie IP.
+- **Limitation de débit** : 120 requêtes par minute et par IP, 5 sur l'inscription et la connexion. Derrière le proxy de l'hébergeur, `TRUST_PROXY=true` (un proxy de confiance) pour lire la vraie IP.
 - **Erreurs de validation** : `400` avec une entrée par champ (`errors: [{ field, message }]`), à afficher à côté du champ ; les champs inconnus sont refusés.
 
 En ligne, le web et l'API sont sur deux sous-domaines de `onrender.com`, que les navigateurs traitent comme deux sites distincts : un cookie `Lax` n'y est pas envoyé par `fetch`. Deux options : faire passer les appels du web par un proxy (réécriture `/api` vers l'API dans Next.js, recommandé), ou `COOKIE_SAME_SITE=none`.
 
 **Session côté web (choix retenu).** Le navigateur ne parle qu'au serveur Next. Les pages `/connexion` et `/inscription` appellent des actions serveur qui relaient la requête à l'API, lisent le `sid` dans sa réponse et posent elles-mêmes le cookie sur le domaine du site (`HttpOnly`, `SameSite=Lax`, `Secure` en production). Le serveur Next relaie ensuite ce cookie à l'API pour `GET /auth/me` et les routes d'administration. Le `?suite=` de la connexion n'accepte que des chemins internes (pas de redirection ouverte). Avant le chargement de JavaScript, les formulaires envoient en `POST` : le mot de passe ne passe jamais dans l'URL.
 
-**À vérifier côté API (limitation de débit).** Vue de l'API, toutes les connexions web viennent du serveur Next : sans précaution, la limite de 5 tentatives par minute serait partagée par tous les visiteurs. Le serveur Next transmet donc l'IP du visiteur dans `X-Forwarded-For`. Mais avec `TRUST_PROXY=true`, Fastify lit le premier élément de cet en-tête, qu'un client qui appelle l'API directement peut inventer pour contourner la limite. À trancher : nombre de proxys de confiance (`trustProxy` en nombre de sauts plutôt que `true`), ou en-tête signé partagé entre le web et l'API.
+**IP du client et limitation de débit** (`apps/api/src/common/client-ip.ts`, `apps/web/lib/api/forward.ts`).
+
+- `X-Forwarded-For` est en partie écrit par le client. `TRUST_PROXY` donne le **nombre** de proxys de confiance devant l'API (`true` = 1, celui de Render) : l'API retient l'entrée ajoutée par ce proxy, jamais la première (falsifiable). Le serveur Next applique la même règle à ses visiteurs (dernière entrée).
+- Le serveur Next appelle l'API pour tous ses visiteurs (pages rendues côté serveur, actions) : sans relais, ils partageraient une seule IP, donc une seule limite (120 requêtes par minute pour tout le site, 5 connexions par minute pour tout le monde). Chaque appel du serveur Next porte donc l'IP du visiteur dans `x-seedline-client-ip`, avec le secret partagé `WEB_PROXY_SECRET` dans `x-seedline-web-secret`. L'API ne croit cette IP qu'avec le bon secret (comparaison à temps constant) ; sinon elle garde l'IP de la requête. Sans `WEB_PROXY_SECRET` (en local), aucun relais.
 
 ## Temps réel
 

@@ -1,4 +1,9 @@
-import type { Participant, QualificationRule, PlacementRule } from "@lislestart/shared";
+import type {
+  Participant,
+  PlacementRef,
+  PlacementRule,
+  QualificationRule,
+} from "@lislestart/shared";
 import { describe, expect, it } from "vitest";
 import { applyDoubleResults, buildDoubleBracket } from "./double-elimination.js";
 import { computeFfaStandings } from "./ffa.js";
@@ -587,6 +592,145 @@ describe("validation des règles", () => {
     const issues = validateQualification(input(rule, { kind: "seeded" }), shape);
     expect(issues[0]).toMatchObject({ code });
     expect(issues[0]!.message).toContain(message);
+  });
+});
+
+describe("validation des règles : références et croisements explicites", () => {
+  const shape = {
+    groups: [
+      { id: "A", size: 4 },
+      { id: "B", size: 4 },
+    ],
+  };
+  const codes = (rule: QualificationRule, placement: PlacementRule = { kind: "seeded" }) =>
+    validateQualification(input(rule, placement), shape).map((i) => i.code);
+  const A1 = { group: "A", rank: 1 };
+  const B1 = { group: "B", rank: 1 };
+  const A2 = { group: "A", rank: 2 };
+  const B2 = { group: "B", rank: 2 };
+  const pairs = (...list: [PlacementRef, PlacementRef][]): PlacementRule => ({
+    kind: "explicit_pairs",
+    pairs: list,
+  });
+
+  it("références explicites : poule inconnue, rang hors poule, meilleurs d'un rang", () => {
+    expect(codes({ kind: "explicit", refs: [{ group: "Z", rank: 1 }, A1] })).toEqual([
+      "unknown_group",
+    ]);
+    expect(codes({ kind: "explicit", refs: [{ group: "A", rank: 9 }, A1] })).toEqual([
+      "rank_out_of_range",
+    ]);
+    expect(codes({ kind: "explicit", refs: [A1, B1], bestOfRank: { rank: 1, count: 1 } })).toEqual([
+      "best_of_rank_conflict",
+    ]);
+    expect(codes({ kind: "explicit", refs: [A1, B1], bestOfRank: { rank: 2, count: 2 } })).toEqual(
+      [],
+    );
+  });
+
+  it("paires : poule inconnue, non qualifié, doublon, double exempt, qualifié manquant", () => {
+    const top2 = { kind: "top_per_group", perGroup: 2 } as const;
+    expect(codes(top2, pairs([A1, { group: "Z", rank: 1 }], [B1, A2]))).toEqual([
+      "unknown_group",
+      "missing_qualifier",
+    ]);
+    expect(codes(top2, pairs([A1, { group: "A", rank: 3 }], [B1, A2]))).toEqual([
+      "not_qualified_ref",
+      "missing_qualifier",
+    ]);
+    expect(codes(top2, pairs([A1, A1], [B1, A2]))).toEqual(["duplicate_team", "missing_qualifier"]);
+    expect(codes(top2, pairs(["bye", "bye"], [B1, A2]))[0]).toBe("bye_count");
+    const explicit: QualificationRule = { kind: "explicit", refs: [A1, B1] };
+    expect(codes(explicit, pairs([A1, A2]))).toEqual(["not_qualified_ref", "missing_qualifier"]);
+    expect(codes(explicit, pairs([A1, B1]))).toEqual([]);
+  });
+
+  it("paires : classement unique (top_overall) et meilleurs d'un rang", () => {
+    const single = { groups: [{ id: "S", size: 6 }] };
+    const S = (rank: number) => ({ group: "S", rank });
+    const overall = validateQualification(
+      input({ kind: "top_overall", count: 4 }, pairs([S(1), S(4)], [S(2), S(5)])),
+      single,
+    ).map((i) => i.code);
+    expect(overall).toEqual(["not_qualified_ref", "missing_qualifier"]);
+
+    const withBest = {
+      kind: "top_per_group",
+      perGroup: 1,
+      bestOfRank: { rank: 2, count: 2 },
+    } as const;
+    expect(
+      codes(withBest, pairs([A1, { bestOfRank: 2, index: 2 }], [B1, { bestOfRank: 2, index: 1 }])),
+    ).toEqual([]);
+    expect(
+      codes(withBest, pairs([A1, { bestOfRank: 2, index: 3 }], [B1, { bestOfRank: 3, index: 1 }])),
+    ).toEqual(["not_qualified_ref", "not_qualified_ref", "missing_qualifier"]);
+    expect(
+      codes(
+        { kind: "top_per_group", perGroup: 2 },
+        pairs([A1, { bestOfRank: 2, index: 1 }], [B1, B2]),
+      ),
+    ).toEqual(["not_qualified_ref", "missing_qualifier"]);
+  });
+});
+
+describe("calcul : classement global, exempts et meilleurs d'un rang", () => {
+  it("top_overall sur poules inégales : avertissement et coupe au classement croisé", () => {
+    const ranking = rankRoundRobin([group(["1A", "2A", "3A", "4A"]), group(["1B", "2B", "3B"])]);
+    const out = computeQualification(
+      ranking,
+      input({ kind: "top_overall", count: 4 }, { kind: "seeded" }),
+    );
+    expect(out.warnings.map((w) => w.code)).toContain("groups_unequal_size");
+    expect(out.qualifiers).toHaveLength(4);
+    expect(out.qualifiers.map((q) => q.teamId)).toEqual(expect.arrayContaining(["1A", "1B"]));
+  });
+
+  it("croisement explicite : exempt écrit à gauche, meilleur 2e placé", () => {
+    const ranking = rankRoundRobin(groupsOf("ABC", 3).map((ids) => group(ids)));
+    const rule = { kind: "top_per_group", perGroup: 1 } as const;
+    const out = computeQualification(
+      ranking,
+      input(rule, {
+        kind: "explicit_pairs",
+        pairs: [
+          ["bye", { group: "A", rank: 1 }],
+          [
+            { group: "B", rank: 1 },
+            { group: "C", rank: 1 },
+          ],
+        ],
+      }),
+    );
+    expect(firstRound(out.placement!.positions)).toEqual(["1A–exempt", "1B–1C"]);
+
+    // 2A perd 2-1 seulement contre 1A : meilleur 2e sans égalité
+    const uneven = rankRoundRobin([
+      group(["1A", "2A", "3A"], [2, 0], { "1A-2A": [2, 1] }),
+      group(["1B", "2B", "3B"]),
+      group(["1C", "2C", "3C"]),
+    ]);
+    const best = computeQualification(
+      uneven,
+      input(
+        { kind: "top_per_group", perGroup: 1, bestOfRank: { rank: 2, count: 1 } },
+        {
+          kind: "explicit_pairs",
+          pairs: [
+            [
+              { group: "A", rank: 1 },
+              { bestOfRank: 2, index: 1 },
+            ],
+            [
+              { group: "B", rank: 1 },
+              { group: "C", rank: 1 },
+            ],
+          ],
+        },
+      ),
+    );
+    expect(best.qualifiers.map((q) => q.teamId)).toContain("2A");
+    expect(firstRound(best.placement!.positions)).toContain("1A–2A");
   });
 });
 

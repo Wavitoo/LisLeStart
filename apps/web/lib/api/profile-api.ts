@@ -1,5 +1,6 @@
 import type { BadgeProgress, RecentPrediction, UserProfile } from "@lislestart/shared";
 import { MESSAGES } from "./auth-api";
+import { apiFetch } from "./forward";
 
 export type SetTitleResult = { ok: true } | { ok: false; message: string };
 
@@ -20,7 +21,7 @@ export function createHttpProfileApi(baseUrl: string, sessionCookie: string | nu
   return {
     async profile() {
       try {
-        const response = await fetch(`${baseUrl}/me/profile`, { headers, cache: "no-store" });
+        const response = await apiFetch(`${baseUrl}/me/profile`, { headers, cache: "no-store" });
         return response.ok ? ((await response.json()) as UserProfile) : null;
       } catch {
         return null;
@@ -29,7 +30,7 @@ export function createHttpProfileApi(baseUrl: string, sessionCookie: string | nu
     async setTitle(badgeId) {
       let response: Response;
       try {
-        response = await fetch(`${baseUrl}/me/title`, {
+        response = await apiFetch(`${baseUrl}/me/title`, {
           method: "PUT",
           headers,
           body: JSON.stringify({ badgeId }),
@@ -78,9 +79,6 @@ const recent = (
 
 /** Données fictives (aucune personne ni marque réelle) ; le titre choisi est gardé en mémoire. */
 export function createMockProfileApi(): ProfileApi {
-  // TODO(backend): Œil de lynx (exact-5), Arbre parfait (perfect-bracket) et Rassembleur (group-5)
-  // sont simulés ici seulement. À calculer dans apps/api/src/badges/badges.rules.ts quand les
-  // scores exacts, les pronostics d'arbre et les groupes d'amis existeront côté API.
   const badges = [
     badge("exact-5", "Œil de lynx", "5 scores exacts", 5, 5, "2026-11-21T20:00:00.000Z"),
     badge(
@@ -112,8 +110,6 @@ export function createMockProfileApi(): ProfileApi {
     title: badges.find((b) => b.id === store.__seedlineMockTitle) ?? null,
     stats: { points: 1090, resolved: 212, correct: 136, bestStreak: 9, currentStreak: 4 },
     badges,
-    // TODO(backend): rank et recentPredictions sont simulés ; GET /me/profile ne les renvoie pas
-    // encore (classement général et pronostics à brancher, voir UserProfile dans @lislestart/shared)
     rank: { position: 4, total: 312 },
     recentPredictions,
   });

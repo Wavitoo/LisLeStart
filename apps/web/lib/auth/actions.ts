@@ -3,7 +3,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SESSION_COOKIE, type AuthField, type AuthResult } from "@/lib/api/auth-api";
-import { getAuthApi, getRequestContext, getSessionId } from "@/lib/api/server";
+import { getAuthApi, getSessionId } from "@/lib/api/server";
 import { safeDestination } from "./redirect";
 import { loginSchema, registerSchema, type LoginValues, type RegisterValues } from "./schema";
 
@@ -34,10 +34,10 @@ const INVALID = "Le formulaire contient des erreurs : corrige les champs signal√
 export async function login(values: LoginValues, next: unknown): Promise<AuthFormResult> {
   const parsed = loginSchema.safeParse(values);
   if (!parsed.success) return { ok: false, message: INVALID };
-  const result = await getAuthApi().login(
-    { email: parsed.data.email.trim().toLowerCase(), password: parsed.data.password },
-    await getRequestContext(),
-  );
+  const result = await getAuthApi().login({
+    email: parsed.data.email.trim().toLowerCase(),
+    password: parsed.data.password,
+  });
   if (!result.ok) return result;
   return openSession(result, next);
 }
@@ -46,10 +46,12 @@ export async function register(values: RegisterValues, next: unknown): Promise<A
   const parsed = registerSchema.safeParse(values);
   if (!parsed.success) return { ok: false, message: INVALID };
   const { displayName, email, password, role } = parsed.data;
-  const result = await getAuthApi().register(
-    { displayName: displayName.trim(), email: email.trim().toLowerCase(), password, role },
-    await getRequestContext(),
-  );
+  const result = await getAuthApi().register({
+    displayName: displayName.trim(),
+    email: email.trim().toLowerCase(),
+    password,
+    role,
+  });
   if (!result.ok) return result;
   return openSession(result, next);
 }

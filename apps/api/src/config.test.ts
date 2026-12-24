@@ -67,6 +67,17 @@ describe("loadConfig", () => {
     ).toThrow(/ADMIN_EMAIL/);
   });
 
+  it("secret de relais du web : facultatif, 32 caractères minimum", () => {
+    expect(loadConfig({ SESSION_SECRET: secret }).webProxySecret).toBeNull();
+    const relay = "r".repeat(32);
+    expect(loadConfig({ SESSION_SECRET: secret, WEB_PROXY_SECRET: relay }).webProxySecret).toBe(
+      relay,
+    );
+    expect(() => loadConfig({ SESSION_SECRET: secret, WEB_PROXY_SECRET: "court" })).toThrow(
+      /WEB_PROXY_SECRET/,
+    );
+  });
+
   it("rejette une valeur SameSite inconnue", () => {
     expect(() => loadConfig({ SESSION_SECRET: secret, COOKIE_SAME_SITE: "parfois" })).toThrow(
       /COOKIE_SAME_SITE/,

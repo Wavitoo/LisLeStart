@@ -1,5 +1,13 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Put } from "@nestjs/common";
-import { ApiBody, ApiCookieAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import {
+  ApiBody,
+  ApiCookieAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from "@nestjs/swagger";
+import type { PredictionScoringSettings } from "@lislestart/engine";
 import type { AuthUser, MyBracketPrediction, StagePredictionModeView } from "@lislestart/shared";
 import { CurrentUser, Public, Roles, SESSION_COOKIE } from "../auth/access";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
@@ -258,6 +266,40 @@ export class StagePredictionModeController {
     @CurrentUser() user: AuthUser,
   ): Promise<StagePredictionModeView> {
     return this.brackets.setMode(stageId, body.mode, user.id);
+  }
+
+  @Put(":stageId/prediction-scoring")
+  @HttpCode(200)
+  @Roles("admin")
+  @ApiOperation({
+    summary: "Règle le barème des pronostics d'une phase (administrateur)",
+    description:
+      "Points d'un bon vainqueur, bonus du score exact (jamais en BO1) et progression par tour " +
+      "(`none`, `linear` avec `step`, `multiplier` avec `factor`). Figé, comme le mode, dès que " +
+      "la phase est verrouillée. Inscrit au journal d'audit.",
+  })
+  @ApiBody({
+    schema: { type: "object" },
+    examples: {
+      croissant: {
+        summary: "10 points, bonus 5, +5 par tour",
+        value: { winnerPoints: 10, exactScoreBonus: 5, progression: { type: "linear", step: 5 } },
+      },
+      fixe: {
+        summary: "Points identiques à chaque tour",
+        value: { winnerPoints: 3, exactScoreBonus: 1, progression: { type: "none" } },
+      },
+    },
+  })
+  @ApiOkResponse({ description: "Barème enregistré." })
+  @ApiResponse({ status: 400, description: "Barème invalide (message en français)." })
+  @ApiResponse({ status: 409, description: "Phase verrouillée : barème figé." })
+  setScoring(
+    @Param("stageId") stageId: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthUser,
+  ): Promise<PredictionScoringSettings> {
+    return this.brackets.setScoring(stageId, body, user.id);
   }
 }
 

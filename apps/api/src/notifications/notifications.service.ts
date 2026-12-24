@@ -152,6 +152,11 @@ export class NotificationsService implements OnApplicationBootstrap, OnApplicati
 
   async onApplicationBootstrap(): Promise<void> {
     await this.scheduler.start((job) => this.runJob(job));
+    this.scheduler.whenAvailable(() => void this.plan());
+  }
+
+  /** Tâches répétables (idempotent) : livraison et purge ; rappelé à chaque (re)connexion. */
+  async plan(): Promise<void> {
     if (!this.scheduler.available()) return;
     const now = this.clock.now().getTime();
     await Promise.all([

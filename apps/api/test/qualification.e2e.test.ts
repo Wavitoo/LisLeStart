@@ -801,3 +801,54 @@ describe("OpenAPI", () => {
     }
   });
 });
+
+describe("règle de qualification : cas refusés", () => {
+  it("phase inconnue (404), source inconnue ou postérieure (400), effectif annoncé différent (400)", async () => {
+    expect(
+      (await qualify("inconnue", { sourceStageId: "x", rule: { kind: "top_overall", count: 2 } }))
+        .statusCode,
+    ).toBe(404);
+    expect((await preview("inconnue")).statusCode).toBe(404);
+    const { stageIds } = seedTournament(
+      ["a", "b", "c", "d"],
+      [
+        { format: "single_elimination", settings: ELIM },
+        { format: "single_elimination", settings: ELIM },
+        { format: "single_elimination", settings: ELIM },
+      ],
+    );
+    const [, second, third] = stageIds;
+    const unknown = await qualify(second!, {
+      sourceStageId: "absente",
+      rule: { kind: "top_overall", count: 2 },
+    });
+    expect(unknown.statusCode).toBe(400);
+    const after = await qualify(second!, {
+      sourceStageId: third,
+      rule: { kind: "top_overall", count: 2 },
+    });
+    expect(after.statusCode).toBe(400);
+    expect(JSON.stringify(after.json())).toMatch(/doit précéder/);
+
+    const { source, target } = poolsToBracket();
+    const mismatch = await qualify(target, {
+      sourceStageId: source,
+      rule: { kind: "top_overall", count: 2 },
+    });
+    expect(mismatch.statusCode).toBe(400);
+    expect(JSON.stringify(mismatch.json())).toMatch(/en annonce 4/);
+  });
+
+  it("phase source supprimée après la règle : 409 à la prévisualisation", async () => {
+    const { source, target } = poolsToBracket();
+    const ok = await qualify(target, {
+      sourceStageId: source,
+      rule: { kind: "top_per_group", perGroup: 2 },
+    });
+    expect(ok.statusCode, ok.body).toBe(200);
+    repo.stages.delete(source);
+    const res = await preview(target);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe("PHASE_SOURCE_INTROUVABLE");
+  });
+});

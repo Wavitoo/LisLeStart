@@ -62,3 +62,38 @@ describe("JoinGroupDialog", () => {
     expect(screen.getByText("Aucun groupe ne correspond.")).toBeInTheDocument();
   });
 });
+
+describe("cas restants", () => {
+  it("copie le lien d'invitation et l'annonce ; fermer remet la boîte à zéro", async () => {
+    actions.createGroup.mockResolvedValue({ ok: true, group });
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    render(<CreateGroupDialog trigger={<button type="button">Ouvrir</button>} />);
+    await user.click(screen.getByRole("button", { name: "Ouvrir" }));
+    await user.type(screen.getByLabelText("Nom du groupe"), "LAN du jeudi");
+    await user.click(screen.getByRole("button", { name: "Créer le groupe" }));
+    await user.click(await screen.findByRole("button", { name: "Copier le lien" }));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("K7PM-Q2XD"));
+    expect(screen.getByText("Lien d'invitation copié.")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Ouvrir" }));
+    expect(screen.getByLabelText("Nom du groupe")).toHaveValue("");
+  });
+
+  it("rejoindre : code vide refusé sur place, serveur muet, Échap efface l'erreur", async () => {
+    actions.joinGroup.mockRejectedValue(new Error("panne"));
+    const user = userEvent.setup();
+    render(<JoinGroupDialog trigger={<button type="button">Ouvrir</button>} />);
+    await user.click(screen.getByRole("button", { name: "Ouvrir" }));
+    await user.click(screen.getByRole("button", { name: "Rejoindre" }));
+    expect(screen.getByText(/Colle le lien reçu ou tape le code, par exemple/)).toBeInTheDocument();
+    expect(actions.joinGroup).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Code ou lien"), "ABCD");
+    await user.click(screen.getByRole("button", { name: "Rejoindre" }));
+    expect(await screen.findByText("Le serveur ne répond pas : réessaie.")).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Ouvrir" }));
+    expect(screen.queryByText("Le serveur ne répond pas : réessaie.")).toBeNull();
+  });
+});

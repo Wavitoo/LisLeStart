@@ -35,6 +35,11 @@ export class ImportExpiryService implements OnApplicationBootstrap, OnApplicatio
 
   async onApplicationBootstrap(): Promise<void> {
     await this.scheduler.start(() => this.sweep());
+    this.scheduler.whenAvailable(() => void this.plan());
+  }
+
+  /** Tâche répétable (idempotent) ; rappelée à chaque (re)connexion de Redis. */
+  async plan(): Promise<void> {
     if (!this.scheduler.available()) {
       this.logger.warn("Planificateur indisponible : expiration des aperçus d'import différée.");
       return;

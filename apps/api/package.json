@@ -14,7 +14,7 @@
     "db:seed": "dotenv -e ../../.env -- tsx prisma/seed.ts",
     "db:studio": "dotenv -e ../../.env -- prisma studio",
     "startgg:record": "tsx test/startgg/record-cli.ts",
-    "coverage": "vitest run --coverage --coverage.include=src/** --coverage.exclude=**/*.test.*"
+    "coverage": "vitest run --coverage --coverage.reporter=text-summary --coverage.reporter=json-summary --coverage.include=src/** --coverage.exclude=**/*.test.* --coverage.exclude=**/*.repository.ts --coverage.exclude=**/*.store.ts --coverage.exclude=src/prisma/** --coverage.exclude=src/sync/bullmq.scheduler.ts --coverage.exclude=**/redis*.ts --coverage.exclude=src/main.ts --coverage.thresholds.lines=90 --coverage.thresholds.statements=90 --coverage.thresholds.functions=90 --coverage.thresholds.branches=90"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

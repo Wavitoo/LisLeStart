@@ -401,3 +401,95 @@ describe("fuzz déterministe des analyseurs", () => {
     }
   });
 });
+
+describe("résultats JSON : champs et manches refusés", () => {
+  const codes = (results: unknown[]) =>
+    parse("results", json("results", { results })).rows.map((r) => r.errors[0]?.code ?? null);
+  const messages = (results: unknown[]) =>
+    parse("results", json("results", { results })).rows.map((r) => r.errors[0]?.message ?? "");
+
+  it("valeurs mal typées", () => {
+    expect(
+      codes([
+        { stage: 2, round: 1, match: 1, winner: "A", score: "2-0" },
+        { round: "un", match: 1, winner: "A", score: "2-0" },
+        { round: 1, match: 1, winner: 3, score: "2-0" },
+        { round: 1, match: 1, winner: "A", score: 20 },
+        { round: 1, match: 1, winner: "A", forfeit: 1 },
+      ]),
+    ).toEqual([null, "invalid_value", "invalid_value", "invalid_value", "invalid_value"]);
+  });
+
+  it("cohérence : double forfait sans vainqueur, vainqueur obligatoire, score ou manches", () => {
+    expect(
+      codes([
+        { round: 1, match: 1, winner: "A", forfeit: "both" },
+        { round: 1, match: 1, score: "2-0" },
+        { round: 1, match: 1, winner: "A" },
+        { round: 1, match: 1, forfeit: "a", games: [{ scores: [1, 0] }] },
+      ]),
+    ).toEqual(["invalid_result", "required", "required", "invalid_result"]);
+  });
+
+  it("manches : liste, objet, champs, scores et statistiques", () => {
+    const row = (games: unknown) => ({ round: 1, match: 1, winner: "A", games });
+    expect(
+      messages([
+        row([]),
+        row(["x"]),
+        row([{ scores: [1, 0], bonus: 1 }]),
+        row([{ scores: [1] }]),
+        row([{ scores: [1, 0], stats: [] }]),
+        row([{ scores: [1, 0], stats: { ["k".repeat(33)]: 1 } }]),
+        row([{ scores: [1, 0], stats: { carte: "" } }]),
+        row([{ scores: [1, 0], stats: { carte: true } }]),
+        row([{ scores: [1, 0], stats: { carte: 3 } }]),
+      ]),
+    ).toEqual([
+      expect.stringMatching(/liste de 1 à/),
+      expect.stringMatching(/objet \{ scores, stats \}/),
+      expect.stringMatching(/champ inconnu/),
+      expect.stringMatching(/scores des deux/),
+      expect.stringMatching(/clé → valeur/),
+      expect.stringMatching(/trop longue/),
+      expect.stringMatching(/statistique vide/),
+      expect.stringMatching(/nombre ou texte/),
+      "",
+    ]);
+  });
+});
+
+describe("enveloppe JSON : cas refusés", () => {
+  it("seeding : stageId invalide", () => {
+    const e = rejected(() => parse("seeding", json("seeding", { stageId: "", order: [] })));
+    expect(e.issues[0]!.path).toBe("stageId");
+  });
+
+  it("tournoi : schéma refusé, liste absente acceptée", () => {
+    const bad = rejected(() =>
+      parse("tournament", json("tournament", { tournament: { name: 3 } })),
+    );
+    expect(bad.issues[0]!.path).toMatch(/^tournament/);
+    const body = JSON.parse(TEMPLATES["tournament.json"]!.body) as Record<string, unknown>;
+    delete body.participants;
+    expect(parse("tournament", JSON.stringify(body)).rows).toEqual([]);
+  });
+
+  it("liste qui n'en est pas une, ligne qui n'est pas un objet", () => {
+    expect(
+      rejected(() => parse("participants", json("participants", { participants: {} }))).issues[0]!
+        .code,
+    ).toBe("required");
+    const out = parse("participants", json("participants", { participants: [3] }));
+    expect(out.rows[0]!.errors[0]!.message).toBe("Objet attendu.");
+  });
+});
+
+describe("CSV : manches et booléens", () => {
+  it("manches illisibles, booléen inconnu", () => {
+    const out = parse("results", "round,match,winner,games\n1,1,A,13-9|x\n");
+    expect(out.rows[0]!.errors[0]!.message).toMatch(/séparés par \|/);
+    const p = parse("participants", "name,checked_in\nA,peut-être\n");
+    expect(p.rows[0]!.errors[0]!.message).toMatch(/true ou false/);
+  });
+});

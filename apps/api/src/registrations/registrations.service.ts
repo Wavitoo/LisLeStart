@@ -118,7 +118,11 @@ export type RegistrationConflictCode =
   | "capacity_below_accepted"
   | "capacity_below_qualifiers"
   | "fields_locked"
-  | "no_show";
+  | "no_show"
+  | "not_pending"
+  | "not_reopenable"
+  | "places_available"
+  | "full";
 
 const conflict = (code: RegistrationConflictCode, message: string, errors?: FieldError[]) =>
   new ConflictException({ statusCode: 409, code, message, ...(errors ? { errors } : {}) });
@@ -368,9 +372,7 @@ export class RegistrationsService {
       if (!registration) throw registrationNotFound();
       if (await tx.isGenerated(tournamentId)) throw frozen();
 
-      if (registration.status === "accepted" || registration.status === "waitlisted") {
-        return this.adminView(tx, registration); // déjà admise : rien à faire
-      }
+      if (registration.status === "accepted") return this.adminView(tx, registration);
       if (registration.status === "rejected") {
         throw conflict(
           "rejected",
@@ -389,14 +391,100 @@ export class RegistrationsService {
       }
 
       const now = this.clock.now();
-      const placed = await this.admit(tx, t, registration, now, {
-        decidedAt: now,
-        decidedById: actor.id,
-      });
+      const decision = { decidedAt: now, decidedById: actor.id };
+      let placed: StoredRegistration;
+      if (registration.status === "waitlisted") {
+        // Choix de l'admin : la personne passe devant la file, mais seulement sur une place libre
+        const counts = await tx.counts(t.id);
+        const standard = promotionRule(t.checkIn, t.startsAt, now).kind === "standard";
+        if (!standard || freePlaces(t.capacity, counts.accepted) <= 0) {
+          throw conflict(
+            "full",
+            "Aucune place libre (ou check-in déjà fermé) : l'inscription reste en liste d'attente.",
+          );
+        }
+        placed = await this.place(tx, t, registration, decision);
+      } else {
+        placed = await this.admit(tx, t, registration, now, decision);
+      }
       await this.record(tx, registration, actor.id, "registration.accepted", tournamentId, {
         after: { status: placed.status },
       });
       return this.adminView(tx, placed);
+    });
+  }
+
+  /**
+   * Met une demande PENDING en liste d'attente, en fin de file (#175). Elle sera promue comme les
+   * autres quand une place se libère. Idempotent pour une inscription déjà en attente.
+   */
+  async waitlist(
+    tournamentId: string,
+    id: string,
+    actor: AuthUser,
+  ): Promise<AdminRegistrationView> {
+    return this.registrations.transaction(async (tx) => {
+      const t = await this.lockEditable(tx, tournamentId);
+      const registration = await tx.findById(tournamentId, id);
+      if (!registration) throw registrationNotFound();
+      if (registration.status === "waitlisted") return this.adminView(tx, registration);
+      if (registration.status !== "pending") {
+        throw conflict(
+          "not_pending",
+          "Seule une demande en attente de validation peut être mise en liste d'attente.",
+        );
+      }
+      if (await tx.isGenerated(tournamentId)) throw frozen();
+      const now = this.clock.now();
+      // La file n'avance que quand une place se libère : avec des places déjà libres, elle bloquerait
+      const counts = await tx.counts(t.id);
+      const standard = promotionRule(t.checkIn, t.startsAt, now).kind === "standard";
+      if (standard && freePlaces(t.capacity, counts.accepted) > counts.waitlisted) {
+        throw conflict(
+          "places_available",
+          "Il reste des places libres : accepte la demande plutôt que de la mettre en liste d'attente.",
+        );
+      }
+      const updated = await tx.update(registration.id, {
+        status: "waitlisted",
+        waitlistedAt: now,
+        decidedAt: now,
+        decidedById: actor.id,
+      });
+      await this.record(tx, registration, actor.id, "registration.waitlisted", tournamentId, {
+        after: { status: "waitlisted" },
+      });
+      return this.adminView(tx, updated);
+    });
+  }
+
+  /** Remet une demande refusée ou en liste d'attente à valider (PENDING), sans place réservée. */
+  async reopen(tournamentId: string, id: string, actor: AuthUser): Promise<AdminRegistrationView> {
+    return this.registrations.transaction(async (tx) => {
+      await this.lockEditable(tx, tournamentId);
+      const registration = await tx.findById(tournamentId, id);
+      if (!registration) throw registrationNotFound();
+      if (registration.status === "pending") return this.adminView(tx, registration);
+      if (registration.status !== "rejected" && registration.status !== "waitlisted") {
+        throw conflict(
+          "not_reopenable",
+          "Seule une inscription refusée ou en liste d'attente peut être remise à valider.",
+        );
+      }
+      if (await tx.isGenerated(tournamentId)) throw frozen();
+      const updated = await tx.update(registration.id, {
+        status: "pending",
+        waitlistedAt: null,
+        decidedAt: null,
+        decidedById: null,
+        reason: null,
+        checkInDeadlineAt: null,
+        replacesRegistrationId: null,
+      });
+      await this.record(tx, registration, actor.id, "registration.reopened", tournamentId, {
+        after: { status: "pending" },
+      });
+      return this.adminView(tx, updated);
     });
   }
 

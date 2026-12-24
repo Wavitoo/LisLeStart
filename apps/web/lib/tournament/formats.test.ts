@@ -98,3 +98,65 @@ describe("ffaRanking", () => {
     expect(ffaRanking(heat([null, null])).map((r) => r.rank)).toEqual([null, null]);
   });
 });
+
+describe("cas limites des vues par format", () => {
+  const unnamed = (id: string | null, score: number | null = null) => ({
+    participantId: id,
+    name: null,
+    seed: null,
+    score,
+    isBye: false,
+  });
+  const m = (id: string, slots: BracketMatch["slots"], status: BracketMatch["status"] = "done") =>
+    ({
+      id,
+      number: 1,
+      bestOf: 1,
+      status,
+      scheduledAt: null,
+      slots,
+      winnerId: null,
+    }) as BracketMatch;
+  const stageOf = (rounds: BracketMatch[][]): BracketStage =>
+    ({
+      id: "s",
+      name: "Poules",
+      format: "round_robin",
+      rounds: rounds.map((matches, i) => ({ round: i + 1, label: `Tour ${i + 1}`, matches })),
+    }) as never;
+
+  it("poules : chaînes fusionnées, nom absent remplacé par l'identifiant, emplacement vide ignoré", () => {
+    const stage = stageOf([
+      [m("1", [unnamed("a", 1), unnamed("b", 0)]), m("2", [unnamed("c", 1), unnamed("d", 0)])],
+      [
+        m("3", [unnamed("b", 1), unnamed("c", 0)]),
+        m("4", [unnamed("e"), unnamed(null)], "scheduled"),
+      ],
+    ]);
+    const pools = roundRobinPools(stage);
+    expect(pools.map((p) => p.entrants.map((e) => e.id).sort())).toEqual([
+      ["a", "b", "c", "d"],
+      ["e"],
+    ]);
+    expect(pools[0]!.entrants.find((e) => e.id === "a")?.name).toBe("a");
+    expect(pools[0]!.between("c", "b")?.id).toBe("3");
+
+    const paths = participantPaths(stage);
+    expect(paths[0]!.entrant.name).toBe(paths[0]!.entrant.id);
+    expect(paths.find((p) => p.entrant.id === "e")?.cells[1]?.opponents).toBe("");
+  });
+
+  it("FFA : sans résultat, rang nul ; places partagées", () => {
+    expect(ffaRanking(m("f", [unnamed("a"), unnamed("b", 3)])).every((r) => r.rank === null)).toBe(
+      true,
+    );
+    const ranked = ffaRanking(
+      m("g", [unnamed("a", 5), unnamed("b", 9), unnamed("c", 5), unnamed(null)]),
+    );
+    expect(ranked.map((r) => [r.slot.participantId, r.rank])).toEqual([
+      ["b", 1],
+      ["a", 2],
+      ["c", 2],
+    ]);
+  });
+});

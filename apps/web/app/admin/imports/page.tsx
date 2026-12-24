@@ -29,6 +29,7 @@ export default async function ImportsPage({ searchParams }: Props) {
     query ? api.searchStartgg(query) : Promise.resolve(undefined),
   ]);
   const down = status?.available === false || results === null;
+  const notConfigured = status?.configured === false;
 
   return (
     <div className="flex flex-col gap-6">
@@ -43,11 +44,13 @@ export default async function ImportsPage({ searchParams }: Props) {
           className="flex flex-col gap-1 rounded-panel border-2 border-alert bg-alert-soft p-4"
         >
           <p className="type-body-m-strong text-alert-text">
-            <span aria-hidden="true">⚠ </span>start.gg ne répond pas
+            <span aria-hidden="true">⚠ </span>
+            {notConfigured ? "Connecteur start.gg non configuré" : "start.gg ne répond pas"}
           </p>
           <p className="type-body-m text-fg-secondary">
-            Les tournois déjà importés restent affichés depuis le cache ; la synchronisation
-            reprendra automatiquement. Réessaie la recherche dans quelques minutes.
+            {notConfigured
+              ? "Aucun jeton start.gg sur ce serveur (STARTGG_API_TOKEN) : la recherche et l'import sont désactivés. Les tournois déjà importés restent affichés."
+              : "Les tournois déjà importés restent affichés depuis le cache ; la synchronisation reprendra automatiquement. Réessaie la recherche dans quelques minutes."}
           </p>
         </div>
       )}
@@ -138,17 +141,25 @@ export default async function ImportsPage({ searchParams }: Props) {
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 type-body-m">
               <dt className="text-fg-muted">État</dt>
               <dd className={status.available ? "text-lime-text" : "text-alert-text"}>
-                {status.available ? "✓ Répond" : "⚠ Ne répond pas"}
+                {status.available
+                  ? "✓ Répond"
+                  : notConfigured
+                    ? "⚠ Non configuré"
+                    : "⚠ Ne répond pas"}
               </dd>
               <dt className="text-fg-muted">Vérifié à</dt>
               <dd>{formatTime(status.checkedAt)}</dd>
-              <dt className="text-fg-muted">Requêtes</dt>
-              <dd>
-                <span className="type-mono-s">
-                  {status.rateLimit.remaining}/{status.rateLimit.limit}
-                </span>{" "}
-                restantes, remise à zéro à {formatTime(status.rateLimit.resetsAt)}
-              </dd>
+              {status.rateLimit && (
+                <>
+                  <dt className="text-fg-muted">Requêtes</dt>
+                  <dd>
+                    <span className="type-mono-s">
+                      {status.rateLimit.remaining}/{status.rateLimit.limit}
+                    </span>{" "}
+                    restantes, remise à zéro à {formatTime(status.rateLimit.resetsAt)}
+                  </dd>
+                </>
+              )}
             </dl>
           )}
         </AdminPanel>

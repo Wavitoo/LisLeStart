@@ -44,7 +44,17 @@ jobs:
       - run: pnpm --filter @lislestart/api db:generate
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      # Mêmes tests que `pnpm test`, avec la couverture de chaque paquet (web, API, mobile, moteur…) :
+      # tableau dans le résumé du run, rapports en artefact. Le web échoue sous son seuil (vitest.config.ts).
+      - run: pnpm coverage
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: |
+            apps/*/coverage/
+            packages/*/coverage/
+          retention-days: 14
       - run: pnpm build
 
   a11y:

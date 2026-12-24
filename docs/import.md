@@ -62,6 +62,8 @@ Règles du flux :
   `seedline-imports`, ou en mémoire sans Redis) le passe à `expired` et efface ses lignes.
 - Limitation de débit : 10 envois et 10 validations par minute et par client (429).
 
+Dans le back-office web (page de gestion d'un tournoi, panneau « Import CSV ou JSON », #175), l'admin choisit le type (et la phase pour le seeding et les résultats), dépose le fichier ou colle son contenu, puis « Vérifier le fichier » : l'aperçu de l'API s'affiche ligne par ligne, erreurs liées à la ligne et à la colonne. « Valider l'import » (avec la case de confirmation si `requiresConfirmation`) ou « Abandonner ». Le web ne contrôle plus le fichier lui-même : un seul analyseur, celui de l'API.
+
 ## Formats
 
 Le format est déterminé par le **contenu**, jamais par l'extension ni par le type annoncé : un

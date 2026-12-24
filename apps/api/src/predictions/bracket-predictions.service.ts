@@ -4,7 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { getPredictionLock, isBracketPredictable } from "@lislestart/engine";
+import {
+  getPredictionLock,
+  isBracketPredictable,
+  parsePredictionScoring,
+  PredictionScoringError,
+  type PredictionScoringSettings,
+} from "@lislestart/engine";
 import type {
   BracketPickInput,
   MyBracketPrediction,
@@ -158,6 +164,38 @@ export class BracketPredictionsService {
         tx.db,
       );
       return this.modeView({ ...stage, predictionMode: mode }, now);
+    });
+  }
+
+  /**
+   * Barème des pronostics de la phase, figé comme le mode dès que la phase est verrouillée : des
+   * points déjà acquis ne changent jamais de règle en cours de route.
+   */
+  setScoring(stageId: string, raw: unknown, actorId: string): Promise<PredictionScoringSettings> {
+    let scoring: PredictionScoringSettings;
+    try {
+      scoring = parsePredictionScoring(raw);
+    } catch (error) {
+      if (error instanceof PredictionScoringError) throw new BadRequestException(error.message);
+      throw error;
+    }
+    return this.repository.transaction(async (tx) => {
+      const stage = await tx.lockStage(stageId, "update");
+      if (!stage) throw stageNotFound();
+      assertOpen(lockOf(stage, this.clock.now()), "Barème figé");
+      const before = stageScoring(stage.settings);
+      await tx.setSettings(stageId, { ...stage.settings, predictionScoring: scoring });
+      await this.audit.record(
+        {
+          actorId,
+          action: "stage.predictionScoring.changed",
+          target: `stage:${stageId}`,
+          before: { ...before },
+          after: { ...scoring },
+        },
+        tx.db,
+      );
+      return scoring;
     });
   }
 

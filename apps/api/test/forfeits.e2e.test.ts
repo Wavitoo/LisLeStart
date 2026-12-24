@@ -673,3 +673,59 @@ describe("disqualification dans une phase de poules (sans arbre)", () => {
     }
   });
 });
+
+describe("cas d'erreur restants", () => {
+  const dq = () => ({ scope: "tournament", policy: "keep", reason: "motif" });
+
+  it("retard : match inconnu, tournoi importé, marqueur sans note ni délai", async () => {
+    expect((await request("POST", "/matches/inconnu/late", { teamId: "t1" })).statusCode).toBe(404);
+    const { stageId } = await generated();
+    const m = matchAt(stageId, 1, 1);
+    const res = await request("POST", `/matches/${m.id}/late`, { teamId: pair(m)[0] });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(auditOf("match.late")[0]!.after).toMatchObject({ expectedDelayMinutes: null });
+    const tournament = [...repo.tournaments.values()][0]!;
+    tournament.source = "startgg";
+    tournament.readOnly = true;
+    expect(
+      (await request("POST", `/matches/${m.id}/late`, { teamId: pair(m)[0] })).json(),
+    ).toMatchObject({
+      code: "tournoi_importe",
+    });
+  });
+
+  it("forfait : match inconnu (404), match exempt (409)", async () => {
+    expect((await forfeit("inconnu", { forfeitingTeamId: "t1" })).statusCode).toBe(404);
+    const { stageId } = await generated(3);
+    const bye = repo.state.matches.find(
+      (m) => m.stageId === stageId && m.slots.some((s) => s.isBye),
+    )!;
+    expect(
+      (await forfeit(bye.id, { forfeitingTeamId: bye.slots[0]!.participantId ?? "t1" })).statusCode,
+    ).toBe(409);
+  });
+
+  it("disqualification : tournoi inconnu ou importé, phase inconnue, phase non générée, équipe absente", async () => {
+    expect((await sanction("inconnu", "t1", "disqualify", dq())).statusCode).toBe(404);
+    const { tournamentId, stageIds } = seedTournament(4, [
+      { format: "single_elimination", settings: ELIM },
+      { format: "single_elimination", settings: ELIM },
+    ]);
+    expect((await request("POST", `/stages/${stageIds[0]}/matches/generate`)).statusCode).toBe(201);
+    const byStage = (stageId: string, teamId = "t1") =>
+      sanction(tournamentId, teamId, "disqualify", {
+        scope: "stage",
+        stageId,
+        policy: "keep",
+        reason: "x",
+      });
+    expect((await byStage("inconnue")).statusCode).toBe(404);
+    expect((await byStage(stageIds[1]!)).json()).toMatchObject({ code: "phase_non_generee" });
+    repo.teams.push({ id: "t9", tournamentId, name: "Équipe 9", seed: 9 });
+    expect((await byStage(stageIds[0]!, "t9")).json()).toMatchObject({ code: "equipe_absente" });
+    const imported = seedTournament(4, undefined, "startgg");
+    expect((await sanction(imported.tournamentId, "t1", "disqualify", dq())).json()).toMatchObject({
+      code: "tournoi_importe",
+    });
+  });
+});

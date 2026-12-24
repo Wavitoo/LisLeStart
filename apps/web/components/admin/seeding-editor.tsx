@@ -17,11 +17,11 @@ interface Entry {
  * sa clé), nouvelle position annoncée. L'ordre part en champs cachés « order », dans l'ordre affiché.
  */
 export function SeedingEditor({
-  tournamentId,
+  stageId,
   mode,
   entries,
 }: {
-  tournamentId: string;
+  stageId: string;
   mode: SeedingMode;
   entries: Entry[];
 }) {
@@ -43,7 +43,7 @@ export function SeedingEditor({
   return (
     <ActionForm
       action={setSeeding}
-      hidden={{ tournamentId }}
+      hidden={{ stageId }}
       submitLabel="Enregistrer le seeding"
       pendingLabel="Enregistrement…"
     >

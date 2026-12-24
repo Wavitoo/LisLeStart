@@ -59,22 +59,17 @@ test("filtrer les tournois par source", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Dupliquer/ })).toHaveCount(0);
 });
 
-test("accepter une inscription en attente", async ({ page }) => {
+test("l'import CSV montre l'aperçu de la plateforme avant d'appliquer", async ({ page }) => {
   await openAsAdmin(page, "/admin/tournois/coupe-hiver");
-  await page.getByRole("button", { name: "Accepter Les Marmottes" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Les Marmottes" })).toContainText(
-    "acceptée",
-  );
-});
-
-test("l'import CSV signale les lignes en erreur avant l'envoi", async ({ page }) => {
-  await openAsAdmin(page, "/admin/tournois/coupe-hiver");
-  await page.getByLabel("Ou colle le contenu").fill("nom,tete_de_serie\nNouvelle équipe,40\n,41");
-  await expect(page.getByText("1 ligne en erreur sur 2")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Importer/ })).toHaveCount(0);
-  await page.getByLabel("Ou colle le contenu").fill("nom,tete_de_serie\nNouvelle équipe,40");
-  await page.getByRole("button", { name: "Importer 1 ligne" }).click();
-  await expect(page.getByText("1 ligne importée.")).toBeVisible();
+  const content = page.getByLabel("Ou colle le contenu");
+  await content.fill("name,seed\nNouvelle équipe,40\n,41");
+  await page.getByRole("button", { name: "Vérifier le fichier" }).click();
+  await expect(page.getByText("1 erreur(s) dans le fichier").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Valider l'import/ })).toHaveCount(0);
+  await content.fill("name,seed\nNouvelle équipe,40");
+  await page.getByRole("button", { name: "Vérifier le fichier" }).click();
+  await page.getByRole("button", { name: "Valider l'import (1 ligne)" }).click();
+  await expect(page.getByText("Import validé : même recalcul qu'une saisie.")).toBeVisible();
 });
 
 test("publier une question Pick'em", async ({ page }) => {
@@ -91,7 +86,7 @@ test("trancher un litige", async ({ page }) => {
     .getByLabel("Motif de la décision")
     .fill("Capture d'écran vérifiée : la manche 3 est valide.");
   await page.getByRole("button", { name: /^Trancher/ }).click();
-  await expect(page.getByText(/recalculés/)).toBeVisible();
+  await expect(page.getByText("Décision enregistrée, recalcul lancé.")).toBeVisible();
 });
 
 test("start.gg ne répond pas : message et cache", async ({ page }) => {

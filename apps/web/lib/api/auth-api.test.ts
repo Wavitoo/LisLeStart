@@ -7,7 +7,6 @@ import {
   readSessionCookie,
 } from "./auth-api";
 
-const context = { clientIp: "203.0.113.7" };
 const user = { id: "u1", email: "a@b.fr", displayName: "renard_bleu", role: "spectator" };
 
 function respond(status: number, body: unknown, setCookie: string[] = []) {
@@ -37,15 +36,13 @@ describe("createHttpAuthApi", () => {
       .mockResolvedValue(respond(200, user, ["sid=s1; Max-Age=60; HttpOnly"]));
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await createHttpAuthApi("http://api").login(
-      { email: "a@b.fr", password: "p" },
-      context,
-    );
+    const result = await createHttpAuthApi("http://api").login({ email: "a@b.fr", password: "p" });
 
     expect(result).toEqual({ ok: true, user, session: { id: "s1", maxAgeSeconds: 60 } });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://api/auth/login");
-    expect((init.headers as Record<string, string>)["x-forwarded-for"]).toBe("203.0.113.7");
+    // L'IP du visiteur passe par apiFetch (forward.ts), plus par X-Forwarded-For
+    expect(init.headers).toEqual({ "content-type": "application/json" });
   });
 
   it("traduit les refus de l'API", async () => {
@@ -58,20 +55,20 @@ describe("createHttpAuthApi", () => {
     };
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(401, {})));
-    expect(await api.login({ email: "a@b.fr", password: "p" }, context)).toEqual({
+    expect(await api.login({ email: "a@b.fr", password: "p" })).toEqual({
       ok: false,
       message: MESSAGES.badCredentials,
     });
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(409, {})));
-    expect(await api.register(registration, context)).toEqual({
+    expect(await api.register(registration)).toEqual({
       ok: false,
       message: MESSAGES.emailTaken,
       field: "email",
     });
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(429, {})));
-    expect(await api.login({ email: "a@b.fr", password: "p" }, context)).toEqual({
+    expect(await api.login({ email: "a@b.fr", password: "p" })).toEqual({
       ok: false,
       message: MESSAGES.tooMany,
     });
@@ -88,14 +85,14 @@ describe("createHttpAuthApi", () => {
         }),
       ),
     );
-    expect(await api.register(registration, context)).toEqual({
+    expect(await api.register(registration)).toEqual({
       ok: false,
       message: "Le pseudo doit faire entre 2 et 32 caractères.",
       field: "displayName",
     });
 
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
-    expect(await api.login({ email: "a@b.fr", password: "p" }, context)).toEqual({
+    expect(await api.login({ email: "a@b.fr", password: "p" })).toEqual({
       ok: false,
       message: MESSAGES.network,
     });
@@ -103,10 +100,7 @@ describe("createHttpAuthApi", () => {
 
   it("réponse sans cookie de session : échec plutôt qu'une session fantôme", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(200, user)));
-    const result = await createHttpAuthApi("http://api").login(
-      { email: "a@b.fr", password: "p" },
-      context,
-    );
+    const result = await createHttpAuthApi("http://api").login({ email: "a@b.fr", password: "p" });
     expect(result).toEqual({ ok: false, message: MESSAGES.server });
   });
 });
@@ -115,32 +109,72 @@ describe("createMockAuthApi", () => {
   it("se comporte comme l'API : admin fictif, 401, 409, session révocable", async () => {
     const api = createMockAuthApi();
 
-    const admin = await api.login(MOCK_ADMIN_CREDENTIALS, context);
+    const admin = await api.login(MOCK_ADMIN_CREDENTIALS);
     expect(admin.ok && admin.user.role).toBe("admin");
 
-    expect(await api.login({ ...MOCK_ADMIN_CREDENTIALS, password: "faux" }, context)).toMatchObject(
-      {
-        ok: false,
-        message: MESSAGES.badCredentials,
-      },
-    );
+    expect(await api.login({ ...MOCK_ADMIN_CREDENTIALS, password: "faux" })).toMatchObject({
+      ok: false,
+      message: MESSAGES.badCredentials,
+    });
 
     const email = `test-${crypto.randomUUID()}@exemple.test`;
-    const created = await api.register(
-      { email, password: "trois mots au hasard", displayName: "renard_bleu", role: "player" },
-      context,
-    );
+    const created = await api.register({
+      email,
+      password: "trois mots au hasard",
+      displayName: "renard_bleu",
+      role: "player",
+    });
     if (!created.ok) throw new Error("inscription refusée");
     expect(await api.me(created.session.id)).toMatchObject({ email, role: "player" });
 
     expect(
-      await api.register(
-        { email: email.toUpperCase(), password: "x".repeat(10), displayName: "ab", role: "player" },
-        context,
-      ),
+      await api.register({
+        email: email.toUpperCase(),
+        password: "x".repeat(10),
+        displayName: "ab",
+        role: "player",
+      }),
     ).toMatchObject({ ok: false, field: "email" });
 
     await api.logout(created.session.id);
     expect(await api.me(created.session.id)).toBeNull();
+  });
+});
+
+describe("client HTTP : cas restants", () => {
+  const api = createHttpAuthApi("http://api");
+  const credentials = { email: "a@b.fr", password: "p" };
+
+  it("400 sans erreur par champ, champ inconnu, 409 à la connexion, cookie sans durée", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(400, { message: "Corps invalide." })));
+    expect(await api.login(credentials)).toEqual({
+      ok: false,
+      message: "Corps invalide.",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(respond(400, { errors: [{ field: "x", message: "Refusé." }] })),
+    );
+    expect(await api.login(credentials)).toEqual({ ok: false, message: "Refusé." });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(400, null)));
+    expect((await api.login(credentials)).ok).toBe(false);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(409, {})));
+    expect(await api.login(credentials)).toEqual({ ok: false, message: MESSAGES.server });
+    expect(readSessionCookie(["sid=abc; Path=/"])?.maxAgeSeconds).toBeGreaterThan(0);
+  });
+
+  it("déconnexion silencieuse en panne, me : session, refus ou panne", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+    await expect(api.logout("sid-1")).resolves.toBeUndefined();
+    expect(await api.me("sid-1")).toBeNull();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(401, {})));
+    expect(await api.me("sid-1")).toBeNull();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(200, user)));
+    expect(await api.me("sid-1")).toEqual(user);
+  });
+
+  it("données simulées : session inconnue ou révoquée", async () => {
+    const mock = createMockAuthApi();
+    expect(await mock.me("inconnue")).toBeNull();
   });
 });

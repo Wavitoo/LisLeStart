@@ -39,6 +39,15 @@ export type RequestKind = "admin" | "sync";
 /** Ce que le client start.gg consomme : une permission par requête (nouvel essai compris). */
 export interface RequestLimiter {
   acquire(kind?: RequestKind): Promise<void>;
+  /** Requêtes encore permises dans la fenêtre courante (affiché dans le back-office). */
+  usage?(): Promise<QuotaUsage>;
+}
+
+/** Quota restant : `resetsAt` = instant (ms) où la plus ancienne requête sort de la fenêtre. */
+export interface QuotaUsage {
+  remaining: number;
+  limit: number;
+  resetsAt: number;
 }
 
 export class SlidingWindowLimiter implements RequestLimiter {
@@ -177,6 +186,16 @@ export class BudgetLimiter implements RequestLimiter {
   inWindow(kind?: RequestKind): number {
     this.prune(this.clock.now());
     return kind ? this.granted.filter((g) => g.kind === kind).length : this.granted.length;
+  }
+
+  usage(): Promise<QuotaUsage> {
+    const now = this.clock.now();
+    this.prune(now);
+    return Promise.resolve({
+      remaining: this.shares.total - this.granted.length,
+      limit: this.shares.total,
+      resetsAt: (this.granted[0]?.at ?? now) + this.shares.windowMs,
+    });
   }
 
   private async take(kind: RequestKind): Promise<void> {
